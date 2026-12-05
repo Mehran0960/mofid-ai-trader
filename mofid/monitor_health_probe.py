@@ -26,6 +26,7 @@ def main() -> int:
     try:
         status, health = get_json("/health")
         latest_status, latest = get_json("/latest?limit=5")
+        context_status, context = get_json("/context-history?limit=3")
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
         print("RESULT=MONITOR_HEALTH_UNAVAILABLE")
         print(f"DETAIL={type(exc).__name__}")
@@ -42,12 +43,17 @@ def main() -> int:
     if latest_status != 200 or not isinstance(rows, list) or len(rows) > 5:
         print("RESULT=MONITOR_LATEST_INVALID")
         return 4
+    context_rows = context.get("rows")
+    if context_status != 200 or not isinstance(context_rows, list) or len(context_rows) > 3:
+        print("RESULT=MONITOR_CONTEXT_INVALID")
+        return 5
 
     last_run = health.get("last_run") or {}
     print("RESULT=MONITOR_HEALTH_OK")
     print(f"LIVE_ORDERS_ENABLED={str(health['live_orders_enabled']).lower()}")
     print(f"STORED_ROWS={int(health.get('stored_rows') or 0)}")
     print(f"LATEST_SNAPSHOT_ROWS={len(rows)}")
+    print(f"MARKET_CONTEXT_ROWS={len(context_rows)}")
     print(f"LAST_RUN_STATUS={last_run.get('status') or 'NO_RUN_YET'}")
     print("PRIVATE_ACCOUNT_DATA_EXPOSED=false")
     print("RAW_QUOTE_ROWS_LOGGED=false")
