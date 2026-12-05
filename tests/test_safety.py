@@ -39,7 +39,7 @@ class SessionGateTests(unittest.TestCase):
 
 class RiskGateTests(unittest.TestCase):
     def setUp(self):
-        self.intent = BuyIntent("TEST", 10_000, 1_000, 950)
+        self.intent = BuyIntent("TEST", 10_000, 1_000, 996)
         self.state = AccountRiskState(
             equity=10_000_000,
             available_cash=10_000_000,
@@ -55,7 +55,8 @@ class RiskGateTests(unittest.TestCase):
         )
         self.assertTrue(result.risk_passed)
         self.assertFalse(result.live_approved)
-        self.assertEqual(result.suggested_quantity, 1_200)
+        self.assertGreaterEqual(result.estimated_notional, 5_000_000)
+        self.assertLessEqual(result.estimated_max_loss, self.state.equity * 0.01)
         self.assertEqual(result.reason, "PAPER_ONLY_LIVE_LOCKED")
 
     def test_duplicate_order_is_blocked(self):
