@@ -1,8 +1,8 @@
-"""Read-only account/API connectivity probe for Mofid.
+"""Read-only account/API connectivity probe for Mofid EasyTrader.
 
-The token is captured in memory only. Account values, order rows, symbols,
-cookies, HTML, and tokens are never printed or persisted. No order endpoint
-is submitted to.
+Starts from the trading app so the broker can establish its own OIDC state.
+Credentials and any short-lived bearer token stay in process memory only.
+No account data is printed or persisted. No order API is called.
 """
 from __future__ import annotations
 
@@ -15,18 +15,19 @@ from urllib.parse import urlparse
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
-LOGIN_URL = "https://login.emofid.com/Login"
+APP_URL = "https://d.easytrader.ir/"
 API_BASE = "https://api-mts.orbis.easytrader.ir"
 API_HOST = "api-mts.orbis.easytrader.ir"
 ALLOWED_HOSTS = {
+    "d.easytrader.ir",
     "login.emofid.com",
     "easytrader.emofid.com",
-    "d.easytrader.ir",
     "easytrader.ir",
     "mobile.emofid.com",
     "onlineplus.mofidonline.com",
+    API_HOST,
 }
-TRADING_HOSTS = ALLOWED_HOSTS - {"login.emofid.com"}
+APP_HOSTS = ALLOWED_HOSTS - {"login.emofid.com", API_HOST}
 OTP_MARKERS = (
     "کد تایید", "کد تأیید", "کد یکبار مصرف", "کد یک‌بار مصرف",
     "رمز یکبار مصرف", "رمز یک‌بارمصرف", "کد پیامک",
@@ -37,6 +38,7 @@ CHALLENGE_MARKERS = (
     "تأیید امنیتی", "تایید امنیتی",
 )
 AUTH_RE = re.compile(r"^Bearer\s+(.+)$", re.IGNORECASE)
+SUCCESS_SELECTOR = 'li[data-cy="mw-menu-icon"]'
 
 
 def emit(result: str, message: str, code: int) -> int:
@@ -45,11 +47,29 @@ def emit(result: str, message: str, code: int) -> int:
     return code
 
 
-def visible(locator) -> bool:
+def is_visible(locator) -> bool:
     try:
         return locator.count() > 0 and locator.first.is_visible()
     except Exception:
         return False
+
+
+def body_text(page) -> str:
+    try:
+        return (page.locator("body").inner_text(timeout=2_000) or "").lower()
+    except Exception:
+        return ""
+
+
+def has_security_challenge(page) -> bool:
+    selector = (
+        'iframe[src*="captcha" i], [id*="captcha" i], '
+        '[class*="captcha" i], input[name*="captcha" i]'
+    )
+    text = body_text(page)
+    return is_visible(page.locator(selector)) or any(
+        marker in text for marker in CHALLENGE_MARKERS
+    )
 
 
 def main() -> int:
@@ -62,13 +82,12 @@ def main() -> int:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             try:
-                # Do not block Service Workers: the trading app may use them
-                # for normal, broker-originated API activity.
+                # Keep the broker's own service workers enabled.
                 context = browser.new_context(
                     locale="fa-IR",
                     timezone_id="Asia/Tehran",
+                    viewport={"width": 1600, "height": 1000},
                 )
-
                 captured: dict[str, str] = {}
                 bearer_hosts: set[str] = set()
 
@@ -77,8 +96,6 @@ def main() -> int:
                         host = (urlparse(req.url).hostname or "").lower()
                         if not (host.endswith("emofid.com") or host.endswith("easytrader.ir")):
                             return
-                        # Request.headers may omit security-related headers in
-                        # some Playwright versions; all_headers() includes them.
                         try:
                             request_headers = req.all_headers()
                         except Exception:
@@ -92,92 +109,85 @@ def main() -> int:
                     except Exception:
                         return
 
-                # Attach at context level before the login flow. This catches
-                # requests from navigations, pages, and app-created frames.
+                # Register before navigation so app bootstrap requests are observed.
                 context.on("request", on_request)
                 page = context.new_page()
-                page.set_default_timeout(8_000)
+                page.set_default_timeout(12_000)
 
                 try:
-                    page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
-                    page.wait_for_timeout(800)
+                    page.goto(APP_URL, wait_until="domcontentloaded", timeout=35_000)
                 except PlaywrightTimeoutError:
-                    return emit("LOGIN_PAGE_TIMEOUT", "Could not load the official login page.", 3)
+                    return emit("APP_PAGE_TIMEOUT", "Could not load the EasyTrader application.", 3)
 
-                initial_host = (urlparse(page.url).hostname or "").lower()
-                if initial_host not in ALLOWED_HOSTS:
-                    return emit("UNEXPECTED_DOMAIN", "Initial redirect was outside the domain allowlist.", 4)
+                current_host = (urlparse(page.url).hostname or "").lower()
+                if current_host not in ALLOWED_HOSTS:
+                    return emit("UNEXPECTED_DOMAIN", "Initial navigation left the broker domain allowlist.", 4)
 
-                body = ""
-                try:
-                    body = (page.locator("body").inner_text(timeout=2_000) or "").lower()
-                except Exception:
-                    pass
+                # If already on the broker's sign-in page, fill its documented
+                # form selectors. Do not retry if the first attempt fails.
+                user_field = page.locator("#user-name")
+                pass_field = page.locator("#password")
 
-                captcha_sel = (
-                    'iframe[src*="captcha" i], [id*="captcha" i], '
-                    '[class*="captcha" i], input[name*="captcha" i]'
-                )
-                if visible(page.locator(captcha_sel)) or any(x in body for x in CHALLENGE_MARKERS):
-                    return emit("CHALLENGE_REQUIRED", "Security challenge detected; no bypass attempted.", 5)
+                if is_visible(pass_field) and user_field.count() > 0:
+                    if has_security_challenge(page):
+                        return emit("CHALLENGE_REQUIRED", "A security challenge was detected; no bypass was attempted.", 5)
 
-                user_box = page.locator(
-                    'input[type="text"]:visible, input[type="tel"]:visible, input:not([type]):visible'
-                )
-                pass_box = page.locator('input[type="password"]:visible')
-                if user_box.count() == 0 or not visible(pass_box):
-                    return emit("LOGIN_FORM_NOT_FOUND", "Expected username/password fields were not present.", 6)
+                    user_field.fill(username)
+                    pass_field.fill(password)
+                    submit = page.locator("#primary_form button")
+                    if not is_visible(submit):
+                        return emit("LOGIN_FORM_NOT_FOUND", "The expected broker login submit control was not present.", 6)
 
-                # Exactly one login attempt; never retry a rejected password.
-                user_box.first.fill(username)
-                pass_box.first.fill(password)
-                submit = page.get_by_role("button", name=re.compile(r"ورود|login", re.IGNORECASE))
-                if not visible(submit):
-                    submit = page.locator('button[type="submit"]:visible')
-                if not visible(submit):
-                    return emit("SUBMIT_CONTROL_NOT_FOUND", "Login submit control was not identified.", 7)
+                    submit.first.click()
+                    # Wait for the broker app's authenticated main-menu marker.
+                    try:
+                        page.locator(SUCCESS_SELECTOR).first.wait_for(
+                            state="visible", timeout=25_000
+                        )
+                    except PlaywrightTimeoutError:
+                        final_host = (urlparse(page.url).hostname or "").lower()
+                        text = body_text(page)
+                        otp_field = page.locator(
+                            'input[autocomplete="one-time-code"]:visible, '
+                            'input[name*="otp" i]:visible, input[name*="code" i]:visible'
+                        )
+                        if is_visible(otp_field) or any(x in text for x in OTP_MARKERS):
+                            return emit("OTP_REQUIRED", "The broker requested a second verification factor.", 7)
+                        if has_security_challenge(page):
+                            return emit("CHALLENGE_REQUIRED", "A security challenge appeared; no bypass was attempted.", 8)
+                        if final_host not in ALLOWED_HOSTS:
+                            return emit("UNEXPECTED_REDIRECT", "Login redirected outside the broker domain allowlist.", 9)
+                        return emit("LOGIN_NOT_CONFIRMED", "The authenticated main-menu marker did not appear; no retry was attempted.", 10)
+                else:
+                    # Login form wasn't visible immediately: the app may have
+                    # redirected through SSO. Wait briefly for the authenticated
+                    # app marker before deciding the state is unknown.
+                    try:
+                        page.locator(SUCCESS_SELECTOR).first.wait_for(
+                            state="visible", timeout=20_000
+                        )
+                    except PlaywrightTimeoutError:
+                        text = body_text(page)
+                        if any(x in text for x in OTP_MARKERS):
+                            return emit("OTP_REQUIRED", "The broker requested a second verification factor.", 7)
+                        if has_security_challenge(page):
+                            return emit("CHALLENGE_REQUIRED", "A security challenge was detected; no bypass was attempted.", 8)
+                        return emit("LOGIN_FORM_NOT_FOUND", "Neither the expected login form nor authenticated app marker appeared.", 11)
 
-                submit.first.click()
-                page.wait_for_timeout(7_000)
-
-                final_host = (urlparse(page.url).hostname or "").lower()
-                if final_host not in ALLOWED_HOSTS:
-                    return emit("UNEXPECTED_REDIRECT", "Post-login navigation left the allowlist.", 8)
-
-                final_body = ""
-                try:
-                    final_body = (page.locator("body").inner_text(timeout=2_000) or "").lower()
-                except Exception:
-                    pass
-
-                otp_box = page.locator(
-                    'input[autocomplete="one-time-code"]:visible, '
-                    'input[name*="otp" i]:visible, input[name*="code" i]:visible'
-                )
-                if visible(otp_box) or any(x in final_body for x in OTP_MARKERS):
-                    return emit("OTP_REQUIRED", "Broker requested a second verification factor.", 9)
-
-                if final_host == "login.emofid.com" and visible(
-                    page.locator('input[type="password"]:visible')
-                ):
-                    return emit("LOGIN_NOT_CONFIRMED", "Login form remains visible; no retry was attempted.", 10)
-
-                if final_host not in TRADING_HOSTS:
-                    return emit("LOGIN_NOT_CONFIRMED", "The page did not reach a known trading application.", 11)
-
-                # Wait for the app's first authenticated API requests.
-                for _ in range(20):
+                # At this point the actual app marker is visible; wait for its
+                # normal authenticated API traffic without printing any values.
+                for _ in range(24):
                     if captured.get("token"):
                         break
                     page.wait_for_timeout(500)
 
                 if not captured.get("token"):
                     hosts = ",".join(sorted(bearer_hosts)) if bearer_hosts else "none"
-                    print(f"APP_HOST={final_host}")
+                    print(f"APP_HOST={(urlparse(page.url).hostname or '').lower()}")
                     print(f"BEARER_HOSTS={hosts}")
                     return emit(
                         "TOKEN_NOT_OBSERVED",
-                        "No Bearer token was seen for the expected API host. No private API call was attempted.",
+                        "The authenticated app marker appeared, but no Bearer token for the expected API host was observed.",
                         12,
                     )
 
@@ -190,8 +200,8 @@ def main() -> int:
                     "referer": "https://d.easytrader.ir/",
                 }
 
-                # Playwright's browser-context request API is used instead of
-                # requests to remain compatible with the broker's browser-facing gateway.
+                # Playwright's browser-context request API only; no requests
+                # library fallback and no order-submit endpoint.
                 request = context.request
 
                 def get_json(path: str):
@@ -211,15 +221,15 @@ def main() -> int:
                 symbols_status = 0
                 symbols = None
                 try:
-                    symbol_response = request.post(
+                    response = request.post(
                         API_BASE + "/symbols/api/symbols/all",
                         data=json.dumps({"hash": "null"}),
                         headers={**headers, "content-type": "application/json"},
                         timeout=10_000,
                     )
-                    symbols_status = symbol_response.status
+                    symbols_status = response.status
                     if 200 <= symbols_status < 300:
-                        symbols = symbol_response.json()
+                        symbols = response.json()
                 except Exception:
                     symbols = None
 
@@ -240,22 +250,26 @@ def main() -> int:
                     )
                     if candidate:
                         try:
-                            quote_response = request.post(
+                            response = request.post(
                                 API_BASE + "/symbols/api/marketdata/v2",
                                 data=json.dumps([candidate["symbolIsin"]]),
                                 headers={**headers, "content-type": "application/json"},
                                 timeout=10_000,
                             )
-                            quote_status = quote_response.status
-                            quote_data = quote_response.json() if 200 <= quote_status < 300 else None
+                            quote_status = response.status
+                            quote_data = response.json() if 200 <= response.status < 300 else None
                             quote_ok = (
                                 isinstance(quote_data, list)
-                                and any(isinstance(row, dict) and row.get("symbolIsin") == candidate["symbolIsin"] for row in quote_data)
+                                and any(
+                                    isinstance(row, dict)
+                                    and row.get("symbolIsin") == candidate["symbolIsin"]
+                                    for row in quote_data
+                                )
                             )
                         except Exception:
                             quote_ok = False
 
-                # Only boolean health checks are exposed in this public log.
+                # Only booleans and status codes are written to public logs.
                 print(f"MONEY_READ_ONLY={'OK' if money_ok else 'FAILED'} (HTTP {money_status})")
                 print(f"ORDERS_READ_ONLY={'OK' if orders_ok else 'FAILED'} (HTTP {orders_status})")
                 print(f"SYMBOL_CATALOG_READ_ONLY={'OK' if symbols_ok else 'FAILED'} (HTTP {symbols_status})")
@@ -264,7 +278,7 @@ def main() -> int:
                 if money_ok and orders_ok and symbols_ok and quote_ok:
                     return emit(
                         "READ_ONLY_API_OK",
-                        "Account endpoints and one market quote passed schema checks; no trading endpoint was called.",
+                        "Read-only account endpoints and one market quote passed schema checks; no trading endpoint was called.",
                         0,
                     )
                 return emit(
@@ -278,6 +292,7 @@ def main() -> int:
                 except Exception:
                     pass
     except Exception as exc:
+        # Never print exception details: they may contain private URLs or data.
         return emit(
             "READ_ONLY_PROBE_ERROR",
             f"Read-only diagnostic failed ({type(exc).__name__}); no order was placed.",
