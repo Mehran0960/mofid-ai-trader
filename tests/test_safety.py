@@ -41,8 +41,8 @@ class RiskGateTests(unittest.TestCase):
     def setUp(self):
         self.intent = BuyIntent("TEST", 10_000, 1_000, 950)
         self.state = AccountRiskState(
-            equity=10_000_000,
-            available_cash=10_000_000,
+            equity=100_000_000,
+            available_cash=100_000_000,
             daily_pnl=0,
             gross_exposure=0,
             open_positions=0,
@@ -55,7 +55,7 @@ class RiskGateTests(unittest.TestCase):
         )
         self.assertTrue(result.risk_passed)
         self.assertFalse(result.live_approved)
-        self.assertEqual(result.suggested_quantity, 1_000)
+        self.assertEqual(result.suggested_quantity, 10_000)
         self.assertEqual(result.reason, "PAPER_ONLY_LIVE_LOCKED")
 
     def test_duplicate_order_is_blocked(self):
@@ -68,7 +68,7 @@ class RiskGateTests(unittest.TestCase):
         state = AccountRiskState(
             equity=10_000_000,
             available_cash=10_000_000,
-            daily_pnl=-160_000,
+            daily_pnl=-1_600_000,
             gross_exposure=0,
             open_positions=0,
             orders_today=0,
@@ -89,6 +89,20 @@ class RiskGateTests(unittest.TestCase):
         intent = BuyIntent("TEST", 100, float("nan"), 950)
         result = evaluate_buy(intent, self.state, entry_session_confirmed=True)
         self.assertEqual(result.reason, "NON_FINITE_INPUT")
+
+    def test_minimum_online_buy_order_value_is_enforced(self):
+        small_state = AccountRiskState(
+            equity=20_000_000,
+            available_cash=20_000_000,
+            daily_pnl=0,
+            gross_exposure=0,
+            open_positions=0,
+            orders_today=0,
+        )
+        result = evaluate_buy(
+            self.intent, small_state, entry_session_confirmed=True
+        )
+        self.assertEqual(result.reason, "BELOW_MINIMUM_ONLINE_ORDER_VALUE")
 
 
 if __name__ == "__main__":
