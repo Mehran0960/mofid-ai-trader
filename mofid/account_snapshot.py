@@ -224,6 +224,7 @@ def main() -> int:
                 # application API traffic; no second login attempt is made.
                 page.goto(APP_URL, wait_until="domcontentloaded", timeout=30_000)
                 page.locator(SUCCESS_SELECTOR).first.wait_for(state="visible", timeout=20_000)
+                ui_navigation_hints = collect_ui_navigation_hints(page)
                 deadline = time.monotonic() + 15
                 while "value" not in token_holder and time.monotonic() < deadline:
                     page.wait_for_timeout(250)
