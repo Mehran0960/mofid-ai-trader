@@ -85,6 +85,11 @@ class RiskGateTests(unittest.TestCase):
         result = evaluate_buy(self.intent, self.state)
         self.assertEqual(result.reason, "SESSION_NOT_CONFIRMED")
 
+    def test_non_finite_price_is_blocked(self):
+        intent = BuyIntent("TEST", 100, float("nan"), 950)
+        result = evaluate_buy(intent, self.state, entry_session_confirmed=True)
+        self.assertEqual(result.reason, "NON_FINITE_INPUT")
+
 
 if __name__ == "__main__":
     unittest.main()
