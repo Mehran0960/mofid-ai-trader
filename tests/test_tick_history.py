@@ -33,6 +33,15 @@ class TickHistoryTests(unittest.TestCase):
         self.assertEqual(bars[3].volume_delta, 7)
         self.assertEqual(bars[0].quality, QUALITY)
 
+    def test_close_uses_trade_time_even_if_sequence_numbers_are_out_of_order(self):
+        ticks = [
+            {"nTran": 2, "hEven": 90050, "pTran": 1010, "qTitTran": 1},
+            {"nTran": 99, "hEven": 90010, "pTran": 1000, "qTitTran": 1},
+        ]
+        bars = build_tick_minute_bars(ticks, symbol="TEST", trade_date=20261206)
+        self.assertEqual(len(bars), 1)
+        self.assertEqual(bars[0].candle.close, 1010)
+
     def test_deduplicates_trade_sequence_ids(self):
         ticks = [
             {"nTran": 10, "hEven": 90001, "pTran": 1000, "qTitTran": 10},
