@@ -35,6 +35,7 @@ class MarketObservation:
 class SampledBar:
     symbol: str
     timestamp_ms: int
+    trade_date: int
     candle: Candle
     volume_delta: float
     value_delta: float
@@ -165,6 +166,7 @@ def build_sampled_bars(
         bars.append(SampledBar(
             symbol=item.symbol,
             timestamp_ms=item.snapshot_ms,
+            trade_date=item.trade_date,
             candle=Candle(
                 high=high,
                 low=low,
