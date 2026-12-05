@@ -9,7 +9,7 @@ This repository is public. Do not commit credentials, session cookies, bearer to
 - Makes at most one login attempt and does not bypass OTP or security challenges.
 - Checks only the EasyTrader main menu and broker clock after login.
 - Does not read balances, positions, personal account identifiers, or orders.
-- Calls only the public market-data monitor endpoint every minute.
+- Reads only the public market-data monitor health endpoint every minute; the Cloudflare Cron owns snapshot collection.
 - Logs coarse status only; no quotes, account data, page text, screenshots, cookies, or tokens.
 - Closes the browser context at the end of the session window.
 
@@ -18,7 +18,7 @@ This repository is public. Do not commit credentials, session cookies, bearer to
 - Captures the Bearer token only in memory and requests only the read-only account-money endpoint plus the private relay.
 - Requests a GitHub Actions OIDC token with a dedicated audience; no long-lived Cloudflare API key or extra shared secret is stored in the repository.
 - The private Cloudflare Worker verifies the GitHub issuer, RS256 signature, audience, repository, main ref, exact workflow reference, event type, expiry and one-time JTI.
-- The Worker accepts allowlisted numeric balance fields and a whitelist of order fields, writes to a separate private D1 database, and exposes no public read endpoint.
+- The Worker accepts allowlisted numeric balance fields, a whitelist of order fields and a small set of non-sensitive UI navigation hints. It writes to a separate private D1 database and exposes no public read endpoint.
 - The snapshot is deleted immediately after it is read through the Cloudflare account connector. The one-time OIDC JTI remains only for its short replay-protection window.
 - Public Actions logs contain only the snapshot identifier, field count and success/failure status; no monetary value, token or account page content.
 - This workflow is read-only and cannot place, edit or cancel an order.
@@ -65,7 +65,7 @@ Actions logs in a public repository are publicly viewable. Keep all user-specifi
 
 ## Experimental strategy
 
-The signal module is an unvalidated research baseline. It emits candidate labels only and is not connected to any order route. Do not treat a candidate as investment advice or as proof of positive expectancy. Require data-quality checks, realistic transaction-cost modeling, out-of-sample validation, and paper trading.
+The signal module is an experimental research baseline; its transaction costs and risk limits are applied before a candidate may enter Paper Trading. It emits candidate labels only and is not connected to any order route. Do not treat a candidate as investment advice or as proof of positive expectancy. Require data-quality checks, realistic transaction-cost modeling, out-of-sample validation, and paper trading.
 
 ## Order execution lock
 
