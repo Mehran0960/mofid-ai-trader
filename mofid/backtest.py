@@ -271,7 +271,9 @@ def run_backtest(
                 risk_multiplier = 1.0
                 regime_label = "UNFILTERED"
                 if market_context_by_timestamp is not None:
-                    context = market_context_by_timestamp.get(bar.timestamp_ms)
+                    # The 1-minute candle is only complete at the next minute slot;
+                    # use the market-wide context captured at that close, not at its open.
+                    context = market_context_by_timestamp.get(next_bar.timestamp_ms)
                     regime = classify_market_context(context)
                     regime_label = regime.label
                     if regime.label in ("UNKNOWN", "BEAR"):
