@@ -34,12 +34,6 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install Playwright and Google Chrome
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          python -m playwright install --with-deps chrome
-
       - name: Check Tehran session window
         id: session
         run: |
@@ -53,6 +47,13 @@ jobs:
           print(f"active={str(active).lower()}")
           print(f"tehran_time={now.isoformat(timespec='seconds')}")
           PY
+
+      - name: Install Playwright and Google Chrome
+        if: steps.session.outputs.active == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chrome
 
       - name: Keep one Mofid session and collect public market snapshots
         if: steps.session.outputs.active == 'true'
