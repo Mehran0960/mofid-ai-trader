@@ -55,7 +55,7 @@ class RiskGateTests(unittest.TestCase):
         )
         self.assertTrue(result.risk_passed)
         self.assertFalse(result.live_approved)
-        self.assertEqual(result.suggested_quantity, 10_000)
+        self.assertEqual(result.suggested_quantity, 1_200)
         self.assertEqual(result.reason, "PAPER_ONLY_LIVE_LOCKED")
 
     def test_duplicate_order_is_blocked(self):
@@ -92,8 +92,8 @@ class RiskGateTests(unittest.TestCase):
 
     def test_minimum_online_buy_order_value_is_enforced(self):
         small_state = AccountRiskState(
-            equity=20_000_000,
-            available_cash=20_000_000,
+            equity=5_000_000,
+            available_cash=5_000_000,
             daily_pnl=0,
             gross_exposure=0,
             open_positions=0,
