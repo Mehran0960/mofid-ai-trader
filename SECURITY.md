@@ -18,7 +18,7 @@ This repository is public. Do not commit credentials, session cookies, bearer to
 - Captures the Bearer token only in memory and requests only the read-only account-money endpoint plus the private relay.
 - Requests a GitHub Actions OIDC token with a dedicated audience; no long-lived Cloudflare API key or extra shared secret is stored in the repository.
 - The private Cloudflare Worker verifies the GitHub issuer, RS256 signature, audience, repository, main ref, exact workflow reference, event type, expiry and one-time JTI.
-- The Worker accepts only allowlisted numeric balance fields and writes to a separate private D1 database. It exposes no public read endpoint.
+- The Worker accepts allowlisted numeric balance fields and a whitelist of order fields, writes to a separate private D1 database, and exposes no public read endpoint.
 - The snapshot is deleted immediately after it is read through the Cloudflare account connector. The one-time OIDC JTI remains only for its short replay-protection window.
 - Public Actions logs contain only the snapshot identifier, field count and success/failure status; no monetary value, token or account page content.
 - This workflow is read-only and cannot place, edit or cancel an order.
