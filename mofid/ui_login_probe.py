@@ -10,7 +10,6 @@ page text, screenshots, cookies, credentials, or session state are saved.
 from __future__ import annotations
 
 import os
-import re
 import sys
 from urllib.parse import urlparse
 
@@ -73,7 +72,6 @@ def main() -> int:
             browser = p.chromium.launch(channel="chrome", headless=True)
             try:
                 context = browser.new_context(
-                    ignore_https_errors=True,
                     locale="fa-IR",
                     timezone_id="Asia/Tehran",
                     viewport={"width": 1600, "height": 1000},
