@@ -19,12 +19,12 @@ from .strategy import Signal, analyze_long_entry
 
 @dataclass(frozen=True)
 class BacktestConfig:
-    starting_cash_rial: float = 100_000_000.0
-    risk_per_trade_pct: float = 0.005
+    starting_cash_rial: float = 10_000_000.0
+    risk_per_trade_pct: float = 0.006
     max_daily_loss_pct: float = 0.015
-    max_single_position_pct: float = 0.10
+    max_single_position_pct: float = 0.50
     max_gross_exposure_pct: float = 0.50
-    max_open_positions: int = 3
+    max_open_positions: int = 1
     max_orders_per_day: int = 6
     max_holding_bars: int = 60
     signal_every_n_bars: int = 3
