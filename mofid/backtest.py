@@ -13,6 +13,7 @@ from typing import Mapping, Sequence
 
 from .costs import EquityExecutionCosts
 from .observations import SampledBar
+from .regime import classify_market_context
 from .strategy import Signal, analyze_long_entry
 
 
@@ -86,6 +87,8 @@ class _Candidate:
     trade_date: int
     signal_at_ms: int
     signal: Signal
+    risk_multiplier: float
+    market_regime: str
 
 
 @dataclass
@@ -157,6 +160,7 @@ def _size_position(
     gross_exposure: float,
     config: BacktestConfig,
     daily_loss_room: float,
+    risk_multiplier: float = 1.0,
 ) -> tuple[int, float]:
     effective_entry_per_share = (
         config.costs.effective_buy_price(entry_reference)
@@ -170,8 +174,10 @@ def _size_position(
     if not isfinite(risk_per_share) or risk_per_share <= 0:
         return 0, 0.0
 
+    if not isfinite(risk_multiplier) or not 0 < risk_multiplier <= 1:
+        return 0, 0.0
     risk_budget = min(
-        equity * config.risk_per_trade_pct,
+        equity * config.risk_per_trade_pct * risk_multiplier,
         max(0.0, daily_loss_room),
     )
     position_budget = min(
@@ -193,6 +199,8 @@ def _size_position(
 def run_backtest(
     bars_by_symbol: Mapping[str, Sequence[SampledBar]],
     config: BacktestConfig = BacktestConfig(),
+    *,
+    market_context_by_timestamp: Mapping[int, Mapping[str, object]] | None = None,
 ) -> BacktestResult:
     """Run a day-only, long-only backtest on already quality-filtered sampled bars.
 
@@ -256,12 +264,26 @@ def run_backtest(
                 )
                 if signal.action != "BUY_CANDIDATE":
                     continue
+
+                risk_multiplier = 1.0
+                regime_label = "UNFILTERED"
+                if market_context_by_timestamp is not None:
+                    context = market_context_by_timestamp.get(bar.timestamp_ms)
+                    regime = classify_market_context(context)
+                    regime_label = regime.label
+                    if regime.label in ("UNKNOWN", "BEAR"):
+                        continue
+                    if regime.label == "NEUTRAL":
+                        risk_multiplier = 0.75
+
                 candidates_by_timestamp.setdefault(next_bar.timestamp_ms, []).append(
                     _Candidate(
                         symbol=symbol,
                         trade_date=trade_date,
                         signal_at_ms=bar.timestamp_ms,
                         signal=signal,
+                        risk_multiplier=risk_multiplier,
+                        market_regime=regime_label,
                     )
                 )
                 by_timestamp.setdefault(next_bar.timestamp_ms, {})[symbol] = next_bar
@@ -423,6 +445,7 @@ def run_backtest(
                 gross_exposure=gross_exposure,
                 config=config,
                 daily_loss_room=daily_loss_room,
+                risk_multiplier=candidate.risk_multiplier,
             )
             if quantity <= 0:
                 continue
