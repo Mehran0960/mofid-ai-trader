@@ -16,6 +16,7 @@ class RiskLimits:
     max_gross_exposure_pct: float = 0.50
     max_open_positions: int = 3
     max_orders_per_day: int = 6
+    min_online_buy_order_value_rial: int = 5_000_000
     allow_live_orders: bool = False
 
 
@@ -93,6 +94,7 @@ def evaluate_buy(
         or not 0 < limits.max_gross_exposure_pct <= 1.0
         or limits.max_open_positions < 1
         or limits.max_orders_per_day < 1
+        or limits.min_online_buy_order_value_rial < 0
     ):
         return reject("INVALID_ACCOUNT_STATE_OR_LIMITS")
     if state.duplicate_order:
@@ -124,6 +126,8 @@ def evaluate_buy(
     max_loss = suggested * risk_per_share
     if notional > state.available_cash:
         return reject("INSUFFICIENT_CASH")
+    if notional < limits.min_online_buy_order_value_rial:
+        return reject("BELOW_MINIMUM_ONLINE_ORDER_VALUE")
 
     if not limits.allow_live_orders:
         return RiskDecision(
