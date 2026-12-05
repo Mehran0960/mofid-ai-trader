@@ -92,6 +92,19 @@ class BacktestTests(unittest.TestCase):
             self.assertEqual(trade.trade_date, 20261206 if trade.signal_at_ms < 1_100_000_000 else 20261207)
             self.assertEqual(trade.exit_reason, "SESSION_END")
 
+    def test_total_drawdown_limit_closes_positions_and_halts_new_entries(self):
+        bars = build_bars(count=65)
+        config = BacktestConfig(max_total_drawdown_pct=0.0001, max_orders_per_day=6)
+        with patch("mofid.backtest.analyze_long_entry", side_effect=candidate_for):
+            result = run_backtest({"TEST": bars}, config)
+
+        self.assertGreaterEqual(result.trade_count, 1)
+        self.assertTrue(any(
+            trade.exit_reason == "MAX_TOTAL_DRAWDOWN_STOP"
+            for trade in result.trades
+        ))
+        self.assertEqual(result.trade_count, 1)
+
     def test_invalid_starting_cash_is_rejected(self):
         with self.assertRaises(ValueError):
             run_backtest({"TEST": []}, BacktestConfig(starting_cash_rial=0))
