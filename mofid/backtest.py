@@ -494,6 +494,18 @@ def run_backtest(
     win_rate = winners / len(trades) * 100.0 if trades else 0.0
     total_return = total_net / config.starting_cash_rial * 100.0
 
+    input_qualities = {
+        bar.quality
+        for bars in bars_by_symbol.values()
+        for bar in bars
+    }
+    if input_qualities == {"NATIVE_TSETMC_TICK_AGGREGATED_1M"}:
+        data_quality = "NATIVE_TSETMC_TICK_AGGREGATED_1M"
+    elif input_qualities == {"SAMPLED_POINT_TO_POINT_NOT_NATIVE_OHLC"}:
+        data_quality = "SAMPLED_POINT_TO_POINT_NOT_NATIVE_OHLC"
+    else:
+        data_quality = "MIXED_OR_UNVERIFIED_BAR_QUALITY"
+
     return BacktestResult(
         starting_cash_rial=config.starting_cash_rial,
         final_equity_rial=final_equity,
@@ -507,4 +519,5 @@ def run_backtest(
         max_drawdown_pct=max_drawdown,
         trades=tuple(trades),
         equity_curve=tuple(equity_curve),
+        data_quality=data_quality,
     )
