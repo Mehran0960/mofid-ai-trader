@@ -36,7 +36,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Run safety tests
+      - name: Run safety and native TSETMC tick tests
         run: python -m unittest discover -s tests -v
 
       - name: Probe public market data (read-only)
