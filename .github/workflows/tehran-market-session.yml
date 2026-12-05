@@ -5,6 +5,12 @@ on:
     - cron: "50 8 * * SAT,SUN,MON,TUE,WED"
       timezone: "Asia/Tehran"
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/tehran-market-session.yml"
+      - "mofid/session_supervisor.py"
 
 permissions:
   contents: read
