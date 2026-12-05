@@ -15,6 +15,8 @@ on:
       - "mofid/regime.py"
       - "mofid/costs.py"
       - "mofid/account_snapshot.py"
+      - "mofid/tick_history.py"
+      - "tests/test_tick_history.py"
       - ".github/workflows/mofid-account-snapshot.yml"
 
 permissions:
@@ -40,7 +42,7 @@ jobs:
           python-version: "3.12"
 
       - name: Compile the persistent session supervisor
-        run: python -m py_compile mofid/session_supervisor.py mofid/monitor_health_probe.py mofid/paper_session_report.py mofid/backtest.py mofid/observations.py mofid/regime.py mofid/costs.py mofid/order_form_probe.py mofid/account_snapshot.py
+        run: python -m py_compile mofid/session_supervisor.py mofid/monitor_health_probe.py mofid/paper_session_report.py mofid/backtest.py mofid/observations.py mofid/regime.py mofid/costs.py mofid/order_form_probe.py mofid/account_snapshot.py mofid/tick_history.py
 
       - name: Check Cloudflare monitor endpoint
         run: python -m mofid.monitor_health_probe
