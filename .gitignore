@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Local credentials and sessions
+.env
+.env.*
+!.env.example
+.mofid*
+playwright/.auth/
+storage_state.json
+
+# Logs and browser diagnostics
+*.log
+test-results/
+playwright-report/
