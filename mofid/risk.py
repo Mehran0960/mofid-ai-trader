@@ -5,7 +5,7 @@ There is deliberately no broker order-submission code in this module.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import floor
+from math import floor, isfinite
 
 
 @dataclass(frozen=True)
@@ -63,14 +63,38 @@ def evaluate_buy(
         return reject("SESSION_NOT_CONFIRMED")
     if not intent.symbol.strip():
         return reject("EMPTY_SYMBOL")
+    numeric_values = (
+        intent.entry_price,
+        intent.stop_price,
+        state.equity,
+        state.available_cash,
+        state.daily_pnl,
+        state.gross_exposure,
+        limits.risk_per_trade_pct,
+        limits.max_daily_loss_pct,
+        limits.max_single_position_pct,
+        limits.max_gross_exposure_pct,
+    )
+    if not all(isfinite(float(value)) for value in numeric_values):
+        return reject("NON_FINITE_INPUT")
     if intent.quantity <= 0 or intent.entry_price <= 0:
         return reject("INVALID_QUANTITY_OR_PRICE")
     if intent.stop_price <= 0 or intent.stop_price >= intent.entry_price:
         return reject("INVALID_LONG_STOP")
     if state.equity <= 0 or state.available_cash <= 0:
         return reject("INVALID_EQUITY_OR_CASH")
-    if state.gross_exposure < 0 or state.daily_pnl != state.daily_pnl:
-        return reject("INVALID_ACCOUNT_STATE")
+    if (
+        state.gross_exposure < 0
+        or state.open_positions < 0
+        or state.orders_today < 0
+        or not 0 < limits.risk_per_trade_pct <= 0.02
+        or not 0 < limits.max_daily_loss_pct <= 0.10
+        or not 0 < limits.max_single_position_pct <= 1.0
+        or not 0 < limits.max_gross_exposure_pct <= 1.0
+        or limits.max_open_positions < 1
+        or limits.max_orders_per_day < 1
+    ):
+        return reject("INVALID_ACCOUNT_STATE_OR_LIMITS")
     if state.duplicate_order:
         return reject("DUPLICATE_ORDER_BLOCKED")
     if state.open_positions >= limits.max_open_positions:
