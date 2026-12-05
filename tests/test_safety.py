@@ -47,6 +47,7 @@ class RiskGateTests(unittest.TestCase):
             gross_exposure=0,
             open_positions=0,
             orders_today=0,
+            peak_equity=10_000_000,
         )
 
     def test_paper_size_is_calculated_but_live_is_locked(self):
