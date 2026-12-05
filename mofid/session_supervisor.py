@@ -1,8 +1,8 @@
 """Continuous Tehran-session supervisor.
 
 Logs only non-sensitive status. Keeps one disposable browser session open while
-the Iranian equity market is open and requests public market snapshots from the
-Cloudflare monitor. It does not read account balances or place any order.
+the Iranian equity market is open and checks the public market monitor's health.
+It does not request market snapshots itself, read balances or place any order.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from .order_form_probe import get_top_market_symbol, probe_order_forms
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 APP_URL = "https://d.easytrader.ir/"
-MONITOR_REFRESH_URL = "https://mofid-market-monitor.m-hoseyni-6966.workers.dev/refresh"
+MONITOR_HEALTH_URL = "https://mofid-market-monitor.m-hoseyni-6966.workers.dev/health"
 ALLOWED_WEEKDAYS = frozenset({5, 6, 0, 1, 2})  # Saturday through Wednesday
 SESSION_START = dt_time(8, 45)
 SESSION_END = dt_time(12, 35)
@@ -50,34 +50,26 @@ def in_session_window(now: datetime) -> bool:
     return now.weekday() in ALLOWED_WEEKDAYS and SESSION_START <= now.timetz().replace(tzinfo=None) <= SESSION_END
 
 
-def refresh_public_market_monitor() -> str:
+def read_public_market_monitor_status() -> str:
+    """Read only the latest scheduled Worker status; never trigger a second fetch."""
     request = urllib.request.Request(
-        MONITOR_REFRESH_URL,
+        MONITOR_HEALTH_URL,
         headers={
             "Accept": "application/json",
             "User-Agent": "mofid-market-session-supervisor/1.0",
         },
-        method="POST",
-        data=b"",
+        method="GET",
     )
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
+        with urllib.request.urlopen(request, timeout=10) as response:
             payload = json.loads(response.read(64_000).decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        # Never print a response body from an external service.
-        if exc.code == 429:
-            return "RATE_LIMITED"
-        if exc.code == 409:
-            return "OUTSIDE_SESSION"
-        return f"HTTP_{exc.code}"
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
-        return "NETWORK_ERROR"
+        return "HEALTH_UNAVAILABLE"
 
-    run = payload.get("run") or {}
-    status = str(run.get("status") or "NO_RUN_STATUS")
-    if payload.get("accepted") is not True:
-        return str(payload.get("code") or status)
-    return status
+    run = payload.get("last_run") or {}
+    if payload.get("service") != "mofid-equity-shadow":
+        return "INVALID_MONITOR_SERVICE"
+    return str(run.get("status") or "NO_SNAPSHOT_YET")
 
 
 def main() -> int:
@@ -164,7 +156,7 @@ def main() -> int:
                         emit("BROKER_UI_UNAVAILABLE", POLLS=polls)
                         return 6
 
-                    last_monitor_status = refresh_public_market_monitor()
+                    last_monitor_status = read_public_market_monitor_status()
                     polls += 1
 
                     # Inspect order-ticket controls once a valid public snapshot
@@ -186,13 +178,12 @@ def main() -> int:
                         "SESSION_POLL",
                         POLL=polls,
                         TEHRAN_TIME=local_now.strftime("%H:%M:%S"),
-                        MARKET_MONITOR=last_monitor_status,
+                        MARKET_MONITOR_STATUS=last_monitor_status,
                         LIVE_ORDERS_ENABLED="false",
                     )
 
-                    # Never "catch up" with a burst after a slow request.
-                    # Every new poll is at least one full interval after the
-                    # previous one, respecting the monitor's own 55s rate gate.
+                    # The Cloudflare Cron owns data collection; this Runner
+                    # only checks session health and never duplicates snapshots.
                     time.sleep(POLL_SECONDS)
 
                 emit(
