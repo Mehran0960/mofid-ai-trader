@@ -98,10 +98,10 @@ def build_tick_minute_bars(
         return []
 
     valid.sort(key=lambda tick: (tick[0], tick[1]))
-    grouped: dict[int, list[tuple[int, float, float]]] = defaultdict(list)
+    grouped: dict[int, list[tuple[int, int, float, float]]] = defaultdict(list)
     for seconds, sequence, price, quantity in valid:
         minute_of_day = seconds // 60
-        grouped[minute_of_day].append((sequence, price, quantity))
+        grouped[minute_of_day].append((seconds, sequence, price, quantity))
 
     first_minute = min(grouped)
     last_minute = max(grouped)
@@ -111,9 +111,9 @@ def build_tick_minute_bars(
     for minute_of_day in range(first_minute, last_minute + 1):
         minute_ticks = grouped.get(minute_of_day, [])
         if minute_ticks:
-            minute_ticks.sort(key=lambda tick: tick[0])
-            prices = [tick[1] for tick in minute_ticks]
-            quantities = [tick[2] for tick in minute_ticks]
+            minute_ticks.sort(key=lambda tick: (tick[0], tick[1]))
+            prices = [tick[2] for tick in minute_ticks]
+            quantities = [tick[3] for tick in minute_ticks]
             high = max(prices)
             low = min(prices)
             close = prices[-1]
