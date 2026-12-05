@@ -225,6 +225,8 @@ def run_backtest(
 
             if clean:
                 day_last_bar[(trade_date, symbol)] = clean[-1]
+                for clean_bar in clean:
+                    by_timestamp.setdefault(clean_bar.timestamp_ms, {})[symbol] = clean_bar
 
             candles = []
             for index, bar in enumerate(clean):
@@ -251,10 +253,6 @@ def run_backtest(
                     )
                 )
                 by_timestamp.setdefault(next_bar.timestamp_ms, {})[symbol] = next_bar
-
-        for bar in ordered:
-            if bar.symbol == symbol:
-                by_timestamp.setdefault(bar.timestamp_ms, {})[symbol] = bar
 
     cash = config.starting_cash_rial
     positions: dict[str, _OpenPosition] = {}
@@ -316,6 +314,17 @@ def run_backtest(
             continue
         trade_date = next(iter(observed_days))
         if current_day != trade_date:
+            # Close yesterday's positions before the new session begins.
+            if current_day is not None:
+                for symbol in list(positions):
+                    position = positions[symbol]
+                    prior_bar = day_last_bar.get((position.trade_date, symbol))
+                    if prior_bar is not None:
+                        position.last_price = prior_bar.candle.close
+                        close_position(
+                            position, position.last_price, prior_bar.timestamp_ms,
+                            "SESSION_END",
+                        )
             current_day = trade_date
             day_start_equity[trade_date] = _mark_equity(cash, positions, config)
             day_entries[trade_date] = 0
@@ -443,10 +452,7 @@ def run_backtest(
     losers = sum(1 for trade in trades if trade.net_pnl_rial < 0)
     gross_wins = sum(trade.net_pnl_rial for trade in trades if trade.net_pnl_rial > 0)
     gross_losses = -sum(trade.net_pnl_rial for trade in trades if trade.net_pnl_rial < 0)
-    profit_factor = (
-        gross_wins / gross_losses if gross_losses > 0
-        else (None if gross_wins == 0 else float("inf"))
-    )
+    profit_factor = gross_wins / gross_losses if gross_losses > 0 else None
     win_rate = winners / len(trades) * 100.0 if trades else 0.0
     total_return = total_net / config.starting_cash_rial * 100.0
 
