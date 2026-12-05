@@ -152,6 +152,36 @@ def collect_ui_navigation_hints(page) -> list[dict[str, str]]:
     return list(unique.values())[:60]
 
 
+def collect_portfolio_structure(page) -> dict:
+    """Open the read-only portfolio tab and capture labels and table dimensions only."""
+    result = {"available": False, "route": "", "title": "", "tables": []}
+    try:
+        tab = page.locator('li[data-cy="portfolio-menu-icon"]')
+        if tab.count() == 0 or not tab.first.is_visible():
+            return result
+        tab.first.click(timeout=5_000)
+        page.wait_for_timeout(1_500)
+        result["route"] = page.url.split("?", 1)[0].split("#", 1)[0].replace("https://d.easytrader.ir", "")[:120]
+        result["title"] = page.title()[:100]
+        tables = page.locator("table, [role='grid'], .ag-root").evaluate_all(
+            """roots => roots.filter(root => {
+              const rect = root.getBoundingClientRect();
+              const style = getComputedStyle(root);
+              return rect.width > 0 && rect.height > 0 && style.display !== "none";
+            }).slice(0, 8).map(root => ({
+              headers: [...root.querySelectorAll("thead th, [role='columnheader'], .ag-header-cell-text")]
+                .map(node => (node.innerText || node.textContent || "").replace(/\\s+/g," ").trim().slice(0,80))
+                .filter(Boolean).slice(0,24),
+              rows: root.querySelectorAll("tbody tr, [role='row'], .ag-row").length
+            }))"""
+        )
+        result["tables"] = tables if isinstance(tables, list) else []
+        result["available"] = bool(result["tables"])
+    except Exception as exc:
+        result["error_code"] = type(exc).__name__
+    return result
+
+
 def collect_network_path_hints(page) -> list[str]:
     """Collect pathnames only for matching same-session app API resources."""
     try:
@@ -254,6 +284,7 @@ def main() -> int:
                 page.locator(SUCCESS_SELECTOR).first.wait_for(state="visible", timeout=20_000)
                 ui_navigation_hints = collect_ui_navigation_hints(page)
                 network_path_hints = collect_network_path_hints(page)
+                portfolio_structure = collect_portfolio_structure(page)
                 deadline = time.monotonic() + 15
                 while "value" not in token_holder and time.monotonic() < deadline:
                     page.wait_for_timeout(250)
@@ -287,6 +318,7 @@ def main() -> int:
                 money = sanitise_money(money_payload)
                 money["ui_navigation"] = ui_navigation_hints
                 money["network_paths"] = network_path_hints
+                money["portfolio_structure"] = portfolio_structure
 
                 # Read the broker order list without opening an order ticket or
                 # submitting anything. Only a narrow field whitelist is retained.
@@ -362,6 +394,8 @@ def main() -> int:
                     ORDER_COUNT=len(safe_orders) if orders_available else "unknown",
                     NAVIGATION_HINT_COUNT=len(ui_navigation_hints),
                     NETWORK_PATH_HINT_COUNT=len(network_path_hints),
+                    PORTFOLIO_STRUCTURE_AVAILABLE=str(bool(portfolio_structure.get("available"))).lower(),
+                    PORTFOLIO_TABLE_COUNT=len(portfolio_structure.get("tables") or []),
                     CURRENCY=money.get("currency", "IRR"),
                     PRIVATE_VALUES_LOGGED="false",
                     BROKER_API_USED="read-only-money-endpoint-after-UI-login",
