@@ -335,9 +335,11 @@ def main() -> int:
                     )
                 except PlaywrightTimeoutError:
                     pass
+                # Visit the portfolio tab before collecting resource-path hints,
+                # so any lazy API calls made by that tab are visible in Performance entries.
+                portfolio_structure = collect_portfolio_structure(page)
                 ui_navigation_hints = collect_ui_navigation_hints(page)
                 network_path_hints = collect_network_path_hints(page)
-                portfolio_structure = collect_portfolio_structure(page)
                 deadline = time.monotonic() + 15
                 while "value" not in token_holder and time.monotonic() < deadline:
                     page.wait_for_timeout(250)
