@@ -141,6 +141,21 @@ def main() -> int:
                         if not re.fullmatch(r"\d{1,2}:\d{2}:\d{2}", clock_text):
                             emit("BROKER_CLOCK_INVALID", POLLS=polls)
                             return 6
+                        broker_hour, broker_minute, broker_second = (
+                            int(part) for part in clock_text.split(":")
+                        )
+                        broker_seconds = broker_hour * 3600 + broker_minute * 60 + broker_second
+                        local_clock = now_tehran()
+                        local_seconds = (
+                            local_clock.hour * 3600
+                            + local_clock.minute * 60
+                            + local_clock.second
+                        )
+                        clock_drift = abs(broker_seconds - local_seconds)
+                        clock_drift = min(clock_drift, 86400 - clock_drift)
+                        if clock_drift > 120:
+                            emit("BROKER_CLOCK_DRIFT", POLLS=polls, DRIFT_SECONDS=clock_drift)
+                            return 7
                     except Exception:
                         emit("BROKER_UI_UNAVAILABLE", POLLS=polls)
                         return 6
