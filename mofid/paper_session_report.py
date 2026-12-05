@@ -22,7 +22,7 @@ from .observations import build_sampled_bars
 TEHRAN = ZoneInfo("Asia/Tehran")
 BASE_URL = "https://mofid-market-monitor.m-hoseyni-6966.workers.dev"
 MAX_SYMBOLS = 60
-HISTORY_LIMIT = 2500
+HISTORY_LIMIT = 5000
 MAX_WORKERS = 12
 MIN_BARS_PER_SYMBOL = 60
 
@@ -57,7 +57,7 @@ def fetch_symbol_history(item: dict) -> tuple[str, list]:
 
 
 def main() -> int:
-    virtual_cash = int(os.environ.get("PAPER_STARTING_CASH_RIAL", "100000000"))
+    virtual_cash = int(os.environ.get("PAPER_STARTING_CASH_RIAL", "10000000"))
     if virtual_cash <= 0:
         print("RESULT=INVALID_VIRTUAL_CAPITAL")
         return 2
@@ -154,10 +154,13 @@ def main() -> int:
     total_bars = sum(len(bars) for bars in histories.values())
     config = BacktestConfig(
         starting_cash_rial=float(virtual_cash),
+        risk_per_trade_pct=0.006,
+        max_single_position_pct=0.50,
+        max_gross_exposure_pct=0.50,
         signal_every_n_bars=3,
         signal_lookback_bars=120,
         max_orders_per_day=6,
-        max_open_positions=3,
+        max_open_positions=1,
         max_holding_bars=60,
     )
     result = run_backtest(
