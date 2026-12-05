@@ -36,8 +36,10 @@ class StrategyTests(unittest.TestCase):
 
     def test_rising_market_signal_is_only_candidate_not_order(self):
         candles = []
+        close = 100.0
         for i in range(75):
-            close = 100 + i * 0.8
+            if i:
+                close += (1.0, 1.0, -1.2)[(i - 1) % 3]
             volume = 1000 if i < 74 else 2500
             candles.append(Candle(close + 0.8, close - 0.8, close, volume))
         result = analyze_long_entry(candles)
