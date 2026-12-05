@@ -39,6 +39,10 @@ def main() -> int:
     if health.get("live_orders_enabled") is not False:
         print("RESULT=UNEXPECTED_LIVE_ORDER_FLAG")
         return 3
+    latest_count = int(health.get("latest_snapshot_rows") or 0)
+    if latest_count < 0 or latest_count > 50:
+        print("RESULT=MONITOR_LATEST_COUNT_INVALID")
+        return 6
     rows = latest.get("rows")
     if latest_status != 200 or not isinstance(rows, list) or len(rows) > 5:
         print("RESULT=MONITOR_LATEST_INVALID")
@@ -51,7 +55,7 @@ def main() -> int:
     last_run = health.get("last_run") or {}
     print("RESULT=MONITOR_HEALTH_OK")
     print(f"LIVE_ORDERS_ENABLED={str(health['live_orders_enabled']).lower()}")
-    print(f"STORED_ROWS={int(health.get('stored_rows') or 0)}")
+    print(f"LATEST_SNAPSHOT_ROWS_REPORTED={int(health.get('latest_snapshot_rows') or 0)}")
     print(f"LATEST_SNAPSHOT_ROWS={len(rows)}")
     print(f"MARKET_CONTEXT_ROWS={len(context_rows)}")
     print(f"LAST_RUN_STATUS={last_run.get('status') or 'NO_RUN_YET'}")
