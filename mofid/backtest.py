@@ -20,10 +20,10 @@ from .strategy import Signal, analyze_long_entry
 @dataclass(frozen=True)
 class BacktestConfig:
     starting_cash_rial: float = 10_000_000.0
-    risk_per_trade_pct: float = 0.006
+    risk_per_trade_pct: float = 0.01
     max_daily_loss_pct: float = 0.015
-    max_single_position_pct: float = 0.50
-    max_gross_exposure_pct: float = 0.50
+    max_single_position_pct: float = 0.52
+    max_gross_exposure_pct: float = 0.52
     max_open_positions: int = 1
     max_orders_per_day: int = 6
     max_holding_bars: int = 60
@@ -186,12 +186,15 @@ def _size_position(
         cash,
     )
     by_risk = floor(risk_budget / risk_per_share)
-    by_position = floor(position_budget / effective_entry_per_share)
+    # Exposure and the exchange minimum are based on raw order notional;
+    # fees/slippage are reserved separately from available cash.
+    by_position = floor(position_budget / entry_reference)
     by_cash = floor(cash / effective_entry_per_share)
     quantity = min(by_risk, by_position, by_cash)
     entry_cost = quantity * effective_entry_per_share
+    raw_order_notional = quantity * entry_reference
 
-    if quantity < 1 or entry_cost < config.min_online_buy_order_value_rial:
+    if quantity < 1 or raw_order_notional < config.min_online_buy_order_value_rial:
         return 0, 0.0
     return quantity, entry_cost
 
