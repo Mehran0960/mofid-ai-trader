@@ -87,7 +87,7 @@ def fetch_tick_bars(item: dict, trade_date: int) -> tuple[str, int, list, bool]:
             time.sleep(0.5 * (attempt + 1))
 
     if not isinstance(payload, dict):
-        return f"{symbol}|{code}", trade_date, [], last_error or True
+        return f"{symbol}|{code}", trade_date, [], True
     rows = payload.get("tradeHistory")
     if not isinstance(rows, list) or not rows:
         return f"{symbol}|{code}", trade_date, [], False
