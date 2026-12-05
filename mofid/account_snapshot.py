@@ -168,12 +168,32 @@ def collect_portfolio_structure(page) -> dict:
               const rect = root.getBoundingClientRect();
               const style = getComputedStyle(root);
               return rect.width > 0 && rect.height > 0 && style.display !== "none";
-            }).slice(0, 8).map(root => ({
-              headers: [...root.querySelectorAll("thead th, [role='columnheader'], .ag-header-cell-text")]
+            }).slice(0, 8).map(root => {
+              const headerNodes = [
+                ...root.querySelectorAll("thead th"),
+                ...root.querySelectorAll('[role="columnheader"]'),
+                ...root.querySelectorAll(".ag-header-cell-text")
+              ];
+              const headers = headerNodes
                 .map(node => (node.innerText || node.textContent || "").replace(/\\s+/g," ").trim().slice(0,80))
-                .filter(Boolean).slice(0,24),
-              rows: root.querySelectorAll("tbody tr, [role='row'], .ag-row").length
-            }))"""
+                .filter(Boolean).slice(0,20);
+              const rowNodes = [
+                ...root.querySelectorAll("tbody tr"),
+                ...root.querySelectorAll('[role="row"]'),
+                ...root.querySelectorAll(".ag-row")
+              ];
+              const rows = rowNodes.slice(0,25).map(row => {
+                const cells = [
+                  ...row.querySelectorAll("td"),
+                  ...row.querySelectorAll('[role="gridcell"]'),
+                  ...row.querySelectorAll(".ag-cell")
+                ];
+                return cells.slice(0,20).map(cell =>
+                  (cell.innerText || cell.textContent || "").replace(/\\s+/g," ").trim().slice(0,80)
+                );
+              }).filter(row => row.some(value => value));
+              return {headers, rows, row_count: rowNodes.length};
+            })"""
         )
         result["tables"] = tables if isinstance(tables, list) else []
         result["available"] = bool(result["tables"])
