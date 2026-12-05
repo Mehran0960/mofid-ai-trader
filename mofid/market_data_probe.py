@@ -6,14 +6,14 @@ import sys
 from .market_data import MarketDataUnavailable, fetch_market_watch
 
 
-def _max_numeric(rows, key):
+def _numeric_values(rows, key):
     values = []
     for row in rows:
         try:
             values.append(int(row[key]))
         except (KeyError, TypeError, ValueError):
             continue
-    return max(values) if values else None
+    return values
 
 
 def main() -> int:
@@ -30,15 +30,17 @@ def main() -> int:
 
     rows = snapshot["rows"]
     field_names = sorted({key for row in rows[:20] for key in row.keys()})
-    max_event_time = _max_numeric(rows, "hEven")
-    max_event_date = _max_numeric(rows, "dEven")
+    event_times = _numeric_values(rows, "hEven")
+    event_dates = [value for value in _numeric_values(rows, "dEven") if value > 0]
 
     print("RESULT=MARKET_DATA_OK")
     print(f"ROW_COUNT={snapshot['row_count']}")
     print(f"FETCHED_AT_UTC={snapshot['fetched_at_utc']}")
-    print(f"MAX_EVENT_TIME={max_event_time if max_event_time is not None else 'NOT_EXPOSED'}")
-    print(f"MAX_EVENT_DATE={max_event_date if max_event_date is not None else 'NOT_EXPOSED'}")
+    print(f"MAX_EVENT_TIME={max(event_times) if event_times else 'NOT_EXPOSED'}")
+    print(f"NONZERO_EVENT_DATE_COUNT={len(event_dates)}")
+    print(f"MAX_EVENT_DATE={max(event_dates) if event_dates else 'NOT_EXPOSED'}")
     print(f"FIELD_NAMES={','.join(field_names)}")
+    print("FRESHNESS=UNVERIFIED_UNTIL_CURRENT_SESSION_DATE_IS_CONFIRMED")
     print("RAW_QUOTES_LOGGED=false")
     return 0
 
