@@ -1,0 +1,47 @@
+name: Mofid read-only private account snapshot
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "mofid/account_snapshot.py"
+      - ".github/workflows/mofid-account-snapshot.yml"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: mofid-private-account-snapshot
+  cancel-in-progress: false
+
+jobs:
+  account-snapshot:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout trusted main-branch code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Playwright and Google Chrome
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chrome
+
+      - name: Read broker cash and buying power without trading
+        env:
+          MOFID_USERNAME: ${{ secrets.USERNAME }}
+          MOFID_PASSWORD: ${{ secrets.Password }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m mofid.account_snapshot
