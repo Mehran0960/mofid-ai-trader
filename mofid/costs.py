@@ -43,7 +43,7 @@ class EquityExecutionCosts:
         self.validate()
         entry_factor = (1.0 + self.buy_slippage_rate) * (1.0 + self.buy_fee_rate)
         exit_factor = (1.0 - self.sell_slippage_rate) * (1.0 - self.sell_fee_rate)
-        return 1.0 - entry_factor * exit_factor
+        return entry_factor / exit_factor - 1.0
 
     def effective_buy_price(self, reference_price: float) -> float:
         self.validate()
