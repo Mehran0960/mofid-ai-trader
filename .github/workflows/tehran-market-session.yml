@@ -56,7 +56,7 @@ jobs:
           pip install -r requirements.txt
           python -m playwright install --with-deps chrome
 
-      - name: Keep one Mofid session and collect public market snapshots
+      - name: Keep one Mofid session and verify market-monitor health
         if: steps.session.outputs.active == 'true'
         env:
           MOFID_USERNAME: ${{ secrets.USERNAME }}
