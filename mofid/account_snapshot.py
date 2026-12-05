@@ -157,7 +157,10 @@ def collect_portfolio_structure(page) -> dict:
     result = {"available": False, "route": "", "title": "", "tables": []}
     try:
         tab = page.locator('li[data-cy="portfolio-menu-icon"]')
-        if tab.count() == 0 or not tab.first.is_visible():
+        try:
+            tab.first.wait_for(state="visible", timeout=10_000)
+        except PlaywrightTimeoutError:
+            result["error_code"] = "PORTFOLIO_TAB_NOT_VISIBLE"
             return result
         tab.first.click(timeout=5_000)
         page.wait_for_timeout(1_500)
@@ -302,6 +305,12 @@ def main() -> int:
                 # application API traffic; no second login attempt is made.
                 page.goto(APP_URL, wait_until="domcontentloaded", timeout=30_000)
                 page.locator(SUCCESS_SELECTOR).first.wait_for(state="visible", timeout=20_000)
+                try:
+                    page.locator('li[data-cy="portfolio-menu-icon"]').first.wait_for(
+                        state="visible", timeout=8_000
+                    )
+                except PlaywrightTimeoutError:
+                    pass
                 ui_navigation_hints = collect_ui_navigation_hints(page)
                 network_path_hints = collect_network_path_hints(page)
                 portfolio_structure = collect_portfolio_structure(page)
@@ -416,6 +425,7 @@ def main() -> int:
                     NETWORK_PATH_HINT_COUNT=len(network_path_hints),
                     PORTFOLIO_STRUCTURE_AVAILABLE=str(bool(portfolio_structure.get("available"))).lower(),
                     PORTFOLIO_TABLE_COUNT=len(portfolio_structure.get("tables") or []),
+                    PORTFOLIO_READ_ERROR=portfolio_structure.get("error_code", "none"),
                     CURRENCY=money.get("currency", "IRR"),
                     PRIVATE_VALUES_LOGGED="false",
                     BROKER_API_USED="read-only-money-endpoint-after-UI-login",
