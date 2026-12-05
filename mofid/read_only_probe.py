@@ -139,40 +139,64 @@ def main() -> int:
                         return emit("LOGIN_FORM_NOT_FOUND", "The expected broker login submit control was not present.", 6)
 
                     submit.first.click()
-                    # Wait for the broker app's authenticated main-menu marker.
+                    # Give the OIDC return flow time to navigate, then verify
+                    # the browser is actually back on the trading application.
+                    page.wait_for_timeout(6_000)
+                    final_host = (urlparse(page.url).hostname or "").lower()
+                    text = body_text(page)
+                    otp_field = page.locator(
+                        'input[autocomplete="one-time-code"]:visible, '
+                        'input[name*="otp" i]:visible, input[name*="code" i]:visible'
+                    )
+                    if is_visible(otp_field) or any(x in text for x in OTP_MARKERS):
+                        return emit("OTP_REQUIRED", "The broker requested a second verification factor.", 7)
+                    if has_security_challenge(page):
+                        return emit("CHALLENGE_REQUIRED", "A security challenge appeared; no bypass was attempted.", 8)
+                    if final_host not in APP_HOSTS:
+                        return emit(
+                            "LOGIN_NOT_CONFIRMED",
+                            "The browser did not return to the EasyTrader application domain after the single login attempt.",
+                            9,
+                        )
                     try:
                         page.locator(SUCCESS_SELECTOR).first.wait_for(
-                            state="visible", timeout=25_000
+                            state="visible", timeout=15_000
                         )
                     except PlaywrightTimeoutError:
-                        final_host = (urlparse(page.url).hostname or "").lower()
-                        text = body_text(page)
-                        otp_field = page.locator(
-                            'input[autocomplete="one-time-code"]:visible, '
-                            'input[name*="otp" i]:visible, input[name*="code" i]:visible'
+                        return emit(
+                            "APP_MARKER_NOT_FOUND",
+                            "The trading application loaded but its authenticated main-menu marker was not visible.",
+                            10,
                         )
-                        if is_visible(otp_field) or any(x in text for x in OTP_MARKERS):
-                            return emit("OTP_REQUIRED", "The broker requested a second verification factor.", 7)
-                        if has_security_challenge(page):
-                            return emit("CHALLENGE_REQUIRED", "A security challenge appeared; no bypass was attempted.", 8)
-                        if final_host not in ALLOWED_HOSTS:
-                            return emit("UNEXPECTED_REDIRECT", "Login redirected outside the broker domain allowlist.", 9)
-                        return emit("LOGIN_NOT_CONFIRMED", "The authenticated main-menu marker did not appear; no retry was attempted.", 10)
                 else:
-                    # Login form wasn't visible immediately: the app may have
-                    # redirected through SSO. Wait briefly for the authenticated
-                    # app marker before deciding the state is unknown.
+                    # If the app opened without a visible login form, accept it
+                    # only when navigation is already on an application host
+                    # and the authenticated menu marker appears.
+                    final_host = (urlparse(page.url).hostname or "").lower()
+                    if final_host not in APP_HOSTS:
+                        try:
+                            page.locator("#password").wait_for(state="visible", timeout=10_000)
+                        except PlaywrightTimeoutError:
+                            return emit(
+                                "LOGIN_FORM_NOT_FOUND",
+                                "Neither the expected login form nor the trading app domain appeared.",
+                                11,
+                            )
+                        return emit(
+                            "LOGIN_FORM_NOT_READY",
+                            "The login form appeared late; the probe stopped without submitting credentials.",
+                            12,
+                        )
                     try:
                         page.locator(SUCCESS_SELECTOR).first.wait_for(
                             state="visible", timeout=20_000
                         )
                     except PlaywrightTimeoutError:
-                        text = body_text(page)
-                        if any(x in text for x in OTP_MARKERS):
-                            return emit("OTP_REQUIRED", "The broker requested a second verification factor.", 7)
-                        if has_security_challenge(page):
-                            return emit("CHALLENGE_REQUIRED", "A security challenge was detected; no bypass was attempted.", 8)
-                        return emit("LOGIN_FORM_NOT_FOUND", "Neither the expected login form nor authenticated app marker appeared.", 11)
+                        return emit(
+                            "APP_MARKER_NOT_FOUND",
+                            "The trading application was reached but the authenticated main-menu marker was not found.",
+                            13,
+                        )
 
                 # At this point the actual app marker is visible; wait for its
                 # normal authenticated API traffic without printing any values.
