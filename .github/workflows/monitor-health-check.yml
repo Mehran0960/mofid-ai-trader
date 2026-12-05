@@ -8,6 +8,7 @@ on:
     paths:
       - "mofid/monitor_health_probe.py"
       - ".github/workflows/monitor-health-check.yml"
+      - "mofid/session_supervisor.py"
 
 permissions:
   contents: read
@@ -30,6 +31,9 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+
+      - name: Compile the persistent session supervisor
+        run: python -m py_compile mofid/session_supervisor.py mofid/monitor_health_probe.py
 
       - name: Check Cloudflare monitor endpoint
         run: python -m mofid.monitor_health_probe
