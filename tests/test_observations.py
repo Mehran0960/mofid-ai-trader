@@ -60,7 +60,7 @@ class ObservationTests(unittest.TestCase):
         rows = [
             row(stamp(12, 30), 123000, 1000, 1000, 10_000_000),
             {
-                **row(stamp(12, 31) + 86_400_000, 93100, 1050, 500, 5_000_000),
+                **row(stamp(9, 31) + 86_400_000, 93100, 1050, 500, 5_000_000),
                 "trade_date": 20261207,
                 "captured_at_ms": stamp(9, 31) + 86_400_000 + 20_000,
             },
