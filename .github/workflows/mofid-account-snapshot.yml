@@ -2,6 +2,11 @@ name: Mofid read-only private account snapshot
 
 on:
   workflow_dispatch:
+  schedule:
+    # GitHub cron is UTC: 05:10 UTC = 08:40 Tehran, before the market session.
+    - cron: "10 5 * * SAT,SUN,MON,TUE,WED"
+    # 09:10 UTC = 12:40 Tehran, after the normal cash session.
+    - cron: "10 9 * * SAT,SUN,MON,TUE,WED"
   push:
     branches:
       - main
