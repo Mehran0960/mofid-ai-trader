@@ -22,6 +22,7 @@ class BacktestConfig:
     starting_cash_rial: float = 10_000_000.0
     risk_per_trade_pct: float = 0.01
     max_daily_loss_pct: float = 0.015
+    max_total_drawdown_pct: float = 0.20
     max_single_position_pct: float = 0.52
     max_gross_exposure_pct: float = 0.52
     max_open_positions: int = 1
@@ -111,6 +112,7 @@ def _validate_config(config: BacktestConfig) -> None:
         config.starting_cash_rial,
         config.risk_per_trade_pct,
         config.max_daily_loss_pct,
+        config.max_total_drawdown_pct,
         config.max_single_position_pct,
         config.max_gross_exposure_pct,
         config.max_entry_gap_atr,
@@ -125,6 +127,8 @@ def _validate_config(config: BacktestConfig) -> None:
         raise ValueError("risk_per_trade_pct must be in (0, 0.02]")
     if not 0 < config.max_daily_loss_pct <= 0.10:
         raise ValueError("max_daily_loss_pct must be in (0, 0.10]")
+    if not 0 < config.max_total_drawdown_pct <= 0.50:
+        raise ValueError("max_total_drawdown_pct must be in (0, 0.50]")
     if not 0 < config.max_single_position_pct <= 1:
         raise ValueError("max_single_position_pct must be in (0, 1]")
     if not 0 < config.max_gross_exposure_pct <= 1:
@@ -301,6 +305,7 @@ def run_backtest(
     day_entries: dict[int, int] = {}
     symbols_traded: set[tuple[int, str]] = set()
     daily_halted: set[int] = set()
+    total_drawdown_halted = False
     peak_equity = config.starting_cash_rial
     max_drawdown = 0.0
     current_day: int | None = None
@@ -399,6 +404,20 @@ def run_backtest(
                 position = positions[symbol]
                 close_position(position, position.last_price, timestamp_ms, "DAILY_LOSS_STOP")
 
+        equity = _mark_equity(cash, positions, config)
+        peak_equity = max(peak_equity, equity)
+        current_total_drawdown = (
+            (peak_equity - equity) / peak_equity if peak_equity else 0.0
+        )
+        if current_total_drawdown >= config.max_total_drawdown_pct:
+            total_drawdown_halted = True
+            for symbol in list(positions):
+                position = positions[symbol]
+                close_position(
+                    position, position.last_price, timestamp_ms,
+                    "MAX_TOTAL_DRAWDOWN_STOP",
+                )
+
         candidates = sorted(
             candidates_by_timestamp.get(timestamp_ms, []),
             key=lambda item: (
@@ -413,7 +432,7 @@ def run_backtest(
             bar = current_bars.get(symbol)
             if bar is None or bar.trade_date != trade_date:
                 continue
-            if trade_date in daily_halted:
+            if trade_date in daily_halted or total_drawdown_halted:
                 continue
             if symbol in positions or (trade_date, symbol) in symbols_traded:
                 continue
