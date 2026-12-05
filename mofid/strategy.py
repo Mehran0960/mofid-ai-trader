@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 from typing import Sequence
+
+from .costs import EquityExecutionCosts
 
 
 @dataclass(frozen=True)
@@ -78,12 +81,19 @@ def atr(candles: Sequence[Candle], period: int = 14) -> float:
     return value
 
 
-def analyze_long_entry(candles: Sequence[Candle]) -> Signal:
+def analyze_long_entry(
+    candles: Sequence[Candle],
+    *,
+    costs: EquityExecutionCosts = EquityExecutionCosts(),
+    min_net_edge_pct: float = 0.005,
+) -> Signal:
     """Return a candidate signal only when all filters align.
 
     Requires at least 60 ordered candles. The thresholds are experimental and
     must pass out-of-sample backtesting and paper trading before use.
     """
+    if not isfinite(min_net_edge_pct) or min_net_edge_pct < 0:
+        return Signal("WAIT", 0, "INVALID_COST_EDGE_THRESHOLD")
     if len(candles) < 60:
         return Signal("WAIT", 0, "INSUFFICIENT_HISTORY")
     if not _validate(candles):
@@ -127,6 +137,16 @@ def analyze_long_entry(candles: Sequence[Candle]) -> Signal:
     target = entry + 2.5 * current_atr
     if stop <= 0 or target <= entry:
         return Signal("WAIT", score, "INVALID_RISK_LEVELS")
+
+    try:
+        effective_entry = costs.effective_buy_price(entry) * (1.0 + costs.buy_fee_rate)
+        effective_target = costs.effective_sell_price(target) * (1.0 - costs.sell_fee_rate)
+        net_target_edge = (effective_target / effective_entry) - 1.0
+    except (ValueError, ZeroDivisionError):
+        return Signal("WAIT", score, "INVALID_EXECUTION_COSTS")
+    if not isfinite(net_target_edge) or net_target_edge < min_net_edge_pct:
+        return Signal("WAIT", score, "NET_EDGE_BELOW_COST_THRESHOLD")
+
     return Signal(
         "BUY_CANDIDATE",
         score,
