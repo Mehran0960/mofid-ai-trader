@@ -1,0 +1,246 @@
+"""Read-only EasyTrader account snapshot with private OIDC delivery.
+
+The broker login occurs through the normal EasyTrader web UI. The script only
+uses a read-only account-money endpoint after UI login, sanitises the response
+to known numeric balance fields, and delivers it to a private Cloudflare Worker
+using a short-lived GitHub Actions OIDC token. No account data, JWT, cookies or
+broker response body is printed or stored in the repository.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import sync_playwright
+
+TEHRAN = ZoneInfo("Asia/Tehran")
+APP_URL = "https://d.easytrader.ir/"
+API_BASE = "https://api-mts.orbis.easytrader.ir"
+ACCOUNT_MONEY_URL = API_BASE + "/easy/api/money"
+PRIVATE_STATE_URL = "https://mofid-private-account-state.m-hoseyni-6966.workers.dev/ingest"
+
+USER_SELECTOR = "#user-name"
+PASSWORD_SELECTOR = "#password"
+SUBMIT_SELECTOR = "#primary_form button"
+SUCCESS_SELECTOR = 'li[data-cy="mw-menu-icon"]'
+
+EXPECTED_KEYS = ("t0", "buyPowerT0", "buyPowerT1", "buyPowerT2", "block", "credit")
+
+
+def emit(result: str, **fields: object) -> None:
+    print("RESULT=" + result)
+    for key, value in fields.items():
+        print(f"{key}={value}")
+
+
+def request_oidc_token() -> str:
+    request_url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL", "")
+    request_secret = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "")
+    if not request_url or not request_secret:
+        raise RuntimeError("OIDC_ENVIRONMENT_MISSING")
+
+    parsed = urllib.parse.urlsplit(request_url)
+    query = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+    query = [(key, value) for key, value in query if key != "audience"]
+    query.append(("audience", "mofid-account-snapshot"))
+    token_url = urllib.parse.urlunsplit((
+        parsed.scheme, parsed.netloc, parsed.path,
+        urllib.parse.urlencode(query), parsed.fragment
+    ))
+    request = urllib.request.Request(
+        token_url,
+        headers={
+            "Authorization": "Bearer " + request_secret,
+            "Accept": "application/json",
+            "User-Agent": "mofid-private-snapshot/1.0",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            payload = json.loads(response.read(32_000).decode("utf-8"))
+    except Exception as exc:
+        raise RuntimeError("OIDC_TOKEN_REQUEST_FAILED:" + type(exc).__name__) from exc
+
+    token = payload.get("value") if isinstance(payload, dict) else None
+    if not isinstance(token, str) or len(token) < 100:
+        raise RuntimeError("OIDC_TOKEN_RESPONSE_INVALID")
+    return token
+
+
+def sanitise_money(payload: object) -> dict[str, int | float]:
+    if not isinstance(payload, dict):
+        raise RuntimeError("MONEY_RESPONSE_NOT_OBJECT")
+    safe: dict[str, int | float] = {}
+    for key in EXPECTED_KEYS:
+        value = payload.get(key)
+        if value is None:
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if number >= 0 and number == number and abs(number) != float("inf"):
+            safe[key] = int(number) if number.is_integer() else number
+    if not any(key in safe for key in ("t0", "buyPowerT0", "buyPowerT1")):
+        raise RuntimeError("MONEY_FIELDS_NOT_RECOGNISED")
+    safe["currency"] = "IRR"
+    return safe
+
+
+def deliver_private_snapshot(oidc: str, money: dict) -> dict:
+    captured = datetime.now(TEHRAN).isoformat(timespec="seconds")
+    body = json.dumps(
+        {
+            "schema_version": 1,
+            "tehran_time": captured,
+            "account": money,
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+    request = urllib.request.Request(
+        PRIVATE_STATE_URL,
+        data=body,
+        headers={
+            "Authorization": "Bearer " + oidc,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "mofid-private-snapshot/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            result = json.loads(response.read(16_000).decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        # Never print the response body or tokens to the public Actions log.
+        raise RuntimeError("PRIVATE_DELIVERY_HTTP_" + str(exc.code)) from exc
+    except Exception as exc:
+        raise RuntimeError("PRIVATE_DELIVERY_FAILED:" + type(exc).__name__) from exc
+
+    if result.get("accepted") is not True:
+        raise RuntimeError("PRIVATE_DELIVERY_NOT_ACCEPTED")
+    return result
+
+
+def main() -> int:
+    username = os.environ.get("MOFID_USERNAME", "")
+    password = os.environ.get("MOFID_PASSWORD", "")
+    if not username or not password:
+        emit("MISSING_BROKER_SECRET")
+        return 2
+
+    token_holder: dict[str, str] = {}
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="chrome", headless=True)
+            context = None
+            try:
+                context = browser.new_context(
+                    locale="fa-IR",
+                    timezone_id="Asia/Tehran",
+                    viewport={"width": 1600, "height": 1000},
+                )
+                page = context.new_page()
+                page.set_default_timeout(15_000)
+
+                # Attach before initial navigation so the first app API call
+                # cannot be missed. Never log the token or request headers.
+                def capture_authorization(request) -> None:
+                    try:
+                        if "api-mts.orbis.easytrader.ir" not in request.url:
+                            return
+                        headers = request.headers
+                        value = headers.get("authorization", "")
+                        if value.startswith("Bearer ") and len(value) > 500:
+                            token_holder["value"] = value[7:]
+                    except Exception:
+                        return
+
+                page.on("request", capture_authorization)
+                page.goto(APP_URL, wait_until="domcontentloaded", timeout=35_000)
+                page.locator(USER_SELECTOR).wait_for(state="visible", timeout=20_000)
+                page.locator(PASSWORD_SELECTOR).wait_for(state="visible", timeout=5_000)
+                page.locator(USER_SELECTOR).fill(username)
+                page.locator(PASSWORD_SELECTOR).fill(password)
+                page.locator(SUBMIT_SELECTOR).first.click()
+                page.locator(SUCCESS_SELECTOR).first.wait_for(state="visible", timeout=30_000)
+
+                # Reload once while listener is active to trigger normal
+                # application API traffic; no second login attempt is made.
+                page.goto(APP_URL, wait_until="domcontentloaded", timeout=30_000)
+                page.locator(SUCCESS_SELECTOR).first.wait_for(state="visible", timeout=20_000)
+                deadline = time.monotonic() + 15
+                while "value" not in token_holder and time.monotonic() < deadline:
+                    page.wait_for_timeout(250)
+                page.remove_listener("request", capture_authorization)
+
+                if "value" not in token_holder:
+                    emit("BROKER_LOGIN_CONFIRMED_BUT_READONLY_AUTH_NOT_OBSERVED")
+                    return 3
+
+                token = token_holder.pop("value")
+                response = context.request.get(
+                    ACCOUNT_MONEY_URL,
+                    headers={
+                        "Authorization": "Bearer " + token,
+                        "Accept": "application/json",
+                        "Accept-Language": "fa",
+                        "Origin": "https://d.easytrader.ir",
+                        "Referer": APP_URL,
+                    },
+                    timeout=15_000,
+                )
+                if response.status != 200:
+                    emit("ACCOUNT_MONEY_READ_FAILED", HTTP_STATUS=response.status)
+                    return 4
+                try:
+                    money_payload = response.json()
+                except Exception:
+                    emit("ACCOUNT_MONEY_RESPONSE_INVALID")
+                    return 5
+
+                money = sanitise_money(money_payload)
+                oidc = request_oidc_token()
+                delivery = deliver_private_snapshot(oidc, money)
+
+                emit(
+                    "PRIVATE_ACCOUNT_SNAPSHOT_STORED",
+                    SNAPSHOT_ID=delivery.get("snapshot_id", "stored"),
+                    STORED_FIELDS=delivery.get("stored_fields", 0),
+                    CURRENCY=money.get("currency", "IRR"),
+                    PRIVATE_VALUES_LOGGED="false",
+                    BROKER_API_USED="read-only-money-endpoint-after-UI-login",
+                    LIVE_ORDERS_ENABLED="false",
+                )
+                return 0
+            except PlaywrightTimeoutError:
+                emit("BROKER_LOGIN_NOT_CONFIRMED")
+                return 6
+            finally:
+                if context is not None:
+                    try:
+                        context.close()
+                    except Exception:
+                        pass
+                try:
+                    browser.close()
+                except Exception:
+                    pass
+    except Exception as exc:
+        code = str(exc)
+        safe_code = code.split(":", 1)[0].replace(" ", "_")[:80]
+        emit("ACCOUNT_SNAPSHOT_FAILED", ERROR_CODE=safe_code)
+        return 7
+
+
+if __name__ == "__main__":
+    sys.exit(main())
