@@ -36,6 +36,15 @@ def classify_market_context(context: Mapping[str, object] | None) -> MarketRegim
     valid_rows = _optional_float(context.get("valid_rows"))
     if ratio is None or not 0 <= ratio <= 1 or valid_rows is None or valid_rows < 25:
         return MarketRegime("UNKNOWN", ratio, None, None, "INVALID_BREADTH")
+    breadth_counts = [
+        _optional_float(context.get("advancers")),
+        _optional_float(context.get("decliners")),
+        _optional_float(context.get("unchanged")),
+    ]
+    if any(value is not None for value in breadth_counts):
+        count_total = sum(value or 0 for value in breadth_counts)
+        if count_total < 25:
+            return MarketRegime("UNKNOWN", ratio, None, None, "INSUFFICIENT_BREADTH_DENOMINATOR")
 
     index_change = _optional_float(context.get("index_change"))
     equal_change = _optional_float(context.get("equal_weighted_index_change"))
