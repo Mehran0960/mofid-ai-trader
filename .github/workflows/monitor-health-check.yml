@@ -9,6 +9,9 @@ on:
       - "mofid/monitor_health_probe.py"
       - ".github/workflows/monitor-health-check.yml"
       - "mofid/session_supervisor.py"
+      - "mofid/paper_session_report.py"
+      - "mofid/backtest.py"
+      - "mofid/observations.py"
 
 permissions:
   contents: read
@@ -33,7 +36,7 @@ jobs:
           python-version: "3.12"
 
       - name: Compile the persistent session supervisor
-        run: python -m py_compile mofid/session_supervisor.py mofid/monitor_health_probe.py
+        run: python -m py_compile mofid/session_supervisor.py mofid/monitor_health_probe.py mofid/paper_session_report.py mofid/backtest.py mofid/observations.py
 
       - name: Check Cloudflare monitor endpoint
         run: python -m mofid.monitor_health_probe
