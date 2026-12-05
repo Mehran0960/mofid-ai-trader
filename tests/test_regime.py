@@ -45,6 +45,15 @@ class MarketRegimeTests(unittest.TestCase):
             "UNKNOWN",
         )
 
+    def test_insufficient_breadth_denominator_fails_closed(self):
+        regime = classify_market_context(self.context(
+            advance_ratio=0.0,
+            advancers=0,
+            decliners=0,
+            unchanged=0,
+        ))
+        self.assertEqual(regime.label, "UNKNOWN")
+
 
 if __name__ == "__main__":
     unittest.main()
