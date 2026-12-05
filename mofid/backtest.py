@@ -26,6 +26,8 @@ class BacktestConfig:
     max_open_positions: int = 3
     max_orders_per_day: int = 6
     max_holding_bars: int = 60
+    signal_every_n_bars: int = 3
+    signal_lookback_bars: int = 120
     max_entry_gap_atr: float = 0.5
     min_net_edge_pct: float = 0.005
     min_online_buy_order_value_rial: int = 5_000_000
@@ -126,8 +128,13 @@ def _validate_config(config: BacktestConfig) -> None:
         raise ValueError("max_gross_exposure_pct must be in (0, 1]")
     if config.max_open_positions < 1 or config.max_orders_per_day < 1:
         raise ValueError("position and order limits must be positive")
-    if config.max_holding_bars < 1 or config.min_online_buy_order_value_rial < 0:
-        raise ValueError("invalid holding or minimum order limits")
+    if (
+        config.max_holding_bars < 1
+        or config.signal_every_n_bars < 1
+        or config.signal_lookback_bars < 60
+        or config.min_online_buy_order_value_rial < 0
+    ):
+        raise ValueError("invalid holding, signal cadence, lookback, or minimum order limits")
     if config.max_entry_gap_atr <= 0 or config.max_snapshot_gap_seconds <= 0:
         raise ValueError("gap limits must be positive")
     config.costs.validate()
@@ -231,14 +238,19 @@ def run_backtest(
             candles = []
             for index, bar in enumerate(clean):
                 candles.append(bar.candle)
-                if index < 59 or index + 1 >= len(clean):
+                if (
+                    index < 59
+                    or index + 1 >= len(clean)
+                    or (index - 59) % config.signal_every_n_bars != 0
+                ):
                     continue
                 next_bar = clean[index + 1]
                 gap = (next_bar.timestamp_ms - bar.timestamp_ms) / 1000.0
                 if gap <= 0 or gap > config.max_snapshot_gap_seconds:
                     continue
+                signal_window = candles[max(0, len(candles) - config.signal_lookback_bars):]
                 signal = analyze_long_entry(
-                    candles,
+                    signal_window,
                     costs=config.costs,
                     min_net_edge_pct=config.min_net_edge_pct,
                 )
