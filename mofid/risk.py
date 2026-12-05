@@ -4,19 +4,22 @@ There is deliberately no broker order-submission code in this module.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import floor, isfinite
+
+from .costs import EquityExecutionCosts
 
 
 @dataclass(frozen=True)
 class RiskLimits:
-    risk_per_trade_pct: float = 0.006
+    risk_per_trade_pct: float = 0.01
     max_daily_loss_pct: float = 0.015
-    max_single_position_pct: float = 0.50
-    max_gross_exposure_pct: float = 0.50
+    max_single_position_pct: float = 0.52
+    max_gross_exposure_pct: float = 0.52
     max_open_positions: int = 1
     max_orders_per_day: int = 6
     min_online_buy_order_value_rial: int = 5_000_000
+    execution_costs: EquityExecutionCosts = field(default_factory=EquityExecutionCosts)
     allow_live_orders: bool = False
 
 
@@ -106,7 +109,21 @@ def evaluate_buy(
     if state.daily_pnl <= -(state.equity * limits.max_daily_loss_pct):
         return reject("DAILY_LOSS_LIMIT_REACHED")
 
-    risk_per_share = intent.entry_price - intent.stop_price
+    try:
+        limits.execution_costs.validate()
+        effective_entry = (
+            limits.execution_costs.effective_buy_price(intent.entry_price)
+            * (1.0 + limits.execution_costs.buy_fee_rate)
+        )
+        effective_stop_proceeds = (
+            limits.execution_costs.effective_sell_price(intent.stop_price)
+            * (1.0 - limits.execution_costs.sell_fee_rate)
+        )
+    except ValueError:
+        return reject("INVALID_EXECUTION_COSTS")
+
+    # Maximum loss includes both commissions and modeled slippage.
+    risk_per_share = effective_entry - effective_stop_proceeds
     risk_budget = state.equity * limits.risk_per_trade_pct
     daily_loss_room = state.equity * limits.max_daily_loss_pct + state.daily_pnl
     risk_budget = min(risk_budget, max(0.0, daily_loss_room))
@@ -118,13 +135,15 @@ def evaluate_buy(
 
     qty_by_risk = floor(risk_budget / risk_per_share)
     qty_by_position = floor(position_budget / intent.entry_price)
-    suggested = min(intent.quantity, qty_by_risk, qty_by_position)
+    qty_by_cash = floor(state.available_cash / effective_entry)
+    suggested = min(intent.quantity, qty_by_risk, qty_by_position, qty_by_cash)
     if suggested < 1:
         return reject("POSITION_SIZE_BELOW_ONE_SHARE")
 
     notional = suggested * intent.entry_price
+    cash_required = suggested * effective_entry
     max_loss = suggested * risk_per_share
-    if notional > state.available_cash:
+    if cash_required > state.available_cash:
         return reject("INSUFFICIENT_CASH")
     if notional < limits.min_online_buy_order_value_rial:
         return reject("BELOW_MINIMUM_ONLINE_ORDER_VALUE")
