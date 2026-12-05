@@ -10,11 +10,11 @@ from math import floor, isfinite
 
 @dataclass(frozen=True)
 class RiskLimits:
-    risk_per_trade_pct: float = 0.005
+    risk_per_trade_pct: float = 0.006
     max_daily_loss_pct: float = 0.015
-    max_single_position_pct: float = 0.10
+    max_single_position_pct: float = 0.50
     max_gross_exposure_pct: float = 0.50
-    max_open_positions: int = 3
+    max_open_positions: int = 1
     max_orders_per_day: int = 6
     min_online_buy_order_value_rial: int = 5_000_000
     allow_live_orders: bool = False
