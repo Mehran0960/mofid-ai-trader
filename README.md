@@ -4,7 +4,7 @@
 
 ## وضعیت فعلی
 
-<badge>UI_LOGIN_CONFIRMED</badge>
+**وضعیت: `UI_LOGIN_CONFIRMED`**
 
 ورود به EasyTrader در GitHub Actions با روش UI-only تأیید شده است:
 
