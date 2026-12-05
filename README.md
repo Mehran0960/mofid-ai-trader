@@ -6,7 +6,7 @@
 
 **وضعیت: `UI_LOGIN_CONFIRMED`**
 
-ورود به EasyTrader در GitHub Actions با روش UI-only تأیید شده است:
+ورود به EasyTrader در GitHub Actions با روش UI-only تأیید شده است ([گزارش اجرای موفق](https://github.com/Mehran0960/mofid-ai-trader/actions/runs/47569778179)):
 
 - ورود از `https://d.easytrader.ir/`
 - استفاده از انتخابگرهای واقعی فرم ورود: `#user-name`، `#password` و `#primary_form button`
