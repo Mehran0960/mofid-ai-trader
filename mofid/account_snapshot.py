@@ -153,8 +153,8 @@ def collect_ui_navigation_hints(page) -> list[dict[str, str]]:
 
 
 def collect_portfolio_structure(page) -> dict:
-    """Open the read-only portfolio tab and capture labels and table dimensions only."""
-    result = {"available": False, "route": "", "title": "", "tables": []}
+    """Open the read-only portfolio tab and capture private table structure/rows."""
+    result = {"available": False, "route": "", "title": "", "tables": [], "tab_class": ""}
     try:
         tab = page.locator('li[data-cy="portfolio-menu-icon"]')
         try:
@@ -162,15 +162,30 @@ def collect_portfolio_structure(page) -> dict:
         except PlaywrightTimeoutError:
             result["error_code"] = "PORTFOLIO_TAB_NOT_VISIBLE"
             return result
+        result["tab_class"] = (tab.first.get_attribute("class") or "")[:120]
         tab.first.click(timeout=5_000)
-        page.wait_for_timeout(1_500)
+        page.wait_for_timeout(2_500)
+        try:
+            page.wait_for_function(
+                """() => [...document.querySelectorAll("table, [role='grid'], .ag-root")]
+                  .some(root => {
+                    const rect = root.getBoundingClientRect();
+                    const style = getComputedStyle(root);
+                    return rect.width > 0 && rect.height > 0 &&
+                      style.display !== "none" && style.visibility !== "hidden";
+                  })""",
+                timeout=8_000,
+            )
+        except PlaywrightTimeoutError:
+            pass
         result["route"] = page.url.split("?", 1)[0].split("#", 1)[0].replace("https://d.easytrader.ir", "")[:120]
         result["title"] = page.title()[:100]
         tables = page.locator("table, [role='grid'], .ag-root").evaluate_all(
             """roots => roots.filter(root => {
               const rect = root.getBoundingClientRect();
               const style = getComputedStyle(root);
-              return rect.width > 0 && rect.height > 0 && style.display !== "none";
+              return rect.width > 0 && rect.height > 0 &&
+                style.display !== "none" && style.visibility !== "hidden";
             }).slice(0, 8).map(root => {
               const headerNodes = [
                 ...root.querySelectorAll("thead th"),
@@ -195,15 +210,24 @@ def collect_portfolio_structure(page) -> dict:
                   (cell.innerText || cell.textContent || "").replace(/\\s+/g," ").trim().slice(0,80)
                 );
               }).filter(row => row.some(value => value));
-              return {headers, rows, row_count: rowNodes.length};
+              return {
+                selector: root.tagName.toLowerCase(),
+                data_cy: String(root.getAttribute("data-cy") || "").slice(0,80),
+                class_name: String(root.className && typeof root.className === "string" ? root.className : "").slice(0,120),
+                headers,
+                rows,
+                row_count: rowNodes.length
+              };
             })"""
         )
         result["tables"] = tables if isinstance(tables, list) else []
-        result["available"] = bool(result["tables"])
+        result["available"] = any(
+            isinstance(table, dict) and (table.get("headers") or table.get("rows"))
+            for table in result["tables"]
+        )
     except Exception as exc:
         result["error_code"] = type(exc).__name__
     return result
-
 
 def collect_network_path_hints(page) -> list[str]:
     """Collect pathnames only for matching same-session app API resources."""
