@@ -41,7 +41,7 @@ This repository is public. Do not commit credentials, session cookies, bearer to
 The browser context is temporary and is closed at the end of each run.
 
 ### Safety engine and market-data probe
-- Runs local tests for the Tehran session gate and risk engine.
+- Runs local tests for the Tehran session gate, risk engine and tick-history aggregation.
 - Makes a single read-only request to a community-documented public TSETMC market-watch endpoint.
 - Logs only provider status, row count, and retrieval time.
 - Does not log symbol-level quotes, personal data, account information, or broker responses.
