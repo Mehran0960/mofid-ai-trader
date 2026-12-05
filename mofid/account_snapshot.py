@@ -209,6 +209,70 @@ def main() -> int:
                     return 5
 
                 money = sanitise_money(money_payload)
+
+                # Read the broker order list without opening an order ticket or
+                # submitting anything. Only a narrow field whitelist is retained.
+                orders_available = False
+                safe_orders: list[dict] = []
+                try:
+                    orders_response = context.request.get(
+                        API_BASE + "/core/api/order",
+                        headers={
+                            "Authorization": "Bearer " + token,
+                            "Accept": "application/json",
+                            "Accept-Language": "fa",
+                            "Origin": "https://d.easytrader.ir",
+                            "Referer": APP_URL,
+                        },
+                        timeout=15_000,
+                    )
+                    if orders_response.status == 200:
+                        orders_payload = orders_response.json()
+                        orders = orders_payload.get("orders") if isinstance(orders_payload, dict) else None
+                        if isinstance(orders, list):
+                            orders_available = True
+                            for item in orders[:100]:
+                                if not isinstance(item, dict):
+                                    continue
+                                row = item.get("order") if isinstance(item.get("order"), dict) else item
+                                safe_row: dict[str, object] = {}
+                                for target, names in {
+                                    "order_id": ("orderId", "id", "orderNumber", "orderNo"),
+                                    "symbol": ("symbolName", "symbol", "title"),
+                                    "isin": ("symbolIsin", "isin"),
+                                    "side": ("side", "sideTitle", "orderSide"),
+                                    "status": ("status", "orderStatus", "state", "statusTitle"),
+                                    "created_at": ("createDateTime", "createdAt", "orderDate", "date"),
+                                }.items():
+                                    for name in names:
+                                        value = row.get(name, item.get(name))
+                                        if isinstance(value, (str, int, float)) and str(value).strip():
+                                            safe_row[target] = str(value).strip()[:100]
+                                            break
+                                for target, names in {
+                                    "quantity": ("quantity", "orderQuantity"),
+                                    "price": ("price", "orderPrice"),
+                                    "filled_quantity": ("filledQuantity", "executedQuantity", "tradeQuantity"),
+                                    "remaining_quantity": ("remainingQuantity", "remainQuantity"),
+                                }.items():
+                                    for name in names:
+                                        try:
+                                            value = float(row.get(name, item.get(name)))
+                                        except (TypeError, ValueError):
+                                            continue
+                                        if value >= 0 and value == value and abs(value) != float("inf"):
+                                            safe_row[target] = int(value) if value.is_integer() else value
+                                            break
+                                safe_orders.append(safe_row)
+                except Exception:
+                    # Balance data remains useful; report order-list unavailability.
+                    orders_available = False
+                    safe_orders = []
+
+                money["orders_available"] = orders_available
+                if orders_available:
+                    money["orders"] = safe_orders
+
                 oidc = request_oidc_token()
                 delivery = deliver_private_snapshot(oidc, money)
 
@@ -216,6 +280,8 @@ def main() -> int:
                     "PRIVATE_ACCOUNT_SNAPSHOT_STORED",
                     SNAPSHOT_ID=delivery.get("snapshot_id", "stored"),
                     STORED_FIELDS=delivery.get("stored_fields", 0),
+                    ORDER_LIST_AVAILABLE=str(orders_available).lower(),
+                    ORDER_COUNT=len(safe_orders) if orders_available else "unknown",
                     CURRENCY=money.get("currency", "IRR"),
                     PRIVATE_VALUES_LOGGED="false",
                     BROKER_API_USED="read-only-money-endpoint-after-UI-login",
