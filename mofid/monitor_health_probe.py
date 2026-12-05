@@ -1,4 +1,7 @@
-"""Non-sensitive smoke test for the public Cloudflare market monitor."""
+"""Non-sensitive smoke test for the public Cloudflare market monitor.
+
+This probe never requests the private broker session or submits an order.
+"""
 from __future__ import annotations
 
 import json
