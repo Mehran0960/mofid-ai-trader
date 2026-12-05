@@ -154,9 +154,9 @@ def main() -> int:
     total_bars = sum(len(bars) for bars in histories.values())
     config = BacktestConfig(
         starting_cash_rial=float(virtual_cash),
-        risk_per_trade_pct=0.006,
-        max_single_position_pct=0.50,
-        max_gross_exposure_pct=0.50,
+        risk_per_trade_pct=0.01,
+        max_single_position_pct=0.52,
+        max_gross_exposure_pct=0.52,
         signal_every_n_bars=3,
         signal_lookback_bars=120,
         max_orders_per_day=6,
