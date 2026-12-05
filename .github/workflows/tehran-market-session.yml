@@ -71,6 +71,6 @@ jobs:
       - name: Run multi-session paper backtest report
         if: steps.session.outputs.active == 'true'
         env:
-          PAPER_STARTING_CASH_RIAL: "100000000"
+          PAPER_STARTING_CASH_RIAL: "10000000"
           PYTHONUNBUFFERED: "1"
         run: python -m mofid.paper_session_report
