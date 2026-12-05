@@ -96,9 +96,11 @@ def sanitise_money(payload: object) -> dict[str, int | float]:
     return safe
 
 def collect_ui_navigation_hints(page) -> list[dict[str, str]]:
-    """Collect only non-sensitive navigation labels/locators likely to expose positions."""
+    """Collect only non-sensitive navigation labels and locator metadata."""
     try:
-        values = page.locator("a, button, [role='tab'], [role='menuitem']").evaluate_all(
+        values = page.locator(
+            "a, button, [role='tab'], [role='menuitem'], li[data-cy], [data-cy*='portfolio'], [data-cy*='asset']"
+        ).evaluate_all(
             """elements => elements
               .filter(element => {
                 const rect = element.getBoundingClientRect();
@@ -109,11 +111,12 @@ def collect_ui_navigation_hints(page) -> list[dict[str, str]]:
                 const label = [
                   element.getAttribute("aria-label"),
                   element.getAttribute("title"),
+                  element.getAttribute("data-cy"),
                   element.textContent
                 ].filter(Boolean).join(" ").replace(/\\s+/g, " ").trim();
-                return /دارایی|پرتفوی|پرتفو|سهام|موجودی|سفارش|account|portfolio|holding|position|asset/i.test(label);
+                return /دارایی|پرتفوی|پرتفو|سهام|موجودی|سفارش|account|portfolio|holding|position|asset|wealth|investment|stock/i.test(label);
               })
-              .slice(0, 40)
+              .slice(0, 60)
               .map(element => {
                 const rawLabel = [
                   element.getAttribute("aria-label"),
@@ -121,7 +124,7 @@ def collect_ui_navigation_hints(page) -> list[dict[str, str]]:
                   element.textContent
                 ].filter(Boolean).join(" ").replace(/\\s+/g, " ").trim();
                 const label = rawLabel
-                  .replace(/[0-9۰-۹][0-9۰-۹,٬.\s]*/g, " ")
+                  .replace(/[0-9۰-۹][0-9۰-۹,٬.\\s]*/g, " ")
                   .replace(/ریال|تومان|IRR|RIAL/gi, " ")
                   .replace(/\\s+/g, " ").trim().slice(0, 60);
                 let hrefPath = "";
@@ -139,8 +142,33 @@ def collect_ui_navigation_hints(page) -> list[dict[str, str]]:
         )
     except Exception:
         return []
-    return [item for item in values if isinstance(item, dict)]
+    unique: dict[tuple[str, str, str], dict[str, str]] = {}
+    for item in values:
+        if not isinstance(item, dict):
+            continue
+        key = (str(item.get("data_cy") or ""),str(item.get("label") or ""),str(item.get("href_path") or ""))
+        if any(key) and key not in unique:
+            unique[key] = item
+    return list(unique.values())[:60]
 
+
+def collect_network_path_hints(page) -> list[str]:
+    """Collect pathnames only for matching same-session app API resources."""
+    try:
+        paths = page.evaluate(
+            """() => performance.getEntriesByType("resource")
+              .map(entry => {
+                try { return new URL(entry.name, location.href).pathname; }
+                catch { return ""; }
+              })
+              .filter(path => /portfolio|position|holding|asset|investment|stock|equity|account|money|order|deposit|balance|share/i.test(path))
+              .map(path => path.replace(/[0-9]{5,}/g, ":id").slice(0, 160))
+              .filter(Boolean)
+              .slice(-80)"""
+        )
+    except Exception:
+        return []
+    return sorted(set(str(path) for path in paths if isinstance(path,str)))[:80]
 
 def deliver_private_snapshot(oidc: str, money: dict) -> dict:
     captured = datetime.now(TEHRAN).isoformat(timespec="seconds")
@@ -225,6 +253,7 @@ def main() -> int:
                 page.goto(APP_URL, wait_until="domcontentloaded", timeout=30_000)
                 page.locator(SUCCESS_SELECTOR).first.wait_for(state="visible", timeout=20_000)
                 ui_navigation_hints = collect_ui_navigation_hints(page)
+                network_path_hints = collect_network_path_hints(page)
                 deadline = time.monotonic() + 15
                 while "value" not in token_holder and time.monotonic() < deadline:
                     page.wait_for_timeout(250)
@@ -257,6 +286,7 @@ def main() -> int:
 
                 money = sanitise_money(money_payload)
                 money["ui_navigation"] = ui_navigation_hints
+                money["network_paths"] = network_path_hints
 
                 # Read the broker order list without opening an order ticket or
                 # submitting anything. Only a narrow field whitelist is retained.
@@ -331,6 +361,7 @@ def main() -> int:
                     ORDER_LIST_AVAILABLE=str(orders_available).lower(),
                     ORDER_COUNT=len(safe_orders) if orders_available else "unknown",
                     NAVIGATION_HINT_COUNT=len(ui_navigation_hints),
+                    NETWORK_PATH_HINT_COUNT=len(network_path_hints),
                     CURRENCY=money.get("currency", "IRR"),
                     PRIVATE_VALUES_LOGGED="false",
                     BROKER_API_USED="read-only-money-endpoint-after-UI-login",
