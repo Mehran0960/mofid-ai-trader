@@ -5,7 +5,7 @@ on:
   schedule:
     # 09:05 Tehran time; Iran equity-market days are Sat-Wed.
     # GitHub cron is UTC (Tehran is UTC+03:30).
-    - cron: "35 5 * * 0-2,5-6"
+    - cron: "35 5 * * 0-3,6"
   push:
     branches:
       - main
