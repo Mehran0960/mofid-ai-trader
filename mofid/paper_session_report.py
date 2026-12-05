@@ -257,6 +257,7 @@ def main() -> int:
     config = BacktestConfig(
         starting_cash_rial=float(virtual_cash),
         risk_per_trade_pct=0.01,
+        max_total_drawdown_pct=0.20,
         max_single_position_pct=0.52,
         max_gross_exposure_pct=0.52,
         signal_every_n_bars=3,
