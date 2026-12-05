@@ -1,0 +1,42 @@
+name: Mofid login probe (read-only)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/mofid-login-probe.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofid-login-probe
+  cancel-in-progress: false
+
+jobs:
+  login-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout trusted repository code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install browser runtime
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Run one-shot login diagnostic (no trading)
+        env:
+          MOFID_USERNAME: ${{ secrets.USERNAME }}
+          MOFID_PASSWORD: ${{ secrets.Password }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m mofid.login_probe
