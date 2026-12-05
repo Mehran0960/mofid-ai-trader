@@ -73,6 +73,7 @@ class RiskGateTests(unittest.TestCase):
             gross_exposure=0,
             open_positions=0,
             orders_today=0,
+            peak_equity=10_000_000,
         )
         result = evaluate_buy(self.intent, state, entry_session_confirmed=True)
         self.assertEqual(result.reason, "DAILY_LOSS_LIMIT_REACHED")
@@ -85,6 +86,31 @@ class RiskGateTests(unittest.TestCase):
     def test_session_confirmation_is_mandatory(self):
         result = evaluate_buy(self.intent, self.state)
         self.assertEqual(result.reason, "SESSION_NOT_CONFIRMED")
+
+    def test_unknown_peak_equity_fails_closed(self):
+        state = AccountRiskState(
+            equity=10_000_000,
+            available_cash=10_000_000,
+            daily_pnl=0,
+            gross_exposure=0,
+            open_positions=0,
+            orders_today=0,
+        )
+        result = evaluate_buy(self.intent, state, entry_session_confirmed=True)
+        self.assertEqual(result.reason, "PEAK_EQUITY_UNKNOWN")
+
+    def test_twenty_percent_total_drawdown_is_blocked(self):
+        state = AccountRiskState(
+            equity=7_900_000,
+            available_cash=7_900_000,
+            daily_pnl=0,
+            gross_exposure=0,
+            open_positions=0,
+            orders_today=0,
+            peak_equity=10_000_000,
+        )
+        result = evaluate_buy(self.intent, state, entry_session_confirmed=True)
+        self.assertEqual(result.reason, "MAX_TOTAL_DRAWDOWN_REACHED")
 
     def test_non_finite_price_is_blocked(self):
         intent = BuyIntent("TEST", 100, float("nan"), 950)
@@ -99,6 +125,7 @@ class RiskGateTests(unittest.TestCase):
             gross_exposure=0,
             open_positions=0,
             orders_today=0,
+            peak_equity=5_000_000,
         )
         result = evaluate_buy(
             self.intent, small_state, entry_session_confirmed=True
