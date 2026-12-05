@@ -130,13 +130,17 @@ def main() -> int:
                     # A lost or expired authenticated UI session stops monitoring;
                     # this version never repeatedly retries login.
                     try:
+                        broker_host = (page.url.split("/", 3)[2] if "://" in page.url else "").lower()
+                        if broker_host != "d.easytrader.ir":
+                            emit("BROKER_SESSION_HOST_CHANGED", POLLS=polls)
+                            return 4
                         if not page.locator(SUCCESS_SELECTOR).first.is_visible():
                             emit("BROKER_SESSION_LOST", POLLS=polls)
-                            return 4
+                            return 5
                         clock_text = page.locator(CLOCK_SELECTOR).first.inner_text(timeout=3_000).strip()
                         if not re.fullmatch(r"\d{1,2}:\d{2}:\d{2}", clock_text):
                             emit("BROKER_CLOCK_INVALID", POLLS=polls)
-                            return 5
+                            return 6
                     except Exception:
                         emit("BROKER_UI_UNAVAILABLE", POLLS=polls)
                         return 6
@@ -151,11 +155,10 @@ def main() -> int:
                         LIVE_ORDERS_ENABLED="false",
                     )
 
-                    next_poll += POLL_SECONDS
-                    delay = max(1.0, next_poll - time.monotonic())
-                    if delay > POLL_SECONDS:
-                        delay = POLL_SECONDS
-                    time.sleep(delay)
+                    # Never "catch up" with a burst after a slow request.
+                    # Every new poll is at least one full interval after the
+                    # previous one, respecting the monitor's own 55s rate gate.
+                    time.sleep(POLL_SECONDS)
 
                 emit(
                     "SESSION_FINISHED",
