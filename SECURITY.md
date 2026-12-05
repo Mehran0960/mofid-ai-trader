@@ -4,6 +4,21 @@ This repository is public. Do not commit credentials, session cookies, bearer to
 
 ## Current workflows
 
+### Tehran session monitor
+- Starts one disposable Chrome session during the configured Tehran trading window.
+- Makes at most one login attempt and does not bypass OTP or security challenges.
+- Checks only the EasyTrader main menu and broker clock after login.
+- Does not read balances, positions, personal account identifiers, or orders.
+- Calls only the public market-data monitor endpoint every minute.
+- Logs coarse status only; no quotes, account data, page text, screenshots, cookies, or tokens.
+- Closes the browser context at the end of the session window.
+
+### Cloudflare market monitor
+- Stores public market-watch snapshots and coarse monitor status in a dedicated D1 database.
+- Rejects data unless the event date matches the current Tehran date and the latest event is within the configured freshness window.
+- Has no broker authentication and no order-submission route.
+- The public health/latest/history endpoints expose public market data only.
+
 ### UI login check
 - Uses credentials only from GitHub Actions Secrets.
 - Makes at most one login attempt.
@@ -45,9 +60,9 @@ The signal module is an unvalidated research baseline. It emits candidate labels
 ## Order execution lock
 
 The risk engine is paper-only. `allow_live_orders` defaults to false. There is no live order adapter in this repository. Do not add a live adapter until:
-1. Mofid has confirmed in writing that the intended automation method is permitted for this account and has clarified any required algorithmic-trading approval/tagging.
-2. UI login and read-only account-state retrieval are independently verified.
-3. Symbol, side, quantity, price, price-step, price-band, and total order value are validated before submission.
+1. Read-only account-state and order-list retrieval are independently verified.
+2. Buying power, open positions, pending orders, partial fills, and available cash are reconciled safely.
+3. Symbol, side, quantity, price tick, price band, minimum/maximum quantity, and total order value are validated before submission.
 4. Duplicate-order protection, daily loss limits, position limits, drawdown limits, and an independent kill switch are implemented and tested.
 5. Every submitted order is checked against the broker's actual order list and partial fills are reconciled.
 6. The account owner explicitly approves the live-trading stage.
