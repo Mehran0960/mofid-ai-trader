@@ -19,6 +19,8 @@ from zoneinfo import ZoneInfo
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
+from .order_form_probe import get_top_market_symbol, probe_order_forms
+
 TEHRAN = ZoneInfo("Asia/Tehran")
 APP_URL = "https://d.easytrader.ir/"
 MONITOR_REFRESH_URL = "https://mofid-market-monitor.m-hoseyni-6966.workers.dev/refresh"
@@ -94,6 +96,8 @@ def main() -> int:
 
     polls = 0
     last_monitor_status = "NOT_STARTED"
+    order_form_probe_done = False
+    order_form_probe_attempts = 0
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel="chrome", headless=True)
@@ -162,6 +166,22 @@ def main() -> int:
 
                     last_monitor_status = refresh_public_market_monitor()
                     polls += 1
+
+                    # Inspect order-ticket controls once a valid public snapshot
+                    # exists; never click the final submit control.
+                    if last_monitor_status == "OK" and not order_form_probe_done:
+                        order_form_probe_attempts += 1
+                        symbol = get_top_market_symbol(order_form_probe_attempts - 1)
+                        probe = probe_order_forms(page, symbol)
+                        if probe.symbol_selected or order_form_probe_attempts >= 3:
+                            order_form_probe_done = True
+                            emit(
+                                "ORDER_FORM_PROBE",
+                                BUY_FORM_READY=str(probe.buy_form_ready).lower(),
+                                SELL_FORM_READY=str(probe.sell_form_ready).lower(),
+                                ATTEMPTS=order_form_probe_attempts,
+                                FINAL_SUBMIT_CLICKED="false",
+                            )
                     emit(
                         "SESSION_POLL",
                         POLL=polls,
