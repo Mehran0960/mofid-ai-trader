@@ -14,6 +14,7 @@ from .costs import EquityExecutionCosts
 class RiskLimits:
     risk_per_trade_pct: float = 0.01
     max_daily_loss_pct: float = 0.015
+    max_total_drawdown_pct: float = 0.20
     max_single_position_pct: float = 0.52
     max_gross_exposure_pct: float = 0.52
     max_open_positions: int = 1
@@ -40,6 +41,7 @@ class AccountRiskState:
     open_positions: int
     orders_today: int
     duplicate_order: bool = False
+    peak_equity: float | None = None
 
 
 @dataclass(frozen=True)
@@ -74,6 +76,7 @@ def evaluate_buy(
         state.available_cash,
         state.daily_pnl,
         state.gross_exposure,
+        limits.max_total_drawdown_pct,
         limits.risk_per_trade_pct,
         limits.max_daily_loss_pct,
         limits.max_single_position_pct,
@@ -93,6 +96,7 @@ def evaluate_buy(
         or state.orders_today < 0
         or not 0 < limits.risk_per_trade_pct <= 0.02
         or not 0 < limits.max_daily_loss_pct <= 0.10
+        or not 0 < limits.max_total_drawdown_pct <= 0.50
         or not 0 < limits.max_single_position_pct <= 1.0
         or not 0 < limits.max_gross_exposure_pct <= 1.0
         or limits.max_open_positions < 1
@@ -102,6 +106,12 @@ def evaluate_buy(
         return reject("INVALID_ACCOUNT_STATE_OR_LIMITS")
     if state.duplicate_order:
         return reject("DUPLICATE_ORDER_BLOCKED")
+    if state.peak_equity is None or not isfinite(float(state.peak_equity)) or state.peak_equity <= 0:
+        return reject("PEAK_EQUITY_UNKNOWN")
+    high_watermark = max(state.peak_equity, state.equity)
+    drawdown_pct = max(0.0, (high_watermark - state.equity) / high_watermark)
+    if drawdown_pct >= limits.max_total_drawdown_pct:
+        return reject("MAX_TOTAL_DRAWDOWN_REACHED")
     if state.open_positions >= limits.max_open_positions:
         return reject("MAX_OPEN_POSITIONS")
     if state.orders_today >= limits.max_orders_per_day:
