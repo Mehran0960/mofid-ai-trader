@@ -95,6 +95,52 @@ def sanitise_money(payload: object) -> dict[str, int | float]:
     safe["currency"] = "IRR"
     return safe
 
+def collect_ui_navigation_hints(page) -> list[dict[str, str]]:
+    """Collect only non-sensitive navigation labels/locators likely to expose positions."""
+    try:
+        values = page.locator("a, button, [role='tab'], [role='menuitem']").evaluate_all(
+            """elements => elements
+              .filter(element => {
+                const rect = element.getBoundingClientRect();
+                const style = window.getComputedStyle(element);
+                const visible = rect.width > 0 && rect.height > 0 &&
+                  style.display !== "none" && style.visibility !== "hidden";
+                if (!visible) return false;
+                const label = [
+                  element.getAttribute("aria-label"),
+                  element.getAttribute("title"),
+                  element.textContent
+                ].filter(Boolean).join(" ").replace(/\\s+/g, " ").trim();
+                return /دارایی|پرتفوی|پرتفو|سهام|موجودی|سفارش|account|portfolio|holding|position|asset/i.test(label);
+              })
+              .slice(0, 40)
+              .map(element => {
+                const rawLabel = [
+                  element.getAttribute("aria-label"),
+                  element.getAttribute("title"),
+                  element.textContent
+                ].filter(Boolean).join(" ").replace(/\\s+/g, " ").trim();
+                const label = rawLabel
+                  .replace(/[0-9۰-۹][0-9۰-۹,٬.\s]*/g, " ")
+                  .replace(/ریال|تومان|IRR|RIAL/gi, " ")
+                  .replace(/\\s+/g, " ").trim().slice(0, 60);
+                let hrefPath = "";
+                try {
+                  if (element.href) hrefPath = new URL(element.href, location.origin).pathname.slice(0, 120);
+                } catch {}
+                return {
+                  tag: String(element.tagName || "").toLowerCase().slice(0, 12),
+                  role: String(element.getAttribute("role") || "").slice(0, 24),
+                  data_cy: String(element.getAttribute("data-cy") || "").slice(0, 80),
+                  label,
+                  href_path: hrefPath
+                };
+              })"""
+        )
+    except Exception:
+        return []
+    return [item for item in values if isinstance(item, dict)]
+
 
 def deliver_private_snapshot(oidc: str, money: dict) -> dict:
     captured = datetime.now(TEHRAN).isoformat(timespec="seconds")
@@ -209,6 +255,7 @@ def main() -> int:
                     return 5
 
                 money = sanitise_money(money_payload)
+                money["ui_navigation"] = ui_navigation_hints
 
                 # Read the broker order list without opening an order ticket or
                 # submitting anything. Only a narrow field whitelist is retained.
@@ -282,6 +329,7 @@ def main() -> int:
                     STORED_FIELDS=delivery.get("stored_fields", 0),
                     ORDER_LIST_AVAILABLE=str(orders_available).lower(),
                     ORDER_COUNT=len(safe_orders) if orders_available else "unknown",
+                    NAVIGATION_HINT_COUNT=len(ui_navigation_hints),
                     CURRENCY=money.get("currency", "IRR"),
                     PRIVATE_VALUES_LOGGED="false",
                     BROKER_API_USED="read-only-money-endpoint-after-UI-login",
