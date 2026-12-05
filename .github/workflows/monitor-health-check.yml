@@ -17,6 +17,7 @@ on:
       - "mofid/account_snapshot.py"
       - "mofid/tick_history.py"
       - "tests/test_tick_history.py"
+      - "mofid/monitor_health_probe.py"
       - ".github/workflows/mofid-account-snapshot.yml"
 
 permissions:
