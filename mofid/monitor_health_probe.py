@@ -9,38 +9,48 @@ import sys
 import urllib.error
 import urllib.request
 
-HEALTH_URL = "https://mofid-market-monitor.m-hoseyni-6966.workers.dev/health"
+BASE_URL = "https://mofid-market-monitor.m-hoseyni-6966.workers.dev"
 
 
-def main() -> int:
+def get_json(path: str) -> tuple[int, dict]:
     request = urllib.request.Request(
-        HEALTH_URL,
+        BASE_URL + path,
         headers={"Accept": "application/json", "User-Agent": "mofid-monitor-health-check/1.0"},
         method="GET",
     )
+    with urllib.request.urlopen(request, timeout=15) as response:
+        return response.status, json.loads(response.read(256_000).decode("utf-8"))
+
+
+def main() -> int:
     try:
-        with urllib.request.urlopen(request, timeout=15) as response:
-            status = response.status
-            payload = json.loads(response.read(64_000).decode("utf-8"))
+        status, health = get_json("/health")
+        latest_status, latest = get_json("/latest?limit=5")
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
         print("RESULT=MONITOR_HEALTH_UNAVAILABLE")
         print(f"DETAIL={type(exc).__name__}")
         return 1
 
-    if status != 200 or payload.get("service") != "mofid-equity-shadow":
+    if status != 200 or health.get("service") != "mofid-equity-shadow":
         print("RESULT=MONITOR_HEALTH_INVALID")
         print(f"HTTP_STATUS={status}")
         return 2
-    if payload.get("live_orders_enabled") is not False:
+    if health.get("live_orders_enabled") is not False:
         print("RESULT=UNEXPECTED_LIVE_ORDER_FLAG")
         return 3
+    rows = latest.get("rows")
+    if latest_status != 200 or not isinstance(rows, list) or len(rows) > 5:
+        print("RESULT=MONITOR_LATEST_INVALID")
+        return 4
 
+    last_run = health.get("last_run") or {}
     print("RESULT=MONITOR_HEALTH_OK")
-    print(f"LIVE_ORDERS_ENABLED={str(payload['live_orders_enabled']).lower()}")
-    print(f"STORED_ROWS={int(payload.get('stored_rows') or 0)}")
-    last_run = payload.get("last_run") or {}
+    print(f"LIVE_ORDERS_ENABLED={str(health['live_orders_enabled']).lower()}")
+    print(f"STORED_ROWS={int(health.get('stored_rows') or 0)}")
+    print(f"LATEST_SNAPSHOT_ROWS={len(rows)}")
     print(f"LAST_RUN_STATUS={last_run.get('status') or 'NO_RUN_YET'}")
     print("PRIVATE_ACCOUNT_DATA_EXPOSED=false")
+    print("RAW_QUOTE_ROWS_LOGGED=false")
     return 0
 
 
