@@ -7,6 +7,7 @@ on:
       - main
     paths:
       - ".github/workflows/mofid-readonly-probe.yml"
+      - "mofid/read_only_probe.py"
 
 permissions:
   contents: read
@@ -21,10 +22,10 @@ jobs:
     timeout-minutes: 8
     steps:
       - name: Checkout trusted repository code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
