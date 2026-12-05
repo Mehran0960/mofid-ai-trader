@@ -38,6 +38,10 @@ Secrets are passed only to the login-probe step as environment variables. Public
 
 Actions logs in a public repository are publicly viewable. Keep all user-specific outputs out of them.
 
+## Experimental strategy
+
+The signal module is an unvalidated research baseline. It emits candidate labels only and is not connected to any order route. Do not treat a candidate as investment advice or as proof of positive expectancy. Require data-quality checks, realistic transaction-cost modeling, out-of-sample validation, and paper trading.
+
 ## Order execution lock
 
 The risk engine is paper-only. `allow_live_orders` defaults to false. There is no live order adapter in this repository. Do not add a live adapter until:
