@@ -17,6 +17,7 @@ from playwright.sync_api import sync_playwright
 
 LOGIN_URL = "https://login.emofid.com/Login"
 API_BASE = "https://api-mts.orbis.easytrader.ir"
+API_HOST = "api-mts.orbis.easytrader.ir"
 ALLOWED_HOSTS = {
     "login.emofid.com",
     "easytrader.emofid.com",
@@ -61,11 +62,39 @@ def main() -> int:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             try:
+                # Do not block Service Workers: the trading app may use them
+                # for normal, broker-originated API activity.
                 context = browser.new_context(
                     locale="fa-IR",
                     timezone_id="Asia/Tehran",
-                    service_workers="block",
                 )
+
+                captured: dict[str, str] = {}
+                bearer_hosts: set[str] = set()
+
+                def on_request(req) -> None:
+                    try:
+                        host = (urlparse(req.url).hostname or "").lower()
+                        if not (host.endswith("emofid.com") or host.endswith("easytrader.ir")):
+                            return
+                        # Request.headers may omit security-related headers in
+                        # some Playwright versions; all_headers() includes them.
+                        try:
+                            request_headers = req.all_headers()
+                        except Exception:
+                            request_headers = req.headers or {}
+                        auth = request_headers.get("authorization", "")
+                        match = AUTH_RE.match(auth.strip())
+                        if match and len(match.group(1)) > 64:
+                            bearer_hosts.add(host)
+                            if host == API_HOST and not captured.get("token"):
+                                captured["token"] = match.group(1)
+                    except Exception:
+                        return
+
+                # Attach at context level before the login flow. This catches
+                # requests from navigations, pages, and app-created frames.
+                context.on("request", on_request)
                 page = context.new_page()
                 page.set_default_timeout(8_000)
 
@@ -75,7 +104,8 @@ def main() -> int:
                 except PlaywrightTimeoutError:
                     return emit("LOGIN_PAGE_TIMEOUT", "Could not load the official login page.", 3)
 
-                if (urlparse(page.url).hostname or "").lower() not in ALLOWED_HOSTS:
+                initial_host = (urlparse(page.url).hostname or "").lower()
+                if initial_host not in ALLOWED_HOSTS:
                     return emit("UNEXPECTED_DOMAIN", "Initial redirect was outside the domain allowlist.", 4)
 
                 body = ""
@@ -96,25 +126,9 @@ def main() -> int:
                 )
                 pass_box = page.locator('input[type="password"]:visible')
                 if user_box.count() == 0 or not visible(pass_box):
-                    return emit("LOGIN_FORM_NOT_FOUND", "Expected login fields were not present.", 6)
+                    return emit("LOGIN_FORM_NOT_FOUND", "Expected username/password fields were not present.", 6)
 
-                # Capture a short-lived access token only in process memory.
-                # It is never written to an artifact, cache, or log.
-                captured: dict[str, str] = {}
-
-                def on_request(req) -> None:
-                    try:
-                        host = (urlparse(req.url).hostname or "").lower()
-                        if host != "api-mts.orbis.easytrader.ir" or captured.get("token"):
-                            return
-                        auth = (req.headers or {}).get("authorization", "")
-                        match = AUTH_RE.match(auth.strip())
-                        if match and len(match.group(1)) > 64:
-                            captured["token"] = match.group(1)
-                    except Exception:
-                        return
-
-                page.on("request", on_request)
+                # Exactly one login attempt; never retry a rejected password.
                 user_box.first.fill(username)
                 pass_box.first.fill(password)
                 submit = page.get_by_role("button", name=re.compile(r"ورود|login", re.IGNORECASE))
@@ -151,20 +165,23 @@ def main() -> int:
                 if final_host not in TRADING_HOSTS:
                     return emit("LOGIN_NOT_CONFIRMED", "The page did not reach a known trading application.", 11)
 
-                # Wait briefly for application API calls to expose the Bearer token.
-                for _ in range(10):
+                # Wait for the app's first authenticated API requests.
+                for _ in range(20):
                     if captured.get("token"):
                         break
                     page.wait_for_timeout(500)
 
-                token = captured.get("token")
-                if not token:
+                if not captured.get("token"):
+                    hosts = ",".join(sorted(bearer_hosts)) if bearer_hosts else "none"
+                    print(f"APP_HOST={final_host}")
+                    print(f"BEARER_HOSTS={hosts}")
                     return emit(
                         "TOKEN_NOT_OBSERVED",
-                        "The trading page loaded, but no API authorization header was observed.",
+                        "No Bearer token was seen for the expected API host. No private API call was attempted.",
                         12,
                     )
 
+                token = captured["token"]
                 headers = {
                     "authorization": f"Bearer {token}",
                     "accept": "application/json, text/plain, */*",
@@ -214,7 +231,6 @@ def main() -> int:
                 symbol_rows = symbols.get("symbols") if isinstance(symbols, dict) else None
                 symbols_ok = isinstance(symbol_rows, list) and len(symbol_rows) > 0
 
-                # Test one live quote endpoint only when the catalog schema is valid.
                 quote_ok = False
                 quote_status = 0
                 if symbols_ok:
@@ -240,7 +256,6 @@ def main() -> int:
                             quote_ok = False
 
                 # Only boolean health checks are exposed in this public log.
-                # No cash balance, position, order, symbol, ISIN, or token is printed.
                 print(f"MONEY_READ_ONLY={'OK' if money_ok else 'FAILED'} (HTTP {money_status})")
                 print(f"ORDERS_READ_ONLY={'OK' if orders_ok else 'FAILED'} (HTTP {orders_status})")
                 print(f"SYMBOL_CATALOG_READ_ONLY={'OK' if symbols_ok else 'FAILED'} (HTTP {symbols_status})")
