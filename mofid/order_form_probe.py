@@ -34,7 +34,7 @@ class OrderFormProbeResult:
     sell_form_ready: bool
 
 
-def get_top_market_symbol() -> str | None:
+def get_top_market_symbol(rank: int = 0) -> str | None:
     request = urllib.request.Request(
         MARKET_URL,
         headers={"Accept": "application/json", "User-Agent": "mofid-ui-form-probe/1.0"},
@@ -49,11 +49,14 @@ def get_top_market_symbol() -> str | None:
     rows = payload.get("rows") if isinstance(payload, dict) else None
     if not isinstance(rows, list):
         return None
+    candidates = []
     for row in rows:
         symbol = str(row.get("symbol") or "").strip()
         code = str(row.get("ins_code") or "")
         if symbol and re.fullmatch(r"\d{5,24}", code):
-            return symbol
+            candidates.append(symbol)
+    if 0 <= rank < len(candidates):
+        return candidates[rank]
     return None
 
 
