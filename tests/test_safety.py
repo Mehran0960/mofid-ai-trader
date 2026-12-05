@@ -41,8 +41,8 @@ class RiskGateTests(unittest.TestCase):
     def setUp(self):
         self.intent = BuyIntent("TEST", 10_000, 1_000, 950)
         self.state = AccountRiskState(
-            equity=100_000_000,
-            available_cash=100_000_000,
+            equity=10_000_000,
+            available_cash=10_000_000,
             daily_pnl=0,
             gross_exposure=0,
             open_positions=0,
