@@ -13,6 +13,16 @@ This repository is public. Do not commit credentials, session cookies, bearer to
 - Logs coarse status only; no quotes, account data, page text, screenshots, cookies, or tokens.
 - Closes the browser context at the end of the session window.
 
+### Private account snapshot
+- Performs one normal UI login with the configured broker credentials.
+- Captures the Bearer token only in memory and requests only the read-only account-money endpoint plus the private relay.
+- Requests a GitHub Actions OIDC token with a dedicated audience; no long-lived Cloudflare API key or extra shared secret is stored in the repository.
+- The private Cloudflare Worker verifies the GitHub issuer, RS256 signature, audience, repository, main ref, exact workflow reference, event type, expiry and one-time JTI.
+- The Worker accepts only allowlisted numeric balance fields and writes to a separate private D1 database. It exposes no public read endpoint.
+- The snapshot is deleted immediately after it is read through the Cloudflare account connector. The one-time OIDC JTI remains only for its short replay-protection window.
+- Public Actions logs contain only the snapshot identifier, field count and success/failure status; no monetary value, token or account page content.
+- This workflow is read-only and cannot place, edit or cancel an order.
+
 ### Cloudflare market monitor
 - Stores public market-watch snapshots and coarse monitor status in a dedicated D1 database.
 - Rejects data unless the event date matches the current Tehran date and the latest event is within the configured freshness window.
@@ -49,7 +59,7 @@ Secrets are passed only to the login-probe step as environment variables. Public
 - do not expose secrets to workflows triggered by untrusted pull requests;
 - do not merge unreviewed code into the default branch;
 - do not add third-party actions or scripts that can access credentials;
-- never print environment variables, page text, cookies, tokens, portfolio rows, or order rows to the Actions log.
+- never print environment variables, page text, cookies, tokens, portfolio rows, order rows or balances to the Actions log.
 
 Actions logs in a public repository are publicly viewable. Keep all user-specific outputs out of them.
 
