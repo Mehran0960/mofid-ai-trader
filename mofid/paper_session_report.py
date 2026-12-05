@@ -104,6 +104,25 @@ def main() -> int:
         if len(selected) >= MAX_SYMBOLS:
             break
 
+    try:
+        context_payload = fetch_json("/context-history?limit=2500")
+    except Exception as exc:
+        print("RESULT=MARKET_CONTEXT_UNAVAILABLE")
+        print(f"ERROR_TYPE={type(exc).__name__}")
+        print("LIVE_ORDERS_ENABLED=false")
+        return 0
+    context_rows = context_payload.get("rows")
+    if not isinstance(context_rows, list) or len(context_rows) < 50:
+        print("RESULT=INSUFFICIENT_MARKET_CONTEXT")
+        print(f"CONTEXT_ROWS={len(context_rows) if isinstance(context_rows, list) else 0}")
+        print("LIVE_ORDERS_ENABLED=false")
+        return 0
+    context_by_timestamp = {
+        int(row["snapshot_slot_ms"]): row
+        for row in context_rows
+        if row.get("snapshot_slot_ms") is not None
+    }
+
     histories: dict[str, list] = {}
     failed_histories = 0
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
@@ -141,7 +160,11 @@ def main() -> int:
         max_open_positions=3,
         max_holding_bars=60,
     )
-    result = run_backtest(histories, config)
+    result = run_backtest(
+        histories,
+        config,
+        market_context_by_timestamp=context_by_timestamp,
+    )
 
     print("RESULT=PAPER_BACKTEST_COMPLETE")
     print("CAPITAL_TYPE=VIRTUAL_NOT_BROKER_BALANCE")
@@ -150,6 +173,7 @@ def main() -> int:
     print(f"SYMBOLS_WITH_VALID_HISTORY={len(histories)}")
     print(f"HISTORY_REQUEST_FAILURES={failed_histories}")
     print(f"SESSIONS_COVERED={len(all_dates)}")
+    print(f"MARKET_CONTEXT_SNAPSHOTS={len(context_by_timestamp)}")
     print(f"SAMPLED_BARS={total_bars}")
     print(f"PAPER_TRADES={result.trade_count}")
     print(f"WIN_RATE_PCT={result.win_rate_pct:.4f}")
