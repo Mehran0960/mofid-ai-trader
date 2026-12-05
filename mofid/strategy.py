@@ -1,0 +1,137 @@
+"""Conservative long-entry signal template; not validated or connected to orders."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Sequence
+
+
+@dataclass(frozen=True)
+class Candle:
+    high: float
+    low: float
+    close: float
+    volume: float
+
+
+@dataclass(frozen=True)
+class Signal:
+    action: str
+    score: int
+    reason: str
+    entry_price: float | None = None
+    stop_price: float | None = None
+    target_price: float | None = None
+
+
+def _validate(candles: Sequence[Candle]) -> bool:
+    return all(
+        c.high > 0 and c.low > 0 and c.close > 0 and c.volume >= 0
+        and c.high >= c.low
+        and c.low <= c.close <= c.high
+        for c in candles
+    )
+
+
+def ema_series(values: Sequence[float], period: int) -> list[float]:
+    if period < 2 or len(values) < period:
+        raise ValueError("not enough values for EMA")
+    alpha = 2.0 / (period + 1.0)
+    current = sum(values[:period]) / period
+    result = [current]
+    for value in values[period:]:
+        current = alpha * value + (1.0 - alpha) * current
+        result.append(current)
+    return result
+
+
+def rsi(values: Sequence[float], period: int = 14) -> float:
+    if period < 2 or len(values) <= period:
+        raise ValueError("not enough values for RSI")
+    changes = [values[i] - values[i - 1] for i in range(1, len(values))]
+    gains = [max(change, 0.0) for change in changes]
+    losses = [max(-change, 0.0) for change in changes]
+    avg_gain = sum(gains[:period]) / period
+    avg_loss = sum(losses[:period]) / period
+    for gain, loss in zip(gains[period:], losses[period:]):
+        avg_gain = ((period - 1) * avg_gain + gain) / period
+        avg_loss = ((period - 1) * avg_loss + loss) / period
+    if avg_loss == 0:
+        return 100.0 if avg_gain > 0 else 50.0
+    return 100.0 - (100.0 / (1.0 + avg_gain / avg_loss))
+
+
+def atr(candles: Sequence[Candle], period: int = 14) -> float:
+    if period < 2 or len(candles) <= period:
+        raise ValueError("not enough candles for ATR")
+    true_ranges = []
+    for index in range(1, len(candles)):
+        current = candles[index]
+        previous_close = candles[index - 1].close
+        true_ranges.append(max(
+            current.high - current.low,
+            abs(current.high - previous_close),
+            abs(current.low - previous_close),
+        ))
+    value = sum(true_ranges[:period]) / period
+    for true_range in true_ranges[period:]:
+        value = ((period - 1) * value + true_range) / period
+    return value
+
+
+def analyze_long_entry(candles: Sequence[Candle]) -> Signal:
+    """Return a candidate signal only when all filters align.
+
+    Requires at least 60 ordered candles. The thresholds are experimental and
+    must pass out-of-sample backtesting and paper trading before use.
+    """
+    if len(candles) < 60:
+        return Signal("WAIT", 0, "INSUFFICIENT_HISTORY")
+    if not _validate(candles):
+        return Signal("WAIT", 0, "INVALID_CANDLE_DATA")
+
+    closes = [c.close for c in candles]
+    volumes = [c.volume for c in candles]
+    fast = ema_series(closes, 9)
+    medium = ema_series(closes, 21)
+    slow = ema_series(closes, 50)
+    current_rsi = rsi(closes, 14)
+    current_atr = atr(candles, 14)
+    total_volume = sum(volumes[-20:])
+    vwap = (
+        sum(((c.high + c.low + c.close) / 3.0) * c.volume for c in candles[-20:])
+        / total_volume
+        if total_volume > 0 else 0.0
+    )
+    prior_avg_volume = sum(volumes[-21:-1]) / 20.0
+    relative_volume = volumes[-1] / prior_avg_volume if prior_avg_volume > 0 else 0.0
+
+    checks = {
+        "EMA_TREND": fast[-1] > medium[-1] > slow[-1],
+        "EMA_MOMENTUM": medium[-1] > medium[-3],
+        "ABOVE_VWAP": vwap > 0 and closes[-1] > vwap,
+        "RSI_RANGE": 52.0 <= current_rsi <= 68.0,
+        "RELATIVE_VOLUME": relative_volume >= 1.2,
+        "ATR_VALID": current_atr > 0,
+    }
+    score = round(100 * sum(checks.values()) / len(checks))
+    failed = [name for name, passed in checks.items() if not passed]
+    if failed:
+        return Signal(
+            "WAIT",
+            score,
+            "FILTERS_NOT_ALIGNED:" + ",".join(failed),
+        )
+
+    entry = closes[-1]
+    stop = entry - 1.5 * current_atr
+    target = entry + 2.5 * current_atr
+    if stop <= 0 or target <= entry:
+        return Signal("WAIT", score, "INVALID_RISK_LEVELS")
+    return Signal(
+        "BUY_CANDIDATE",
+        score,
+        "ALL_EXPERIMENTAL_FILTERS_ALIGNED",
+        entry_price=entry,
+        stop_price=stop,
+        target_price=target,
+    )
