@@ -70,7 +70,7 @@ def select_liquid_universe(
         if not isinstance(source, dict):
             continue
         code = str(source.get("ins_code") or source.get("insCode") or "").strip()
-        symbol = str(source.get("symbol") or source.get("lVal18AFC") or "").strip()
+        symbol = str(source.get("symbol") or source.get("lVal18AFC") or source.get("lva") or "").strip()
         if not code.isdigit() or not symbol:
             continue
 

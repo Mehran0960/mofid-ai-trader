@@ -18,9 +18,9 @@ class HistoricalUniverseTests(unittest.TestCase):
 
     def test_raw_marketwatch_is_only_normalised_for_symbol_selection(self):
         rows = [
-            {"insCode": "111111111", "lVal18AFC": "FIRST", "qTotCap": 5000, "qTotTran5J": 10, "pDrCotVal": 500},
-            {"insCode": "222222222", "lVal18AFC": "SECOND", "qTotCap": 9000, "qTotTran5J": 10, "pDrCotVal": 900},
-            {"insCode": "333333333", "lVal18AFC": "THIRD", "qTotCap": 0, "qTotTran5J": 20, "pDrCotVal": 100},
+            {"insCode": "111111111", "lva": "FIRST", "lvc": "First company", "qTotCap": 5000, "qTotTran5J": 10, "pDrCotVal": 500},
+            {"insCode": "222222222", "lva": "SECOND", "lvc": "Second company", "qTotCap": 9000, "qTotTran5J": 10, "pDrCotVal": 900},
+            {"insCode": "333333333", "lva": "THIRD", "lvc": "Third company", "qTotCap": 0, "qTotTran5J": 20, "pDrCotVal": 100},
         ]
         latest, selected = select_liquid_universe(rows, fallback_date=20261206)
 
