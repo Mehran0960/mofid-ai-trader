@@ -1,3 +1,4 @@
+import csv
 import json
 import math
 import unittest
@@ -12,6 +13,8 @@ from mofid.daily_signal_scan import (
     resolve_market_session_date,
     restore_paper_state,
     scan_candidates,
+    select_paper_candidates,
+    _write_report,
     select_history_universe,
     summarize_strategy_diagnostics,
 )
@@ -95,6 +98,46 @@ class DailySignalScanTests(unittest.TestCase):
         self.assertEqual(MAX_UNIVERSE, 50)
         self.assertEqual(len(requested), 35)
         self.assertEqual(requested[-1]["symbol"], "S34")
+
+    def test_only_historically_selected_strategy_is_promoted_to_paper(self):
+        candidates = [
+            {"symbol": "A", "strategy": "trend_pullback"},
+            {"symbol": "B", "strategy": "breakout_20"},
+        ]
+        paper = select_paper_candidates(candidates)
+        self.assertEqual([item["symbol"] for item in paper], ["B"])
+
+    def test_report_csv_accepts_all_current_candidate_fields(self):
+        candidate = {
+            "rank": 1,
+            "symbol": "TEST",
+            "strategy": "breakout_20",
+            "paper_eligible": True,
+            "signal_score": 80,
+            "last_close": 100.0,
+            "entry_min": 99.0,
+            "entry_max": 101.0,
+            "stop_reference": 95.0,
+            "target_reference": 110.0,
+            "target_net_pct": 5.0,
+            "risk_multiplier": 1.0,
+            "market_regime": "BULL",
+            "history_bars": 150,
+            "trade_date": 20261206,
+            "signal_reason": "BREAKOUT_20",
+            "entry_policy": "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND",
+        }
+        with TemporaryDirectory() as directory:
+            output_dir = Path(directory)
+            with patch("mofid.daily_signal_scan.OUTPUT_DIR", output_dir):
+                with patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": ""}):
+                    _write_report({}, "# report", [candidate], None)
+            csv_path = output_dir / "daily-opportunity-scan.csv"
+            with csv_path.open(encoding="utf-8-sig", newline="") as handle:
+                row = next(csv.DictReader(handle))
+        self.assertEqual(row["symbol"], "TEST")
+        self.assertEqual(row["risk_multiplier"], "1.0")
+        self.assertEqual(row["entry_policy"], "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND")
 
     def test_strategy_diagnostics_count_candidates_without_changing_gates(self):
         diagnostics = summarize_strategy_diagnostics(

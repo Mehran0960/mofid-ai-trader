@@ -32,6 +32,9 @@ from .historical_research import select_liquid_universe
 TEHRAN = ZoneInfo("Asia/Tehran")
 MAX_UNIVERSE = 50
 MIN_HISTORY_BARS = 120
+# Only strategy selected by the latest sealed historical hold-out is paper-eligible.
+# Other families remain visible for research and must pass a fresh walk-forward first.
+PAPER_STRATEGY = "breakout_20"
 MIN_SYMBOLS = 5
 WORKERS = 6
 OUTPUT_DIR = Path("reports")
@@ -99,6 +102,11 @@ def select_history_universe(selected: Sequence[Mapping[str, object]]) -> list[Ma
     return list(selected[:MAX_UNIVERSE])
 
 
+def select_paper_candidates(candidates: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:
+    """Promote only the historically selected strategy into the Paper ledger."""
+    return [item for item in candidates if item.get("strategy") == PAPER_STRATEGY]
+
+
 def paper_portfolio_summary(state: dict) -> dict:
     positions = state.get("positions", [])
     pending = state.get("pending_entries", [])
@@ -154,9 +162,11 @@ def _write_report(
         )
     csv_path = OUTPUT_DIR / "daily-opportunity-scan.csv"
     fieldnames = [
-        "rank", "symbol", "strategy", "signal_score", "last_close",
-        "entry_min", "entry_max", "stop_reference", "target_reference",
-        "target_net_pct", "market_regime", "history_bars",
+        "rank", "symbol", "strategy", "paper_eligible", "signal_score",
+        "last_close", "entry_min", "entry_max", "stop_reference",
+        "target_reference", "target_net_pct", "risk_multiplier",
+        "market_regime", "history_bars", "trade_date", "signal_reason",
+        "entry_policy",
     ]
     with csv_path.open("w", newline="", encoding="utf-8-sig") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
@@ -644,8 +654,10 @@ def main() -> int:
     for index, item in enumerate(candidates[:10], 1):
         row = dict(item)
         row["rank"] = index
+        row["paper_eligible"] = row["strategy"] == PAPER_STRATEGY
         rows.append(row)
 
+    paper_candidates = select_paper_candidates(rows)
     paper_state, state_source = restore_paper_state(starting_cash)
     paper_events: list[dict] = []
     if paper_state is not None:
@@ -675,7 +687,7 @@ def main() -> int:
                         MarketRegime("UNKNOWN", None, None, None, "NO_HISTORICAL_LIVE_CONTEXT"),
                         replay_daily_regime,
                     ).label
-                replay_candidates = candidates[:10] if replay_date == market_date else []
+                replay_candidates = paper_candidates[:10] if replay_date == market_date else []
                 paper_state, session_events = process_paper_session(
                     paper_state,
                     replay_bars,
@@ -695,9 +707,11 @@ def main() -> int:
     else:
         portfolio = None
 
-    status = "SIGNALS_FOUND" if rows else (
-        "MARKET_REGIME_BLOCKED" if regime_label in ("UNKNOWN", "BEAR")
-        else "NO_QUALIFIED_SIGNAL"
+    status = "PAPER_SIGNALS_FOUND" if paper_candidates else (
+        "RESEARCH_CANDIDATES_ONLY" if rows else (
+            "MARKET_REGIME_BLOCKED" if regime_label in ("UNKNOWN", "BEAR")
+            else "NO_QUALIFIED_SIGNAL"
+        )
     )
     markdown = [
         "# Mofid next-session opportunity scan",
@@ -718,6 +732,9 @@ def main() -> int:
         f"- Portfolio dates replayed: **{len(replay_dates) if 'replay_dates' in locals() else 0}**",
         f"- Paper state: **{state_source}**",
         f"- Virtual starting capital: **{starting_cash:,} IRR** (not broker balance)",
+        f"- Paper-eligible strategy: **{PAPER_STRATEGY}**",
+        f"- Research candidates: **{len(rows)}**",
+        f"- Paper-eligible candidates: **{len(paper_candidates)}**",
         "- Order status: **NO BROKER ORDER SUBMITTED**",
         "",
     ]
@@ -777,11 +794,12 @@ def main() -> int:
         ])
 
     if rows:
-        markdown.append("| Rank | Symbol | Strategy | Score | Last close | Next-open entry band | Stop ref. | Target ref. | Target net |")
-        markdown.append("|---:|---|---|---:|---:|---:|---:|---:|---:|")
+        markdown.append("| Rank | Symbol | Strategy | Use | Score | Last close | Next-open entry band | Stop ref. | Target ref. | Target net |")
+        markdown.append("|---:|---|---|---|---:|---:|---:|---:|---:|---:|")
         for item in rows:
+            eligibility = "PAPER" if item["paper_eligible"] else "RESEARCH ONLY"
             markdown.append(
-                f"| {item['rank']} | {item['symbol']} | {item['strategy']} | "
+                f"| {item['rank']} | {item['symbol']} | {item['strategy']} | {eligibility} | "
                 f"{item['signal_score']} | {item['last_close']:.2f} | "
                 f"{item['entry_min']:.2f}–{item['entry_max']:.2f} | "
                 f"{item['stop_reference']:.2f} | {item['target_reference']:.2f} | "
@@ -814,6 +832,9 @@ def main() -> int:
         "symbols_with_empty_history": history_empty,
         "history_failures": history_failures,
         "strategy_diagnostics": strategy_diagnostics,
+        "paper_strategy": PAPER_STRATEGY,
+        "paper_eligible_candidate_count": len(paper_candidates),
+        "paper_eligible_candidates": paper_candidates,
         "market_regime": regime_label,
         "market_regime_reason": regime_reason,
         "live_context_regime": context_regime.label,
@@ -839,6 +860,8 @@ def main() -> int:
     print(f"SYMBOLS_EMPTY_HISTORY={history_empty}")
     print(f"HISTORY_FETCH_FAILURES={history_failures}")
     print(f"CANDIDATES={len(rows)}")
+    print(f"PAPER_ELIGIBLE_CANDIDATES={len(paper_candidates)}")
+    print(f"PAPER_STRATEGY={PAPER_STRATEGY}")
     print(f"PAPER_STATE_SOURCE={state_source}")
     print(f"PAPER_EQUITY_RIAL={portfolio['equity_rial'] if portfolio else 'NOT_AVAILABLE'}")
     print(f"PAPER_OPEN_POSITIONS={portfolio['open_positions'] if portfolio else 'NOT_AVAILABLE'}")
