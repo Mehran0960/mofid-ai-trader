@@ -70,24 +70,31 @@ def flow_row(
 
 
 class SmartMoneyTests(unittest.TestCase):
-    def test_detects_aligned_legal_and_retail_accumulation(self):
-        item = analyze_instrument_flow(market_row(), flow_row())
+    def test_detects_legal_accumulation_from_real_sellers(self):
+        flow = flow_row(
+            real_buy=1_000_000,
+            real_sell=3_000_000,
+            legal_buy=3_000_000,
+            legal_sell=500_000,
+        )
+        item = analyze_instrument_flow(market_row(), flow)
         self.assertIsNotNone(item)
         self.assertEqual(item["signal_state"], "ACCUMULATION_WATCH")
         self.assertGreater(item["smart_money_score"], 68)
         self.assertTrue(item["flow_values_are_estimated"])
-        self.assertIn("LEGAL_NET_BUY", item["evidence"])
-        self.assertIn("REAL_NET_BUY", item["evidence"])
+        self.assertEqual(item["institutional_flow_direction"], "LEGAL_INFLOW")
+        self.assertIn("LEGAL_NET_BUY_FROM_REAL_SELLERS", item["evidence"])
+        self.assertIn("REAL_SELLING_PRESSURE", item["evidence"])
 
     def test_detects_distribution_when_large_participant_flow_is_negative(self):
         market = market_row(last=98.0, vwap=102.0, book_bid=100_000_000, book_ask=900_000_000)
         flow = flow_row(
-            real_buy=500_000,
-            real_sell=3_500_000,
+            real_buy=3_500_000,
+            real_sell=500_000,
             legal_buy=200_000,
             legal_sell=3_200_000,
-            real_buy_count=100,
-            real_sell_count=80,
+            real_buy_count=80,
+            real_sell_count=100,
             legal_buy_count=2,
             legal_sell_count=6,
         )
@@ -95,6 +102,7 @@ class SmartMoneyTests(unittest.TestCase):
         self.assertIsNotNone(item)
         self.assertEqual(item["signal_state"], "DISTRIBUTION_WARNING")
         self.assertLess(item["smart_money_score"], 35)
+        self.assertEqual(item["institutional_flow_direction"], "LEGAL_OUTFLOW")
 
     def test_does_not_call_a_single_signal_smart_money(self):
         market = market_row(
@@ -252,8 +260,8 @@ class SmartMoneyTests(unittest.TestCase):
                     "turnover_rial": 100_000_000_000,
                     "real_net_value_rial_estimate": 2_000_000_000,
                     "legal_net_value_rial_estimate": 3_000_000_000,
-                    "combined_net_flow_rial_estimate": 5_000_000_000,
-                    "combined_net_flow_turnover_pct": 5.0,
+                    "institutional_net_flow_rial_estimate": 3_000_000_000,
+                    "institutional_net_flow_turnover_pct": 3.0,
                     "positive_legal_flow_share_pct": 75.0,
                 },
                 "gold_fund": {
@@ -265,8 +273,8 @@ class SmartMoneyTests(unittest.TestCase):
                     "turnover_rial": 40_000_000_000,
                     "real_net_value_rial_estimate": 1_000_000_000,
                     "legal_net_value_rial_estimate": 1_000_000_000,
-                    "combined_net_flow_rial_estimate": 2_000_000_000,
-                    "combined_net_flow_turnover_pct": 5.0,
+                    "institutional_net_flow_rial_estimate": 1_000_000_000,
+                    "institutional_net_flow_turnover_pct": 2.5,
                     "positive_legal_flow_share_pct": 75.0,
                 },
             },
@@ -318,6 +326,52 @@ class SmartMoneyTests(unittest.TestCase):
         )
         self.assertEqual(report["flow_join_coverage_pct"], 100.0)
         self.assertEqual(report["asset_flows"]["equity"]["flow_direction"], "INSUFFICIENT_COVERAGE")
+
+
+    def test_contradictory_real_and_legal_buying_is_not_smart_money(self):
+        flow = flow_row(
+            real_buy=3_000_000,
+            real_sell=1_000_000,
+            legal_buy=3_000_000,
+            legal_sell=500_000,
+        )
+        item = analyze_instrument_flow(market_row(), flow)
+        self.assertIsNotNone(item)
+        self.assertEqual(item["signal_state"], "OBSERVE_ONLY")
+        self.assertEqual(item["institutional_flow_direction"], "UNCONFIRMED")
+        self.assertIn("REAL_LEGAL_FLOW_NOT_ALIGNED", item["evidence"])
+
+    def test_asset_class_direction_uses_legal_flow_with_real_counterflow(self):
+        rows = [
+            market_row(code=str(index), symbol=f"نماد{index}", yval=300)
+            for index in range(1, 4)
+        ]
+        flows = [
+            flow_row(
+                code=str(index),
+                real_buy=1_000_000,
+                real_sell=3_000_000,
+                legal_buy=3_000_000,
+                legal_sell=1_000_000,
+            )
+            for index in range(1, 4)
+        ]
+        report = build_market_flow_report(
+            rows,
+            flows,
+            freshness={"status": "FRESH"},
+            market_coverage={
+                "equity": {
+                    "eligible_instruments": 3,
+                    "eligible_turnover_rial": 30_000_000_000,
+                }
+            },
+        )
+        group = report["asset_flows"]["equity"]
+        self.assertEqual(group["flow_direction"], "INFLOW")
+        self.assertEqual(group["institutional_flow_direction"], "LEGAL_INFLOW")
+        self.assertGreater(group["legal_net_flow_turnover_pct"], 0)
+        self.assertLess(group["real_net_flow_turnover_pct"], 0)
 
 
 if __name__ == "__main__":
