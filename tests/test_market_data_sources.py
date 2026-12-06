@@ -6,6 +6,8 @@ from urllib.parse import parse_qs, urlparse
 from mofid.market_data import (
     MarketDataUnavailable,
     fetch_client_type_all,
+    fetch_client_type_snapshot,
+    fetch_client_type_snapshots,
     fetch_market_watch,
 )
 
@@ -72,6 +74,71 @@ class MarketDataSourceTests(unittest.TestCase):
     def test_invalid_timeout_is_rejected(self):
         with self.assertRaises(ValueError):
             fetch_client_type_all(timeout=31)
+
+
+    @patch("mofid.market_data.urlopen")
+    def test_current_day_client_type_snapshot_parses_per_instrument_row(self, urlopen):
+        payload = {
+            "clientType": {
+                "buy_I_Volume": 120,
+                "sell_I_Volume": 40,
+                "buy_N_Volume": 60,
+                "sell_N_Volume": 20,
+                "buy_CountI": 3,
+                "sell_CountI": 2,
+                "buy_CountN": 1,
+                "sell_CountN": 1,
+            }
+        }
+        urlopen.return_value = FakeResponse(json.dumps(payload).encode())
+        result = fetch_client_type_snapshot("123456789")
+        self.assertEqual(result["insCode"], "123456789")
+        self.assertEqual(result["buy_I_Volume"], 120)
+        request = urlopen.call_args.args[0]
+        self.assertIn("/api/ClientType/GetClientType/123456789/1/0", request.full_url)
+
+    @patch("mofid.market_data.urlopen")
+    def test_current_day_client_type_snapshot_accepts_singleton_list(self, urlopen):
+        payload = {"clientType": [{"buy_I_Volume": 10, "sell_I_Volume": 5}]}
+        urlopen.return_value = FakeResponse(json.dumps(payload).encode())
+        result = fetch_client_type_snapshot("123456789")
+        self.assertEqual(result["buy_I_Volume"], 10)
+
+    def test_current_day_client_type_rejects_invalid_instrument_code(self):
+        for code in ("", "123", "abcde", "123456789/1"):
+            with self.subTest(code=code):
+                with self.assertRaises(ValueError):
+                    fetch_client_type_snapshot(code)
+
+    @patch("mofid.market_data.urlopen")
+    def test_current_day_client_type_batch_returns_coverage_and_failures(self, urlopen):
+        def response_for(request, timeout):
+            if "222222222" in request.full_url:
+                raise TimeoutError("simulated timeout")
+            body = json.dumps({
+                "clientType": {
+                    "buy_I_Volume": 100,
+                    "sell_I_Volume": 50,
+                    "buy_N_Volume": 20,
+                    "sell_N_Volume": 10,
+                }
+            }).encode()
+            return FakeResponse(body)
+
+        urlopen.side_effect = response_for
+        result = fetch_client_type_snapshots(
+            ["111111111", "222222222", "111111111"],
+            max_workers=2,
+        )
+        self.assertEqual(result["requested_count"], 2)
+        self.assertEqual(result["row_count"], 1)
+        self.assertEqual(result["failed_count"], 1)
+        self.assertEqual(result["rows"][0]["insCode"], "111111111")
+
+    def test_current_day_client_type_batch_caps_requests(self):
+        with self.assertRaises(ValueError):
+            fetch_client_type_snapshots([str(i + 100000) for i in range(201)])
+
 
 
 if __name__ == "__main__":
