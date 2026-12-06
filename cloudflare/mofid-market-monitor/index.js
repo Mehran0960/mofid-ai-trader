@@ -291,6 +291,63 @@ async function collectMarketWatch(env, startedAt) {
     selectedSourceHost = chosenSource.host;
     latestObservedDate = chosenSource.latestObservedDate;
     observedCurrentDayRows = chosenSource.currentRows;
+    if (chosenSource.currentRows < 25) {
+      let webgwDiagnostic = "WEBGW_NOT_TESTED";
+      let webgwHttpStatus = null;
+      let webgwRows = 0;
+      try {
+        const webgwResponse = await fetch("https://webgw.tse.ir/InstrumentProvider/api/v1/MarketWatch/MarketWatchCash/fa", {
+          method: "GET",
+          headers: {
+            "user-agent": USER_AGENT,
+            "accept": "application/json,text/plain,*/*",
+            "referer": "https://www.tse.ir/"
+          },
+          redirect: "manual",
+          signal: AbortSignal.timeout(6000)
+        });
+        webgwHttpStatus = webgwResponse.status;
+        if (!webgwResponse.ok) {
+          webgwDiagnostic = "WEBGW_HTTP_" + String(webgwResponse.status);
+        } else {
+          const webgwPayload = await webgwResponse.json();
+          let items = [];
+          if (webgwPayload && Array.isArray(webgwPayload.Items)) {
+            items = webgwPayload.Items;
+          } else if (webgwPayload && Array.isArray(webgwPayload.items)) {
+            items = webgwPayload.items;
+          }
+          webgwRows = items.length;
+          const sample = items[0] && typeof items[0] === "object" ? items[0] : {};
+          const hintKeys = Object.keys(sample).filter(function(key) {
+            const lower = key.toLowerCase();
+            return lower.indexOf("price") >= 0 || lower.indexOf("volume") >= 0 ||
+              lower.indexOf("trade") >= 0 || lower.indexOf("state") >= 0 ||
+              lower.indexOf("instrument") >= 0 || lower.indexOf("date") >= 0 ||
+              lower.indexOf("time") >= 0 || lower.indexOf("isin") >= 0;
+          }).slice(0, 7);
+          webgwDiagnostic = "WEBGW_OK_" + String(webgwRows) +
+            "_FIELDS_" + (hintKeys.join(",") || "NO_QUOTE_FIELDS");
+        }
+      } catch (error) {
+        const errorName = String(error && error.name ? error.name : "ERROR").slice(0, 20);
+        webgwDiagnostic = "WEBGW_FETCH_" + errorName;
+      }
+      await logRun(env, {
+        runId, startedAt, tehranDate: clock.date, tehranTime: clock.time,
+        status: "STALE_DATA",
+        httpStatus: webgwHttpStatus === null ? httpStatus : webgwHttpStatus,
+        sourceRows: webgwRows,
+        noteCode: ("TSETMC_NO_CURRENT_DAY_WEBGW_" + webgwDiagnostic).slice(0, 96)
+      });
+      console.warn(JSON.stringify({
+        event: "official_tse_gateway_probe",
+        tehranDate: clock.date,
+        tehranTime: clock.time,
+        result: webgwDiagnostic
+      }));
+      return;
+    }
   } else {
     let webgwDiagnostic = "WEBGW_NOT_TESTED";
     let webgwHttpStatus = null;
