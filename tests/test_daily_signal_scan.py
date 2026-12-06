@@ -1,8 +1,8 @@
-import io
 import json
 import math
 import unittest
-import zipfile
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from mofid.daily_signal_scan import (
@@ -83,28 +83,6 @@ def two_day_history(symbol, previous_close, current_close):
         ),
     ]
 
-
-
-class FakeResponse:
-    def __init__(self, body):
-        self.body = body
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
-        return False
-
-    def read(self, size=-1):
-        return self.body
-
-
-def zip_bytes(files):
-    stream = io.BytesIO()
-    with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name, body in files.items():
-            archive.writestr(name, body)
-    return stream.getvalue()
 
 
 class DailySignalScanTests(unittest.TestCase):
@@ -201,7 +179,7 @@ class DailySignalScanTests(unittest.TestCase):
         self.assertTrue(candidates)
         self.assertEqual(candidates[0]["risk_multiplier"], 0.5)
 
-    def test_restore_skips_report_only_artifact_and_restores_latest_state(self):
+    def test_restore_reads_persistent_state_from_actions_cache_path(self):
         state = {
             "schema_version": 1,
             "starting_cash_rial": 100_000_000.0,
@@ -217,52 +195,65 @@ class DailySignalScanTests(unittest.TestCase):
             "pending_entries": [],
             "closed_trades": [],
         }
-        no_state_zip = zip_bytes({
-            "daily-opportunity-scan.md": "# Report without a ledger",
-        })
-        state_zip = zip_bytes({
-            "paper-portfolio-state.json": json.dumps(state),
-        })
-        responses = [
-            FakeResponse(json.dumps({
-                "workflow_runs": [
-                    {"id": 8, "conclusion": "success"},
-                    {"id": 3, "conclusion": "success"},
-                ]
-            }).encode()),
-            FakeResponse(json.dumps({
-                "artifacts": [{
-                    "name": "mofid-daily-opportunity-scan",
-                    "expired": False,
-                    "archive_download_url": "https://api.github.com/report-only.zip",
-                }]
-            }).encode()),
-            FakeResponse(no_state_zip),
-            FakeResponse(json.dumps({
-                "artifacts": [{
-                    "name": "mofid-daily-opportunity-scan",
-                    "expired": False,
-                    "archive_download_url": "https://api.github.com/with-state.zip",
-                }]
-            }).encode()),
-            FakeResponse(state_zip),
-        ]
-
-        with patch.dict("os.environ", {
-            "GITHUB_REPOSITORY": "Mehran0960/mofid-ai-trader",
-            "GITHUB_RUN_ID": "9",
-            "GITHUB_TOKEN": "test-token",
-        }):
-            with patch(
-                "mofid.daily_signal_scan.urllib.request.urlopen",
-                side_effect=responses,
-            ):
+        with TemporaryDirectory() as directory:
+            output_dir = Path(directory)
+            (output_dir / "paper-portfolio-state.json").write_text(
+                json.dumps(state),
+                encoding="utf-8",
+            )
+            with patch("mofid.daily_signal_scan.OUTPUT_DIR", output_dir):
                 restored, source = restore_paper_state(100_000_000)
 
-        self.assertEqual(source, "RESTORED_FROM_RUN_3")
+        self.assertEqual(source, "RESTORED_FROM_ACTIONS_CACHE")
         self.assertIsNotNone(restored)
         self.assertEqual(restored["cash_rial"], 95_000_000.0)
         self.assertEqual(restored["last_processed_market_date"], 20261205)
+
+    def test_restore_uses_verified_seed_only_when_explicitly_allowed(self):
+        with TemporaryDirectory() as directory:
+            output_dir = Path(directory)
+            with patch("mofid.daily_signal_scan.OUTPUT_DIR", output_dir):
+                with patch.dict("os.environ", {"PAPER_STATE_ALLOW_SEED": "true"}):
+                    restored, source = restore_paper_state(100_000_000)
+
+        self.assertEqual(source, "BOOTSTRAPPED_VERIFIED_INITIAL_SEED")
+        self.assertEqual(restored["starting_cash_rial"], 100_000_000.0)
+        self.assertEqual(restored["last_processed_market_date"], 20261205)
+
+    def test_missing_cache_fails_closed_when_seed_is_locked(self):
+        with TemporaryDirectory() as directory:
+            output_dir = Path(directory)
+            with patch("mofid.daily_signal_scan.OUTPUT_DIR", output_dir):
+                with patch.dict("os.environ", {"PAPER_STATE_ALLOW_SEED": "false"}):
+                    restored, source = restore_paper_state(100_000_000)
+
+        self.assertIsNone(restored)
+        self.assertEqual(source, "PAPER_STATE_CACHE_MISSING_FAIL_CLOSED")
+
+    def test_cached_portfolio_with_wrong_capital_fails_closed(self):
+        state = {
+            "schema_version": 1,
+            "starting_cash_rial": 50_000_000.0,
+            "cash_rial": 50_000_000.0,
+            "peak_equity_rial": 50_000_000.0,
+            "daily_start_equity_rial": 50_000_000.0,
+            "daily_start_date": 20261205,
+            "last_processed_market_date": 20261205,
+            "positions": [],
+            "pending_entries": [],
+            "closed_trades": [],
+        }
+        with TemporaryDirectory() as directory:
+            output_dir = Path(directory)
+            (output_dir / "paper-portfolio-state.json").write_text(
+                json.dumps(state),
+                encoding="utf-8",
+            )
+            with patch("mofid.daily_signal_scan.OUTPUT_DIR", output_dir):
+                restored, source = restore_paper_state(100_000_000)
+
+        self.assertIsNone(restored)
+        self.assertEqual(source, "PAPER_STATE_CAPITAL_MISMATCH")
 
     def test_scanner_ranks_qualified_candidates_and_sets_entry_band(self):
         candidates = scan_candidates(

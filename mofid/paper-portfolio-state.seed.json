@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "starting_cash_rial": 100000000,
+  "cash_rial": 100000000,
+  "peak_equity_rial": 100000000,
+  "daily_start_equity_rial": 100000000,
+  "daily_start_date": 20261205,
+  "last_processed_market_date": 20261205,
+  "entries_this_session": 0,
+  "daily_halted": false,
+  "halted": false,
+  "positions": [],
+  "pending_entries": [],
+  "closed_trades": [],
+  "last_equity_rial": 100000000,
+  "last_drawdown_pct": 0
+}

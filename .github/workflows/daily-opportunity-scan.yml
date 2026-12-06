@@ -27,7 +27,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: mofid-daily-opportunity-scan
@@ -56,12 +55,28 @@ jobs:
       - name: Run unit and safety tests
         run: python -m unittest discover -s tests -v
 
+      - name: Restore persistent virtual portfolio
+        id: paper-state-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: reports/paper-portfolio-state.json
+          key: mofid-paper-state-${{ github.run_id }}
+          restore-keys: |
+            mofid-paper-state-
+
       - name: Scan next-session opportunities
         env:
           PAPER_STARTING_CASH_RIAL: "100000000"
-          GITHUB_TOKEN: ${{ github.token }}
+          PAPER_STATE_ALLOW_SEED: "true"
           PYTHONUNBUFFERED: "1"
         run: python -m mofid.daily_signal_scan
+
+      - name: Save persistent virtual portfolio
+        if: success() && hashFiles('reports/paper-portfolio-state.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: reports/paper-portfolio-state.json
+          key: mofid-paper-state-${{ github.run_id }}
 
       - name: Publish machine-readable scan report
         if: always()

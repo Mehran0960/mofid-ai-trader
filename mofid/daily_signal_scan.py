@@ -8,12 +8,9 @@ the displayed ATR-based entry band.
 from __future__ import annotations
 
 import csv
-import io
 import json
 import os
 import sys
-import urllib.request
-import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
@@ -40,106 +37,61 @@ WORKERS = 6
 OUTPUT_DIR = Path("reports")
 
 
-def _github_json(url: str, token: str) -> dict:
-    request = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {token}",
-            "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "mofid-paper-portfolio-state/1.0",
-        },
-        method="GET",
-    )
-    with urllib.request.urlopen(request, timeout=20) as response:
-        payload = json.loads(response.read(5_000_000).decode("utf-8"))
-    if not isinstance(payload, dict):
-        raise ValueError("unexpected GitHub API response")
-    return payload
-
-
 def restore_paper_state(starting_cash_rial: int) -> tuple[dict | None, str]:
-    """Restore the latest successful virtual portfolio artifact.
+    """Restore the persistent virtual ledger from the GitHub Actions cache.
 
-    The first run starts a virtual account. Once a prior artifact exists,
-    inability to retrieve it is a hard stop, not an implicit balance reset.
+    A verified seed is allowed only during the one-time migration to cache.
+    Once the cache is established, a cache miss is fail-closed and never resets
+    the virtual account to its starting balance.
     """
-    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
-    run_id = int(os.environ.get("GITHUB_RUN_ID", "0") or 0)
-    token = os.environ.get("GITHUB_TOKEN", "").strip()
-    if not repo or run_id <= 0 or not token:
-        return None, "STATE_RESTORE_CONFIGURATION_MISSING"
+    state_path = OUTPUT_DIR / "paper-portfolio-state.json"
+    seed_allowed = os.environ.get("PAPER_STATE_ALLOW_SEED", "false").strip().lower() in {
+        "1", "true", "yes"
+    }
 
-    workflow_url = (
-        f"https://api.github.com/repos/{repo}/actions/workflows/"
-        "daily-opportunity-scan.yml/runs?status=completed&per_page=100"
-    )
-    try:
-        workflow_runs = _github_json(workflow_url, token).get("workflow_runs", [])
-        prior_runs = sorted(
-            (
-                item for item in workflow_runs
-                if isinstance(item, dict)
-                and int(item.get("id") or 0) < run_id
-                and item.get("conclusion") == "success"
-            ),
-            key=lambda item: int(item.get("id") or 0),
-            reverse=True,
-        )
-        prior_scan_run_seen = bool(prior_runs)
-        artifact_seen = False
-        for run in prior_runs:
-            artifacts_url = (
-                f"https://api.github.com/repos/{repo}/actions/runs/"
-                f"{int(run['id'])}/artifacts?per_page=100"
-            )
-            artifacts = _github_json(artifacts_url, token).get("artifacts", [])
-            for artifact in artifacts if isinstance(artifacts, list) else []:
-                if (
-                    not isinstance(artifact, dict)
-                    or artifact.get("name") != "mofid-daily-opportunity-scan"
-                    or artifact.get("expired")
-                ):
-                    continue
-                artifact_seen = True
-                download_url = str(artifact.get("archive_download_url") or "").strip()
-                if not download_url:
-                    raise ValueError("paper portfolio artifact has no download URL")
-                request = urllib.request.Request(
-                    download_url,
-                    headers={
-                        "Accept": "application/vnd.github+json",
-                        "Authorization": f"Bearer {token}",
-                        "User-Agent": "mofid-paper-portfolio-state/1.0",
-                    },
-                    method="GET",
-                )
-                with urllib.request.urlopen(request, timeout=30) as response:
-                    archive_bytes = response.read(20_000_000)
-                with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
-                    names = [
-                        name for name in archive.namelist()
-                        if Path(name).name == "paper-portfolio-state.json"
-                    ]
-                    # Earlier scan runs may have published only the signal
-                    # report. Skip those artifacts and continue to the latest
-                    # one that actually contains the durable virtual ledger.
-                    if not names:
-                        continue
-                    state = json.loads(archive.read(names[0]).decode("utf-8"))
-                if not isinstance(state, dict) or state.get("schema_version") != 1:
-                    raise ValueError("paper portfolio state schema is invalid")
-                if float(state.get("starting_cash_rial") or 0) != float(starting_cash_rial):
-                    raise ValueError("paper capital changed; manual state reconciliation required")
-                return state, f"RESTORED_FROM_RUN_{int(run['id'])}"
+    def validate_state(state: object) -> tuple[dict | None, str]:
+        if not isinstance(state, dict) or state.get("schema_version") != 1:
+            return None, "PAPER_STATE_SCHEMA_INVALID"
+        try:
+            if float(state.get("starting_cash_rial") or 0) != float(starting_cash_rial):
+                return None, "PAPER_STATE_CAPITAL_MISMATCH"
+            last_date = int(state.get("last_processed_market_date") or 0)
+            if last_date and last_date < 20100101:
+                return None, "PAPER_STATE_MARKET_DATE_INVALID"
+            if float(state.get("cash_rial")) < 0:
+                return None, "PAPER_STATE_NEGATIVE_CASH"
+            if not isinstance(state.get("positions"), list):
+                return None, "PAPER_STATE_POSITIONS_INVALID"
+            if not isinstance(state.get("pending_entries"), list):
+                return None, "PAPER_STATE_PENDING_INVALID"
+            if not isinstance(state.get("closed_trades"), list):
+                return None, "PAPER_STATE_TRADES_INVALID"
+        except (TypeError, ValueError, OverflowError):
+            return None, "PAPER_STATE_FIELDS_INVALID"
+        return state, "OK"
 
-        if artifact_seen or prior_scan_run_seen:
-            return None, "PAPER_STATE_ARTIFACT_MISSING_OR_UNREADABLE"
-        return initial_paper_state(float(starting_cash_rial)), "BOOTSTRAPPED_FIRST_RUN"
-    except urllib.error.HTTPError as exc:
-        return None, f"STATE_RESTORE_FAILED_HTTP_{exc.code}"
-    except Exception as exc:
-        return None, f"STATE_RESTORE_FAILED_{type(exc).__name__}"
+    if state_path.exists():
+        try:
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None, "PAPER_STATE_CACHE_UNREADABLE"
+        validated, reason = validate_state(state)
+        if validated is None:
+            return None, reason
+        return validated, "RESTORED_FROM_ACTIONS_CACHE"
+
+    if seed_allowed:
+        seed_path = Path(__file__).with_name("paper-portfolio-state.seed.json")
+        try:
+            state = json.loads(seed_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None, "PAPER_STATE_SEED_UNAVAILABLE"
+        validated, reason = validate_state(state)
+        if validated is None:
+            return None, "PAPER_STATE_SEED_INVALID_" + reason
+        return validated, "BOOTSTRAPPED_VERIFIED_INITIAL_SEED"
+
+    return None, "PAPER_STATE_CACHE_MISSING_FAIL_CLOSED"
 
 
 def paper_portfolio_summary(state: dict) -> dict:
