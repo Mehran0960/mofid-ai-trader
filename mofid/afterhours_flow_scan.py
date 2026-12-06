@@ -160,7 +160,7 @@ def build_afterhours_flow_report(
     market_rows: Sequence[Mapping[str, object]],
     history_fetcher: Callable[[str], Mapping[str, object]],
     *,
-    request_delay_seconds: float = 0.75,
+    request_delay_seconds: float = 1.0,
     now: datetime | None = None,
     limits: Mapping[str, int] | None = None,
 ) -> dict:
@@ -285,7 +285,7 @@ def main() -> int:
         report = build_afterhours_flow_report(
             market["rows"],
             fetch_client_type_history,
-            request_delay_seconds=float(os.environ.get("TSETMC_HISTORY_DELAY_SECONDS", "0.75")),
+            request_delay_seconds=float(os.environ.get("TSETMC_HISTORY_DELAY_SECONDS", "1.0")),
         )
         write_report(report)
         print(json.dumps({
