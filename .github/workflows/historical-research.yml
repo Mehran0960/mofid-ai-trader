@@ -52,6 +52,6 @@ jobs:
 
       - name: Run historical hourly, daily, weekly and monthly evaluation
         env:
-          PAPER_STARTING_CASH_RIAL: "10000000"
+          PAPER_STARTING_CASH_RIAL: "100000000"
           PYTHONUNBUFFERED: "1"
         run: python -m mofid.historical_research

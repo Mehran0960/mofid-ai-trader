@@ -103,7 +103,7 @@ def fetch_tick_bars(item: dict, trade_date: int) -> tuple[str, int, list, bool]:
 
 
 def main() -> int:
-    virtual_cash = int(os.environ.get("PAPER_STARTING_CASH_RIAL", "10000000"))
+    virtual_cash = int(os.environ.get("PAPER_STARTING_CASH_RIAL", "100000000"))
     if virtual_cash <= 0:
         print("RESULT=INVALID_VIRTUAL_CAPITAL")
         return 2

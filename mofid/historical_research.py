@@ -21,14 +21,16 @@ from .market_data import fetch_market_watch
 from .paper_session_report import fetch_json, fetch_tick_bars
 
 TEHRAN = ZoneInfo("Asia/Tehran")
-MAX_SYMBOLS = 12
-INTRADAY_CALENDAR_DAYS = 35
+MAX_SYMBOLS = 8
+INTRADAY_CALENDAR_DAYS = 28
 MIN_BARS_PER_SYMBOL_DAY = 90
 MIN_SYMBOLS_PER_SESSION = 5
-TICK_WORKERS = 6
+TICK_WORKERS = 3
 DAILY_WORKERS = 4
 DAILY_MIN_HISTORY_BARS = 120
-MIN_OOS_SESSIONS_FOR_MONTH = 20
+MIN_OOS_SESSIONS_FOR_INTRADAY = 5
+MIN_OOS_SESSIONS_FOR_MONTH = 60
+MIN_OOS_TRADES_FOR_CLAIM = 10
 
 
 def _number(value: object) -> float:
@@ -182,7 +184,7 @@ def write_summary(lines: list[str]) -> None:
 
 
 def main() -> int:
-    starting_cash = int(os.environ.get("PAPER_STARTING_CASH_RIAL", "10000000"))
+    starting_cash = int(os.environ.get("PAPER_STARTING_CASH_RIAL", "100000000"))
     if starting_cash <= 0:
         print("RESULT=INVALID_VIRTUAL_CAPITAL")
         return 2
@@ -305,7 +307,22 @@ def main() -> int:
         f"- Symbols with valid bars: {len(tick_histories)}",
     ])
 
-    if len(tick_histories) >= MIN_SYMBOLS_PER_SESSION and eligible_tick_dates:
+    eligible_tick_dates_sorted = sorted(eligible_tick_dates)
+    intraday_oos_start_ms = None
+    intraday_oos_sessions = 0
+    if len(tick_histories) >= MIN_SYMBOLS_PER_SESSION and len(eligible_tick_dates_sorted) >= 10:
+        intraday_split_index = int(len(eligible_tick_dates_sorted) * 0.70)
+        intraday_oos_dates = eligible_tick_dates_sorted[intraday_split_index:]
+        intraday_oos_sessions = len(intraday_oos_dates)
+        intraday_oos_start_ms = min(
+            bar.timestamp_ms
+            for bars in tick_histories.values()
+            for bar in bars
+            if bar.trade_date == intraday_oos_dates[0]
+        )
+        lines.append(f"- Intraday chronological hold-out starts: **{intraday_oos_dates[0]}**")
+        lines.append(f"- Intraday hold-out sessions: **{intraday_oos_sessions}**")
+
         for label, holding, flatten in (
             ("Hourly / 60 one-minute bars", 60, True),
             ("Same-session / up to 210 one-minute bars", 210, True),
@@ -318,14 +335,33 @@ def main() -> int:
                 signal_every=3,
                 signal_lookback=120,
             )
-            result = run_backtest(
+            full_result = run_backtest(
                 tick_histories,
                 config,
                 market_context_by_timestamp=context_by_timestamp or None,
             )
-            lines.append("- " + metrics_line(label, result))
+            holdout_result = run_backtest(
+                tick_histories,
+                replace(config, entry_start_timestamp_ms=intraday_oos_start_ms),
+                market_context_by_timestamp=context_by_timestamp or None,
+            )
+            lines.append("- " + metrics_line(label + " full sample", full_result))
+            lines.append("- " + metrics_line(label + " hold-out", holdout_result))
+            if (
+                intraday_oos_sessions < MIN_OOS_SESSIONS_FOR_INTRADAY
+                or holdout_result.trade_count < MIN_OOS_TRADES_FOR_CLAIM
+            ):
+                lines.append(
+                    f"- {label} validation: **insufficient hold-out sample "
+                    f"({holdout_result.trade_count} trades / {intraday_oos_sessions} sessions)**"
+                )
+            else:
+                lines.append(
+                    f"- {label} validation: **hold-out sample available; "
+                    "still requires positive net expectancy and stable drawdown**"
+                )
     else:
-        lines.append("- Intraday result: **insufficient current tick-history cross-section**")
+        lines.append("- Intraday result: **insufficient tick-history cross-section or chronological hold-out sessions**")
 
     # Daily OHLC research: one, five and twenty trading-session holding horizons.
     daily_histories: dict[str, list] = {}
@@ -390,10 +426,10 @@ def main() -> int:
         lines.append(f"- Chronological hold-out starts: **{oos_start_date}**")
         lines.append(f"- Hold-out sessions: **{oos_sessions}**")
 
-        for label, holding in (
-            ("Daily / 1 session", 1),
-            ("Weekly / 5 sessions", 5),
-            ("Monthly / 20 sessions", 20),
+        for label, holding, minimum_oos_sessions in (
+            ("Daily / 1 session", 1, 20),
+            ("Weekly / 5 sessions", 5, 30),
+            ("Monthly / 20 sessions", 20, MIN_OOS_SESSIONS_FOR_MONTH),
         ):
             config = make_config(
                 starting_cash,
@@ -404,22 +440,30 @@ def main() -> int:
                 signal_lookback=120,
             )
             full_result = run_backtest(daily_histories, config)
-            oos_result = run_backtest(
+            holdout_result = run_backtest(
                 daily_histories,
                 replace(config, entry_start_timestamp_ms=oos_start_ms),
             )
             lines.append("- " + metrics_line(label + " full sample", full_result))
-            lines.append("- " + metrics_line(label + " hold-out", oos_result))
+            lines.append("- " + metrics_line(label + " hold-out", holdout_result))
 
-        if oos_sessions < MIN_OOS_SESSIONS_FOR_MONTH:
-            lines.append(
-                "- Validation: **hold-out too short for a monthly-horizon claim**"
-            )
-        else:
-            lines.append(
-                "- Validation: **chronological hold-out available; require adequate "
-                "closed-trade count and positive net expectancy before progression**"
-            )
+            # A chronological split with too few sessions or closed trades is
+            # shown diagnostically but is not accepted as proof of an edge.
+            if oos_sessions < minimum_oos_sessions:
+                lines.append(
+                    f"- {label} validation: **hold-out too short "
+                    f"({oos_sessions}/{minimum_oos_sessions} sessions)**"
+                )
+            elif len(holdout_result.trades) < MIN_OOS_TRADES_FOR_CLAIM:
+                lines.append(
+                    f"- {label} validation: **insufficient closed hold-out trades "
+                    f"({len(holdout_result.trades)}/{MIN_OOS_TRADES_FOR_CLAIM})**"
+                )
+            else:
+                lines.append(
+                    f"- {label} validation: **minimum hold-out sample available; "
+                    "positive net expectancy and stable drawdown still required**"
+                )
     else:
         lines.append(
             "- Daily/week/month result: **insufficient adjusted daily history or "
