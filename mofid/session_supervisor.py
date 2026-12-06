@@ -258,6 +258,9 @@ def inspect_public_market_surface(page, network_paths: set[str]) -> dict:
               const nav = [...document.querySelectorAll(
                 'button, a, [role="tab"], [role="menuitem"], [data-cy*="market"], [data-cy*="watch"]'
               )].filter(visible).map(element => {
+                const dataCy = String(element.getAttribute("data-cy") || "");
+                // Never include account/profile popovers or personal names in public Actions logs.
+                if (/popover|account|profile|user/i.test(dataCy)) return null;
                 const label = [
                   element.getAttribute("aria-label"),
                   element.getAttribute("title"),
@@ -269,7 +272,7 @@ def inspect_public_market_surface(page, network_paths: set[str]) -> dict:
                   data_cy: String(element.getAttribute("data-cy") || "").slice(0, 80),
                   label
                 };
-              }).filter(item => /بازار|دیده.?بان|نماد|market|watch|ticker|stock/i.test(
+              }).filter(item => item && /بازار|دیده.?بان|نماد|market|watch|ticker|stock/i.test(
                 [item.data_cy, item.label].join(" ")
               )).slice(0, 40);
 
