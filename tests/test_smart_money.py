@@ -47,7 +47,7 @@ def flow_row(
     *,
     real_buy=3_000_000,
     real_sell=1_000_000,
-    legal_buy=2_000_000,
+    legal_buy=3_000_000,
     legal_sell=500_000,
     real_buy_count=100,
     real_sell_count=100,
@@ -95,7 +95,13 @@ class SmartMoneyTests(unittest.TestCase):
         self.assertLess(item["smart_money_score"], 35)
 
     def test_does_not_call_a_single_signal_smart_money(self):
-        market = market_row(last=103.0, vwap=102.0, book_bid=800_000_000, book_ask=200_000_000)
+        market = market_row(
+            last=102.0,
+            previous=102.0,
+            vwap=101.8,
+            book_bid=500_000_000,
+            book_ask=500_000_000,
+        )
         flow = flow_row(
             real_buy=2_000_000,
             real_sell=1_900_000,
