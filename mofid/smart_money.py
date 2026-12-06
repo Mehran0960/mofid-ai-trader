@@ -330,49 +330,47 @@ def analyze_instrument_flow(
     price_change_pct = (last / previous - 1.0) * 100.0 if previous and previous > 0 else None
     book_imbalance = _book_imbalance(market_row)
 
+    # Legal net buying is the institutional-flow proxy. Real and legal flow
+    # are counterparties, not independent sources of additive cash: legal
+    # accumulation should normally coincide with real selling, and vice versa.
+    flow_balance_ratio = abs(real_net_volume + legal_net_volume) / max(volume, 1.0)
+    institutional_accumulation = (
+        legal_flow_ratio >= 0.02 and real_flow_ratio <= -0.02
+    )
+    institutional_distribution = (
+        legal_flow_ratio <= -0.02 and real_flow_ratio >= 0.02
+    )
+
     score = 50.0
     evidence = []
     negative_evidence = []
 
-    if legal_flow_ratio >= 0.05:
-        score += 22
-        evidence.append("LEGAL_NET_BUY")
-    elif legal_flow_ratio >= 0.02:
-        score += 14
-        evidence.append("LEGAL_NET_BUY")
-    elif legal_flow_ratio <= -0.05:
-        score -= 22
-        negative_evidence.append("LEGAL_NET_SELL")
-    elif legal_flow_ratio <= -0.02:
-        score -= 14
-        negative_evidence.append("LEGAL_NET_SELL")
+    if institutional_accumulation:
+        score += 24 if legal_flow_ratio >= 0.05 else 16
+        evidence.append("LEGAL_NET_BUY_FROM_REAL_SELLERS")
+    elif institutional_distribution:
+        score -= 24 if legal_flow_ratio <= -0.05 else 16
+        negative_evidence.append("LEGAL_NET_SELL_TO_REAL_BUYERS")
+    elif abs(legal_flow_ratio) >= 0.02 or abs(real_flow_ratio) >= 0.02:
+        # Flow sides do not corroborate each other. Preserve the observation,
+        # but do not describe it as institutional accumulation/distribution.
+        evidence.append("REAL_LEGAL_FLOW_NOT_ALIGNED")
 
-    if real_flow_ratio >= 0.05:
-        score += 15
-        evidence.append("REAL_NET_BUY")
-    elif real_flow_ratio >= 0.02:
-        score += 9
-        evidence.append("REAL_NET_BUY")
-    elif real_flow_ratio <= -0.05:
-        score -= 15
-        negative_evidence.append("REAL_NET_SELL")
-    elif real_flow_ratio <= -0.02:
-        score -= 9
-        negative_evidence.append("REAL_NET_SELL")
+    if legal_ticket_power is not None:
+        if institutional_accumulation and legal_ticket_power >= 1.25:
+            score += 8
+            evidence.append("LARGE_LEGAL_BUY_TICKETS")
+        elif institutional_distribution and legal_ticket_power <= 0.80:
+            score -= 8
+            negative_evidence.append("LARGE_LEGAL_SELL_TICKETS")
 
-    if buyer_power is not None and buyer_power >= 1.25:
-        score += 10
-        evidence.append("REAL_BUYER_POWER")
-    elif buyer_power is not None and buyer_power <= 0.80:
-        score -= 10
-        negative_evidence.append("REAL_SELLER_POWER")
-
-    if legal_ticket_power is not None and legal_ticket_power >= 1.25:
-        score += 5
-        evidence.append("LARGE_LEGAL_BUY_TICKETS")
-    elif legal_ticket_power is not None and legal_ticket_power <= 0.80:
-        score -= 5
-        negative_evidence.append("LARGE_LEGAL_SELL_TICKETS")
+    if buyer_power is not None:
+        if institutional_accumulation and buyer_power <= 0.80:
+            score += 5
+            evidence.append("REAL_SELLING_PRESSURE")
+        elif institutional_distribution and buyer_power >= 1.25:
+            score -= 5
+            negative_evidence.append("REAL_BUYING_PRESSURE")
 
     if vwap_premium >= 0.15:
         score += 10
@@ -400,13 +398,18 @@ def analyze_instrument_flow(
     distribution_confirmations = len(set(negative_evidence))
     state = "OBSERVE_ONLY"
     if (
-        score >= 68
+        institutional_accumulation
+        and score >= 68
         and accumulation_confirmations >= 3
-        and (legal_flow_ratio > 0 or real_flow_ratio > 0)
         and vwap_premium > 0
     ):
         state = "ACCUMULATION_WATCH"
-    elif score <= 35 and distribution_confirmations >= 3:
+    elif (
+        institutional_distribution
+        and score <= 35
+        and distribution_confirmations >= 3
+        and vwap_premium < 0
+    ):
         state = "DISTRIBUTION_WARNING"
 
     return {
@@ -429,6 +432,15 @@ def analyze_instrument_flow(
         "flow_values_are_estimated": not (real_exact and legal_exact),
         "real_flow_turnover_pct": round(real_flow_ratio * 100, 3),
         "legal_flow_turnover_pct": round(legal_flow_ratio * 100, 3),
+        "flow_balance_residual_turnover_pct": round(
+            (real_net_value + legal_net_value) / turnover * 100.0, 3
+        ),
+        "flow_balance_volume_mismatch_pct": round(flow_balance_ratio * 100.0, 3),
+        "institutional_flow_direction": (
+            "LEGAL_INFLOW" if institutional_accumulation
+            else "LEGAL_OUTFLOW" if institutional_distribution
+            else "UNCONFIRMED"
+        ),
         "real_buyer_power": round(buyer_power, 3) if buyer_power is not None else None,
         "legal_ticket_power": round(legal_ticket_power, 3) if legal_ticket_power is not None else None,
         "book_imbalance": round(book_imbalance, 3) if book_imbalance is not None else None,
@@ -510,7 +522,6 @@ def build_market_flow_report(
         turnover = float(group["turnover_rial"])
         real_net = float(group["real_net_value_rial_estimate"])
         legal_net = float(group["legal_net_value_rial_estimate"])
-        combined_net = real_net + legal_net
         count = int(group["instruments"])
         coverage_meta = (market_coverage or {}).get(asset_class, {})
         eligible_turnover = float(coverage_meta.get("eligible_turnover_rial") or 0)
@@ -521,18 +532,18 @@ def build_market_flow_report(
         group["market_turnover_coverage_pct"] = round(
             turnover / eligible_turnover * 100.0, 1
         ) if eligible_turnover > 0 else 100.0
-        group["combined_net_flow_rial_estimate"] = round(combined_net)
         group["real_net_flow_turnover_pct"] = round(
             real_net / turnover * 100.0, 3
         ) if turnover > 0 else 0.0
         group["legal_net_flow_turnover_pct"] = round(
             legal_net / turnover * 100.0, 3
         ) if turnover > 0 else 0.0
-        group["combined_net_flow_turnover_pct"] = round(
-            combined_net / turnover * 100.0, 3
-        ) if turnover > 0 else 0.0
+        group["flow_balance_residual_rial_estimate"] = round(real_net + legal_net)
         group["positive_real_flow_share_pct"] = round(
             group["positive_real_flow"] / count * 100.0, 1
+        ) if count > 0 else 0.0
+        group["negative_real_flow_share_pct"] = round(
+            group["negative_real_flow"] / count * 100.0, 1
         ) if count > 0 else 0.0
         group["positive_legal_flow_share_pct"] = round(
             group["positive_legal_flow"] / count * 100.0, 1
@@ -546,21 +557,26 @@ def build_market_flow_report(
             else "LEGAL_NEUTRAL"
         )
 
-        net_pct = float(group["combined_net_flow_turnover_pct"])
+        real_pct = float(group["real_net_flow_turnover_pct"])
         legal_pct = float(group["legal_net_flow_turnover_pct"])
         positive_legal = float(group["positive_legal_flow_share_pct"])
         negative_legal = float(group["negative_legal_flow_share_pct"])
         if count < 3 or group["market_turnover_coverage_pct"] < 40.0:
             direction = "INSUFFICIENT_COVERAGE"
-        elif net_pct >= 0.75 and legal_pct >= 0.15 and positive_legal >= 50.0:
+        elif legal_pct >= 0.15 and real_pct <= -0.05 and positive_legal >= 50.0:
             direction = "INFLOW"
-        elif net_pct <= -0.75 and legal_pct <= -0.15 and negative_legal >= 50.0:
+        elif legal_pct <= -0.15 and real_pct >= 0.05 and negative_legal >= 50.0:
             direction = "OUTFLOW"
-        elif abs(net_pct) >= 1.0 or abs(legal_pct) >= 1.0:
+        elif abs(legal_pct) >= 0.15 or abs(real_pct) >= 0.15:
             direction = "MIXED"
         else:
             direction = "NEUTRAL"
         group["flow_direction"] = direction
+        group["institutional_flow_direction"] = (
+            "LEGAL_INFLOW" if legal_net > 0 and real_net < 0
+            else "LEGAL_OUTFLOW" if legal_net < 0 and real_net > 0
+            else "UNCONFIRMED"
+        )
 
     accumulation = sorted(
         (item for item in observations if item["signal_state"] == "ACCUMULATION_WATCH"),
@@ -743,8 +759,11 @@ class CapitalRotationTracker:
                 "legal_net_flow_rial_estimate": int(
                     source.get("legal_net_value_rial_estimate") or 0
                 ),
-                "combined_net_flow_rial_estimate": int(
-                    source.get("combined_net_flow_rial_estimate") or 0
+                "flow_balance_residual_rial_estimate": int(
+                    source.get("flow_balance_residual_rial_estimate") or 0
+                ),
+                "institutional_net_flow_rial_estimate": int(
+                    source.get("legal_net_value_rial_estimate") or 0
                 ),
                 "real_net_flow_turnover_pct": float(
                     source.get("real_net_flow_turnover_pct") or 0.0
@@ -752,8 +771,8 @@ class CapitalRotationTracker:
                 "legal_net_flow_turnover_pct": float(
                     source.get("legal_net_flow_turnover_pct") or 0.0
                 ),
-                "combined_net_flow_turnover_pct": float(
-                    source.get("combined_net_flow_turnover_pct") or 0.0
+                "institutional_net_flow_turnover_pct": float(
+                    source.get("legal_net_flow_turnover_pct") or 0.0
                 ),
                 "positive_legal_flow_share_pct": float(
                     source.get("positive_legal_flow_share_pct") or 0.0
@@ -768,16 +787,16 @@ class CapitalRotationTracker:
             (item for item in rotation if item["flow_direction"] == "INFLOW"),
             key=lambda item: (
                 item["sustained_state"] != "SUSTAINED_INFLOW",
-                -item["combined_net_flow_rial_estimate"],
-                -item["combined_net_flow_turnover_pct"],
+                -item["institutional_net_flow_rial_estimate"],
+                -item["institutional_net_flow_turnover_pct"],
             ),
         )
         outflows = sorted(
             (item for item in rotation if item["flow_direction"] == "OUTFLOW"),
             key=lambda item: (
                 item["sustained_state"] != "SUSTAINED_OUTFLOW",
-                item["combined_net_flow_rial_estimate"],
-                item["combined_net_flow_turnover_pct"],
+                item["institutional_net_flow_rial_estimate"],
+                item["institutional_net_flow_turnover_pct"],
             ),
         )
         sustained_in = sum(
@@ -796,7 +815,7 @@ class CapitalRotationTracker:
         rotation.sort(
             key=lambda item: (
                 item.get("flow_direction") == "INSUFFICIENT_COVERAGE",
-                -abs(item.get("combined_net_flow_rial_estimate", 0)),
+                -abs(item.get("institutional_net_flow_rial_estimate", 0)),
             )
         )
         return {
