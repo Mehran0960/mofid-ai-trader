@@ -495,7 +495,12 @@ MARKET_CLASSES_JSON=json.dumps({
                                     freshness=freshness,
                                 )
                                 sustained = smart_money_tracker.observe(
-                                    flow_report.get("observations", [])
+                                    flow_report.get("observations", []),
+                                    complete_snapshot_codes=[
+                                        str(row.get("insCode") or row.get("ins_code") or "").strip()
+                                        for row in smart_watch.get("rows", [])
+                                        if str(row.get("insCode") or row.get("ins_code") or "").strip()
+                                    ],
                                 )
                                 asset_summary = {
                                     asset_class: {
