@@ -122,6 +122,13 @@ class SmartMoneyTests(unittest.TestCase):
             flow_row(),
         ))
 
+    def test_leveraged_and_market_maker_funds_are_excluded(self):
+        for symbol in ("صندوق اهرم", "صندوق سهامی اهرمی", "صندوق اختصاصی بازارگردانی"):
+            self.assertIsNone(analyze_instrument_flow(
+                market_row(symbol=symbol, yval=305),
+                flow_row(),
+            ))
+
     def test_illiquid_or_zero_turnover_rows_are_excluded(self):
         self.assertIsNone(analyze_instrument_flow(
             market_row(turnover=100_000),
