@@ -55,9 +55,12 @@ def current_data_problem(health: dict, latest: dict, context: dict, now: datetim
     if snapshot_age < -30 or snapshot_age > MAX_DATA_AGE_SECONDS:
         return "LATEST_SNAPSHOT_STALE"
 
-    rows = latest.get("rows")
-    if not isinstance(rows, list) or len(rows) < 25:
+    reported_rows = int(health.get("latest_snapshot_rows") or 0)
+    if reported_rows < 25:
         return "INSUFFICIENT_LATEST_SNAPSHOT_ROWS"
+    rows = latest.get("rows")
+    if not isinstance(rows, list) or not rows:
+        return "LATEST_SNAPSHOT_ROWS_UNAVAILABLE"
     if any(int(row.get("trade_date") or 0) != today for row in rows if isinstance(row, dict)):
         return "LATEST_SNAPSHOT_NOT_TODAY"
 
