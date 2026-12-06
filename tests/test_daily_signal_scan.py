@@ -101,13 +101,14 @@ class DailySignalScanTests(unittest.TestCase):
         histories = {
             "A": two_day_history("A", 100.0, 102.0),
             "B": two_day_history("B", 100.0, 102.0),
-            "C": two_day_history("C", 100.0, 98.0),
+            "C": two_day_history("C", 100.0, 102.0),
             "D": two_day_history("D", 100.0, 98.0),
-            "E": two_day_history("E", 100.0, 100.0),
+            "E": two_day_history("E", 100.0, 98.0),
+            "F": two_day_history("F", 100.0, 100.0),
         }
         regime = classify_daily_history_breadth(histories, 20261205)
         self.assertEqual(regime.label, "NEUTRAL")
-        self.assertAlmostEqual(regime.advance_ratio, 0.5)
+        self.assertAlmostEqual(regime.advance_ratio, 0.6)
 
     def test_flat_daily_market_is_unknown_not_bearish(self):
         histories = {
