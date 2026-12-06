@@ -6,6 +6,7 @@ from mofid.smart_money import (
     SmartMoneyTracker,
     analyze_instrument_flow,
     build_market_flow_report,
+    build_sustained_flow_watchlist,
     market_watch_freshness,
     select_flow_universe,
 )
@@ -372,6 +373,49 @@ class SmartMoneyTests(unittest.TestCase):
         self.assertEqual(group["institutional_flow_direction"], "LEGAL_INFLOW")
         self.assertGreater(group["legal_net_flow_turnover_pct"], 0)
         self.assertLess(group["real_net_flow_turnover_pct"], 0)
+
+
+    def test_execution_watchlist_requires_both_sustained_symbol_and_class_flow(self):
+        rotation = {
+            "status": "OK",
+            "asset_rotation": [
+                {"asset_class": "equity", "sustained_state": "SUSTAINED_INFLOW"},
+                {"asset_class": "gold_fund", "sustained_state": "SUSTAINED_OUTFLOW"},
+            ],
+        }
+        def candidate(code, asset_class, state, mapping="EXACT_ACTIVE_MATCH"):
+            return {
+                "ins_code": code,
+                "symbol": "نماد-" + code,
+                "asset_class": asset_class,
+                "sustained_state": state,
+                "broker_mapping_status": mapping,
+                "broker_isin": "IR" + code if mapping == "EXACT_ACTIVE_MATCH" else None,
+                "smart_money_score": 82 if state == "SUSTAINED_ACCUMULATION" else 24,
+                "legal_flow_turnover_pct": 2.5 if state == "SUSTAINED_ACCUMULATION" else -2.0,
+                "real_flow_turnover_pct": -2.3 if state == "SUSTAINED_ACCUMULATION" else 1.8,
+                "price_change_pct": 1.2 if state == "SUSTAINED_ACCUMULATION" else -1.4,
+                "vwap_premium_pct": 0.8 if state == "SUSTAINED_ACCUMULATION" else -0.9,
+                "turnover_rial": 10_000_000_000,
+            }
+        result = build_sustained_flow_watchlist([
+            candidate("100000001", "equity", "SUSTAINED_ACCUMULATION"),
+            candidate("200000001", "gold_fund", "SUSTAINED_ACCUMULATION"),
+            candidate("200000002", "gold_fund", "SUSTAINED_DISTRIBUTION"),
+            candidate("100000002", "equity", "SUSTAINED_DISTRIBUTION"),
+            candidate("100000003", "equity", "SUSTAINED_ACCUMULATION", "NO_EXACT_MATCH"),
+        ], rotation)
+        self.assertEqual(result["status"], "OK")
+        self.assertEqual([x["symbol"] for x in result["buy_watch"]], ["نماد-100000001"])
+        self.assertEqual([x["symbol"] for x in result["distribution_watch"]], ["نماد-200000002"])
+        self.assertFalse(result["broker_orders_submitted"])
+
+    def test_execution_watchlist_blocks_when_rotation_is_unavailable(self):
+        result = build_sustained_flow_watchlist([], {"status": "BLOCKED_STALE_OR_UNVERIFIED_DATA"})
+        self.assertEqual(result["status"], "BLOCKED_ROTATION_UNAVAILABLE")
+        self.assertEqual(result["buy_watch"], [])
+        self.assertEqual(result["distribution_watch"], [])
+        self.assertFalse(result["broker_orders_submitted"])
 
 
 if __name__ == "__main__":
