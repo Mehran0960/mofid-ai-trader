@@ -160,14 +160,21 @@ def evaluate_order(
 
     if side == "SELL":
         available = max(0, draft.available_holding_quantity - draft.open_sell_quantity)
-        quantity = min(draft.requested_quantity, available, draft.max_quantity)
-        if quantity < draft.min_quantity:
-            return OrderDecision(False, "INSUFFICIENT_AVAILABLE_HOLDINGS")
+        if draft.requested_quantity < draft.min_quantity:
+            return OrderDecision(False, "REQUESTED_QUANTITY_BELOW_LOT_MINIMUM")
+        if draft.requested_quantity > draft.max_quantity:
+            return OrderDecision(False, "REQUESTED_QUANTITY_ABOVE_SYMBOL_LIMIT")
+        if draft.requested_quantity > available:
+            return OrderDecision(False, "SELL_QUANTITY_EXCEEDS_AVAILABLE_HOLDINGS")
+        quantity = draft.requested_quantity
+        notional = round(quantity * draft.price)
+        if notional < profile.min_order_value_rial:
+            return OrderDecision(False, "BROKER_MINIMUM_NOTIONAL_NOT_MET")
         return OrderDecision(
             True,
             "SELL_EXIT_ALLOWED",
             quantity=quantity,
-            notional_rial=round(quantity * draft.price),
+            notional_rial=notional,
         )
 
     # New risk is blocked by either account-level circuit breaker.
