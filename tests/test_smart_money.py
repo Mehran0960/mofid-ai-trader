@@ -163,7 +163,7 @@ class SmartMoneyTests(unittest.TestCase):
 
     def test_persistence_requires_multiple_confirmations(self):
         tracker = SmartMoneyTracker(history_size=3, min_confirmations=2)
-        signal = analyze_instrument_flow(market_row(), flow_row())
+        signal = analyze_instrument_flow(market_row(), flow_row(real_buy=1_000_000, real_sell=3_000_000, legal_buy=3_000_000, legal_sell=500_000))
         first = tracker.observe([signal])
         self.assertEqual(first, [])
         second = tracker.observe([signal])
