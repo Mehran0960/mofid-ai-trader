@@ -10,6 +10,7 @@ from mofid.market_data import (
     fetch_client_type_snapshots,
     fetch_client_type_history_day,
     fetch_client_type_history_days,
+    fetch_client_type_history,
     fetch_market_watch,
 )
 
@@ -203,6 +204,42 @@ class HistoricalClientTypeSourceTests(unittest.TestCase):
             fetch_client_type_history_days(
                 [str(i + 100000) for i in range(201)], 20261206
             )
+
+
+
+class HistoricalClientTypeSeriesTests(unittest.TestCase):
+    @patch("mofid.market_data.urlopen")
+    def test_history_series_parses_deduplicates_and_sorts_sessions(self, urlopen):
+        payload = {"clientType": [
+            {"insCode": "123456789", "recDate": 20261206,
+             "buy_I_Value": 10, "sell_I_Value": 9, "buy_N_Value": 20, "sell_N_Value": 21},
+            {"insCode": "123456789", "recDate": 20261205,
+             "buy_I_Value": 8, "sell_I_Value": 7, "buy_N_Value": 22, "sell_N_Value": 23},
+            {"insCode": "123456789", "recDate": 20261205,
+             "buy_I_Value": 8, "sell_I_Value": 7, "buy_N_Value": 22, "sell_N_Value": 23},
+        ]}
+        urlopen.return_value = FakeResponse(json.dumps(payload).encode())
+        result = fetch_client_type_history("123456789")
+        self.assertEqual(result["row_count"], 2)
+        self.assertEqual([r["recDate"] for r in result["rows"]], [20261205, 20261206])
+        self.assertIn("/api/ClientType/GetClientTypeHistory/123456789", urlopen.call_args.args[0].full_url)
+
+    @patch("mofid.market_data.urlopen")
+    def test_history_series_fails_on_wrong_instrument_or_schema(self, urlopen):
+        urlopen.return_value = FakeResponse(json.dumps({"clientType": [
+            {"insCode": "999999999", "recDate": 20261206}
+        ]}).encode())
+        with self.assertRaises(MarketDataUnavailable):
+            fetch_client_type_history("123456789")
+        urlopen.return_value = FakeResponse(b'{"history":[]}')
+        with self.assertRaises(MarketDataUnavailable):
+            fetch_client_type_history("123456789")
+
+    def test_history_series_caps_rows_and_rejects_bad_identity(self):
+        with self.assertRaises(ValueError):
+            fetch_client_type_history("123")
+        with self.assertRaises(ValueError):
+            fetch_client_type_history("123456789", max_rows=10001)
 
 
 
