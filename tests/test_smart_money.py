@@ -172,7 +172,7 @@ class SmartMoneyTests(unittest.TestCase):
 
     def test_neutral_snapshot_breaks_accumulation_persistence(self):
         tracker = SmartMoneyTracker(history_size=3, min_confirmations=2)
-        signal = analyze_instrument_flow(market_row(), flow_row())
+        signal = analyze_instrument_flow(market_row(), flow_row(real_buy=1_000_000, real_sell=3_000_000, legal_buy=3_000_000, legal_sell=500_000))
         neutral = dict(signal, signal_state="OBSERVE_ONLY")
         tracker.observe([signal])
         tracker.observe([neutral])
@@ -180,7 +180,7 @@ class SmartMoneyTests(unittest.TestCase):
 
     def test_missing_or_ineligible_symbol_breaks_persistence(self):
         tracker = SmartMoneyTracker(history_size=3, min_confirmations=2)
-        signal = analyze_instrument_flow(market_row(), flow_row())
+        signal = analyze_instrument_flow(market_row(), flow_row(real_buy=1_000_000, real_sell=3_000_000, legal_buy=3_000_000, legal_sell=500_000))
         tracker.observe([signal], complete_snapshot_codes=["123456789"])
         tracker.observe([], complete_snapshot_codes=["123456789"])
         self.assertEqual(
