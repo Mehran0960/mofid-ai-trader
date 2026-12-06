@@ -6,6 +6,8 @@ It is used for discovery/monitoring only and is never used to place orders.
 from __future__ import annotations
 
 import json
+import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -91,10 +93,12 @@ def fetch_market_watch(timeout: float = 20.0, *, with_best_limits: bool = False)
 
 
 def fetch_client_type_all(timeout: float = 20.0) -> dict:
-    """Fetch TSETMC's bulk real/legal buyer-seller snapshot (read-only).
+    """Fetch TSETMC's bulk real/legal buyer-seller table (read-only).
 
-    Values are share volumes and investor counts, not exact Rial cash flows.
-    Smart-money code must label Rial equivalents as estimates.
+    This experimental bulk endpoint may reflect the last trading day rather
+    than a verified current intraday snapshot. It is retained for research and
+    must not be used by the live capital-flow engine. Live monitoring uses
+    GetClientType/{insCode}/1/0 for sampled instruments.
     """
     if timeout <= 0 or timeout > 30:
         raise ValueError("timeout must be between 0 and 30 seconds")
@@ -134,5 +138,100 @@ def fetch_client_type_all(timeout: float = 20.0) -> dict:
         "source": "TSETMC ClientType/GetClientTypeAll",
         "fetched_at_utc": datetime.now(timezone.utc).isoformat(),
         "row_count": len(rows),
+        "rows": rows,
+    }
+
+
+def fetch_client_type_snapshot(ins_code: str, timeout: float = 8.0) -> dict:
+    """Fetch the current-day real/legal buyer-seller snapshot for one instrument."""
+    code = str(ins_code or "").strip()
+    if not re.fullmatch(r"\\d{5,24}", code):
+        raise ValueError("ins_code must be a 5-24 digit TSETMC instrument code")
+    if timeout <= 0 or timeout > 30:
+        raise ValueError("timeout must be between 0 and 30 seconds")
+
+    request = Request(
+        f"https://cdn.tsetmc.com/api/ClientType/GetClientType/{code}/1/0",
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json,text/plain,*/*",
+            "Referer": "https://www.tsetmc.com/",
+        },
+        method="GET",
+    )
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            status = getattr(response, "status", 200)
+            body = response.read(256_000)
+    except (HTTPError, URLError, TimeoutError, OSError):
+        raise MarketDataUnavailable("current client-type request failed") from None
+
+    if status != 200:
+        raise MarketDataUnavailable(f"current client-type HTTP status {status}")
+    try:
+        payload = json.loads(body.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise MarketDataUnavailable("current client-type source returned non-JSON content") from None
+
+    row = payload.get("clientType") if isinstance(payload, dict) else None
+    if isinstance(row, list) and len(row) == 1:
+        row = row[0]
+    if not isinstance(row, dict):
+        raise MarketDataUnavailable("current client-type response had an unexpected schema")
+
+    required = ("buy_I_Volume", "sell_I_Volume", "buy_N_Volume", "sell_N_Volume")
+    if not any(key in row for key in required):
+        raise MarketDataUnavailable("current client-type response omitted flow fields")
+
+    result = dict(row)
+    result["insCode"] = code
+    return result
+
+
+def fetch_client_type_snapshots(
+    ins_codes: list[str] | tuple[str, ...],
+    *,
+    timeout: float = 8.0,
+    max_workers: int = 8,
+) -> dict:
+    """Fetch current-day client-type snapshots for a bounded symbol sample.
+
+    Requests are concurrent but deliberately capped to avoid hammering TSETMC.
+    Partial failures are returned as diagnostics; callers must enforce a
+    minimum join-coverage threshold before trusting the resulting flow report.
+    """
+    if timeout <= 0 or timeout > 30:
+        raise ValueError("timeout must be between 0 and 30 seconds")
+    if not 1 <= max_workers <= 16:
+        raise ValueError("max_workers must be between 1 and 16")
+
+    codes = list(dict.fromkeys(str(code or "").strip() for code in ins_codes))
+    codes = [code for code in codes if re.fullmatch(r"\\d{5,24}", code)]
+    if len(codes) > 200:
+        raise ValueError("current client-type sample is capped at 200 instruments")
+
+    rows: list[dict] = []
+    failed: list[str] = []
+    if codes:
+        with ThreadPoolExecutor(max_workers=min(max_workers, len(codes))) as executor:
+            futures = {
+                executor.submit(fetch_client_type_snapshot, code, timeout): code
+                for code in codes
+            }
+            for future in as_completed(futures):
+                code = futures[future]
+                try:
+                    rows.append(future.result())
+                except (MarketDataUnavailable, TimeoutError, OSError, ValueError):
+                    failed.append(code)
+
+    rows.sort(key=lambda row: str(row.get("insCode") or ""))
+    return {
+        "source": "TSETMC ClientType/GetClientType/{insCode}/1/0",
+        "fetched_at_utc": datetime.now(timezone.utc).isoformat(),
+        "requested_count": len(codes),
+        "row_count": len(rows),
+        "failed_count": len(failed),
+        "failed_codes": failed,
         "rows": rows,
     }
