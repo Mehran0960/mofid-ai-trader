@@ -51,9 +51,38 @@ def in_session_window(now: datetime) -> bool:
     return now.weekday() in ALLOWED_WEEKDAYS and SESSION_START <= now.timetz().replace(tzinfo=None) <= SESSION_END
 
 
-def attach_public_market_network_probe(page) -> set[str]:
-    """Record only public market-data URL paths; never retain query strings or payloads."""
+def attach_public_market_network_probe(page, auth_state: dict) -> set[str]:
+    """Observe public market endpoints and keep a short-lived bearer only in memory."""
     discovered: set[str] = set()
+
+    def on_request(request) -> None:
+        try:
+            parsed = urllib.parse.urlsplit(request.url)
+            host = (parsed.hostname or "").lower()
+            path = parsed.path[:180]
+            path_lower = path.lower()
+            if host == "api-mts.orbis.easytrader.ir" and (
+                path_lower.startswith("/symbols/api/")
+                or path_lower.startswith("/easy/api/market-live/")
+                or path_lower == "/easy/api/marketwatch"
+            ):
+                authorization = request.headers.get("authorization", "")
+                if authorization.lower().startswith("bearer "):
+                    token = authorization.split(" ", 1)[1].strip()
+                    if len(token) >= 64:
+                        auth_state["bearer_token"] = token
+            if host not in {
+                "api-mts.orbis.easytrader.ir",
+                "d.easytrader.ir",
+                "api.easytrader.ir",
+            }:
+                return
+            if any(word in path_lower for word in ("market", "watch", "quote", "ticker", "index", "instrument")):
+                if any(word in path_lower for word in ("account", "money", "portfolio", "order", "holding", "position")):
+                    return
+                discovered.add(host + path)
+        except Exception:
+            return
 
     def on_response(response) -> None:
         try:
@@ -74,8 +103,109 @@ def attach_public_market_network_probe(page) -> set[str]:
         except Exception:
             return
 
+    page.on("request", on_request)
     page.on("response", on_response)
     return discovered
+
+
+def easytrader_read_headers(bearer_token: str, *, with_body: bool = False) -> dict:
+    headers = {
+        "authorization": "Bearer " + bearer_token,
+        "accept": "application/json, text/plain, */*",
+        "accept-language": "fa",
+        "origin": "https://d.easytrader.ir",
+        "referer": "https://d.easytrader.ir/",
+    }
+    if with_body:
+        headers["content-type"] = "application/json"
+    return headers
+
+
+def load_easytrader_symbol_universe(context, bearer_token: str) -> tuple[list[dict], str]:
+    """Read the public symbol catalogue through the authenticated browser context."""
+    try:
+        response = context.request.post(
+            "https://api-mts.orbis.easytrader.ir/symbols/api/symbols/all",
+            data=json.dumps({"hash": "null"}),
+            headers=easytrader_read_headers(bearer_token, with_body=True),
+            timeout=10_000,
+        )
+        if response.status != 200:
+            return [], "SYMBOLS_HTTP_" + str(response.status)
+        payload = response.json()
+        rows = payload.get("symbols") if isinstance(payload, dict) else None
+        if not isinstance(rows, list):
+            return [], "SYMBOLS_SCHEMA_INVALID"
+        symbols = []
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            isin = str(row.get("symbolIsin") or "").strip()
+            if not isin or isin in seen:
+                continue
+            seen.add(isin)
+            symbols.append({
+                "isin": isin,
+                "name": str(row.get("symbolName") or row.get("symbolTitle") or isin)[:60],
+            })
+        return symbols, "OK"
+    except Exception as exc:
+        return [], "SYMBOLS_" + type(exc).__name__
+
+
+def fetch_easytrader_quote_batch(
+    context,
+    bearer_token: str,
+    symbols: list[dict],
+) -> dict:
+    """Read one rotating quote batch; never calls money, portfolio or order APIs."""
+    if not symbols:
+        return {"status": "NO_SYMBOLS", "quote_rows": 0, "top_movers": []}
+    try:
+        response = context.request.post(
+            "https://api-mts.orbis.easytrader.ir/symbols/api/marketdata/v2",
+            data=json.dumps([item["isin"] for item in symbols]),
+            headers=easytrader_read_headers(bearer_token, with_body=True),
+            timeout=10_000,
+        )
+        if response.status != 200:
+            return {"status": "QUOTES_HTTP_" + str(response.status), "quote_rows": 0, "top_movers": []}
+        payload = response.json()
+        rows = payload if isinstance(payload, list) else (
+            payload.get("marketData") if isinstance(payload, dict) else []
+        )
+        if not isinstance(rows, list):
+            return {"status": "QUOTES_SCHEMA_INVALID", "quote_rows": 0, "top_movers": []}
+        names = {item["isin"]: item["name"] for item in symbols}
+        movers = []
+        traded_rows = 0
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            last = float(row.get("lastTradedPrice") or 0)
+            close = float(row.get("closingPrice") or row.get("closePrice") or 0)
+            traded_value = float(row.get("totalTradeValue") or 0)
+            if traded_value > 0:
+                traded_rows += 1
+            if last <= 0 or close <= 0:
+                continue
+            change_pct = (last / close - 1.0) * 100.0
+            movers.append({
+                "symbol": names.get(str(row.get("symbolIsin") or ""), "UNKNOWN"),
+                "change_pct": round(change_pct, 2),
+                "traded_value_rial": int(traded_value),
+            })
+        movers.sort(key=lambda item: (-item["change_pct"], -item["traded_value_rial"]))
+        return {
+            "status": "OK",
+            "quote_rows": len(rows),
+            "traded_rows": traded_rows,
+            "positive_movers": sum(1 for item in movers if item["change_pct"] > 0),
+            "top_movers": movers[:5],
+        }
+    except Exception as exc:
+        return {"status": "QUOTES_" + type(exc).__name__, "quote_rows": 0, "top_movers": []}
 
 
 def inspect_public_market_surface(page, network_paths: set[str]) -> dict:
@@ -183,6 +313,10 @@ def main() -> int:
 
     polls = 0
     last_monitor_status = "NOT_STARTED"
+    market_auth_state: dict = {}
+    api_symbol_universe: list[dict] = []
+    api_symbol_cursor = 0
+    api_token_warning_emitted = False
     order_form_probe_done = False
     order_form_probe_attempts = 0
     try:
@@ -196,7 +330,7 @@ def main() -> int:
                 )
                 page = context.new_page()
                 page.set_default_timeout(15_000)
-                public_market_paths = attach_public_market_network_probe(page)
+                public_market_paths = attach_public_market_network_probe(page, market_auth_state)
                 try:
                     page.goto(APP_URL, wait_until="domcontentloaded", timeout=35_000)
                     page.locator(USER_SELECTOR).wait_for(state="visible", timeout=20_000)
@@ -219,6 +353,22 @@ def main() -> int:
                     METADATA_JSON=json.dumps(market_surface, ensure_ascii=False, separators=(",", ":"))[:12_000],
                     PRIVATE_ACCOUNT_VALUES_CAPTURED="false",
                 )
+                # Read only public symbol catalogue/quotes using the same browser
+                # session. The bearer is kept in process memory and never emitted,
+                # written to D1, or persisted as an artifact.
+                bearer_token = market_auth_state.get("bearer_token")
+                if bearer_token:
+                    api_symbol_universe, symbol_status = load_easytrader_symbol_universe(context, bearer_token)
+                    emit(
+                        "BROKER_READONLY_SYMBOL_CATALOGUE",
+                        STATUS=symbol_status,
+                        SYMBOLS=len(api_symbol_universe),
+                        AUTH_TOKEN_PERSISTED="false",
+                    )
+                else:
+                    symbol_status = "AUTH_TOKEN_NOT_OBSERVED"
+                    emit("BROKER_READONLY_API_NOT_READY", STATUS=symbol_status)
+
                 emit("BROKER_SESSION_CONFIRMED", TEHRAN_TIME=now_tehran().isoformat(timespec="seconds"))
                 next_poll = time.monotonic()
                 while True:
@@ -260,6 +410,42 @@ def main() -> int:
                         return 6
 
                     last_monitor_status = read_public_market_monitor_status()
+                    if not api_symbol_universe and market_auth_state.get("bearer_token"):
+                        bearer_token = market_auth_state["bearer_token"]
+                        api_symbol_universe, symbol_status = load_easytrader_symbol_universe(context, bearer_token)
+                        emit(
+                            "BROKER_READONLY_SYMBOL_CATALOGUE",
+                            STATUS=symbol_status,
+                            SYMBOLS=len(api_symbol_universe),
+                            AUTH_TOKEN_PERSISTED="false",
+                        )
+                    if api_symbol_universe:
+                        batch_size = 100
+                        batch = api_symbol_universe[api_symbol_cursor:api_symbol_cursor + batch_size]
+                        if not batch:
+                            api_symbol_cursor = 0
+                            batch = api_symbol_universe[:batch_size]
+                        quote_summary = fetch_easytrader_quote_batch(
+                            context,
+                            market_auth_state["bearer_token"],
+                            batch,
+                        )
+                        emit(
+                            "MOFID_READONLY_MARKET_SCAN",
+                            POLL=polls + 1,
+                            BATCH_START=api_symbol_cursor,
+                            BATCH_SIZE=len(batch),
+                            SYMBOL_UNIVERSE=len(api_symbol_universe),
+                            STATUS=quote_summary.get("status", "UNKNOWN"),
+                            QUOTES=quote_summary.get("quote_rows", 0),
+                            TRADED_SYMBOLS=quote_summary.get("traded_rows", 0),
+                            POSITIVE_MOVERS=quote_summary.get("positive_movers", 0),
+                            TOP_MOVERS_JSON=json.dumps(quote_summary.get("top_movers", []), ensure_ascii=False, separators=(",", ":")),
+                        )
+                        api_symbol_cursor = (api_symbol_cursor + batch_size) % len(api_symbol_universe)
+                    elif not api_token_warning_emitted:
+                        emit("MOFID_READONLY_MARKET_SCAN_UNAVAILABLE", STATUS=symbol_status)
+                        api_token_warning_emitted = True
                     new_surface = inspect_public_market_surface(page, public_market_paths)
                     if new_surface.get("public_market_network_paths"):
                         market_surface_paths = market_surface.get("public_market_network_paths", [])
