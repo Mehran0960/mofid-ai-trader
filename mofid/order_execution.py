@@ -101,6 +101,57 @@ class OrderSubmissionUncertain(RuntimeError):
     """The broker may or may not have accepted the request; never retry blindly."""
 
 
+_TERMINAL_ORDER_STATES = frozenset({
+    1, 2, 3, 4, 5, 12, 13, 14, 15, 17, 18, 20, 24, 35, 36, 40,
+})
+_OPEN_ORDER_STATES = frozenset({0, 6, 8, 9, 10, 11, 16, 19, 28, 29})
+
+
+def _order_row(value: Mapping[str, object]) -> Mapping[str, object]:
+    nested = value.get("order")
+    return nested if isinstance(nested, Mapping) else value
+
+
+def _is_terminal_order(row: Mapping[str, object]) -> bool:
+    raw_state = _field(row, "orderState", "state")
+    try:
+        state = int(raw_state)
+    except (TypeError, ValueError):
+        state = None
+    if state in _TERMINAL_ORDER_STATES:
+        return True
+    status = str(_field(row, "orderStateStr", "stateStr", "status", default="")).casefold()
+    return any(token in status for token in (
+        "cancel", "execut", "filled", "expired", "expire", "delete", "done",
+        "لغو", "انجام", "باطل", "منقضی",
+    ))
+
+
+def has_conflicting_open_order(
+    rows: list[dict],
+    *,
+    isin: str,
+    side_code: int,
+) -> bool:
+    """Fail closed on an existing same-symbol/same-side order with unknown state."""
+    for item in rows:
+        if not isinstance(item, Mapping):
+            continue
+        row = _order_row(item)
+        row_isin = str(_field(row, "symbolIsin", "isin", default="") or "")
+        if row_isin != isin:
+            continue
+        try:
+            row_side = int(_field(row, "side", "orderSide", default=-1))
+        except (TypeError, ValueError):
+            return True
+        if row_side != side_code:
+            continue
+        if not _is_terminal_order(row):
+            return True
+    return False
+
+
 def _positive_int(value: object) -> int | None:
     if isinstance(value, bool):
         return None
@@ -359,6 +410,13 @@ class EasyTraderOrderGateway:
             raise LiveTradingDisabled("Live Mofid order submission is disabled.")
         # Read baseline first; if that fails, absolutely do not submit.
         baseline = self.list_orders()
+        side_code = SIDE_BUY if draft.side.upper() == "BUY" else SIDE_SELL
+        if has_conflicting_open_order(
+            baseline,
+            isin=draft.isin,
+            side_code=side_code,
+        ):
+            raise OrderSubmissionRejected("DUPLICATE_OR_UNCERTAIN_OPEN_ORDER")
         response = self._request.post(
             API_BASE + "/core/api/v2/order",
             data=json.dumps(payload, ensure_ascii=False),
@@ -368,12 +426,14 @@ class EasyTraderOrderGateway:
         result = self._read_json(response, operation="ORDER_SUBMIT")
         if not isinstance(result, dict):
             raise OrderSubmissionUncertain("ORDER_SUBMIT_RESPONSE_SCHEMA_INVALID")
-        if result.get("isSuccessful") is False:
+        if result.get("isSuccessful") is not True:
             errors = result.get("omsError") or []
             code = None
             if isinstance(errors, list) and errors and isinstance(errors[0], dict):
                 code = errors[0].get("code")
-            raise OrderSubmissionRejected("OMS_REJECTED_" + str(code or "UNKNOWN"))
+            if result.get("isSuccessful") is False:
+                raise OrderSubmissionRejected("OMS_REJECTED_" + str(code or "UNKNOWN"))
+            raise OrderSubmissionUncertain("ORDER_SUBMIT_SUCCESS_FLAG_MISSING")
         order_id = str(result.get("id") or "")
         if not order_id:
             raise OrderSubmissionUncertain("ORDER_SUBMITTED_WITHOUT_ORDER_ID")
