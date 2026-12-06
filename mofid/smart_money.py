@@ -1,6 +1,6 @@
 """Smart-money and capital-flow analysis for TSETMC market snapshots.
 
-TSETMC bulk ClientType data reports volumes and investor counts, not exact
+TSETMC ClientType snapshots report real/legal volumes and investor counts, not exact
 Rial cash flows. Rial-equivalent flows below are explicitly estimated as
 net volume multiplied by the instrument VWAP. This module never sends orders.
 """
@@ -263,7 +263,7 @@ def analyze_instrument_flow(
     *,
     min_turnover_rial: int = MIN_TURNOVER_RIAL,
 ) -> dict | None:
-    """Join one TSETMC market-watch row and one ClientTypeAll row."""
+    """Join one TSETMC market-watch row and one current-day ClientType row."""
     ins_code = str(market_row.get("insCode") or market_row.get("ins_code") or "").strip()
     if not ins_code:
         return None
@@ -450,7 +450,7 @@ def analyze_instrument_flow(
         "distribution_confirmations": distribution_confirmations,
         "evidence": evidence,
         "negative_evidence": negative_evidence,
-        "data_quality": "BULK_TSETMC_CLIENT_TYPE_JOINED",
+        "data_quality": "CURRENT_DAY_PER_INSTRUMENT_CLIENT_TYPE_JOINED",
     }
 
 
@@ -462,7 +462,7 @@ def build_market_flow_report(
     min_turnover_rial: int = MIN_TURNOVER_RIAL,
     market_coverage: Mapping[str, Mapping[str, object]] | None = None,
 ) -> dict:
-    """Join the two TSETMC bulk feeds, rank flow signals, and aggregate capital rotation."""
+    """Join fresh market-watch and current-day ClientType samples, then aggregate institutional flow."""
     flow_by_code = {
         str(row.get("insCode") or row.get("ins_code") or "").strip(): row
         for row in flow_rows
