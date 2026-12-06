@@ -170,9 +170,9 @@ def fetch_daily_history(item: Mapping[str, object]) -> tuple[str, list[SampledBa
         method="GET",
     )
     payload = None
-    for attempt in range(3):
+    for attempt in range(2):
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
+            with urllib.request.urlopen(request, timeout=18) as response:
                 if response.status != 200:
                     raise RuntimeError(f"HTTP_{response.status}")
                 payload = json.loads(response.read(12_000_000).decode("utf-8-sig"))
@@ -181,7 +181,7 @@ def fetch_daily_history(item: Mapping[str, object]) -> tuple[str, list[SampledBa
             if exc.code in (403, 404, 410):
                 return f"{symbol}|{code}", [], False
             if exc.code == 429 or 500 <= exc.code < 600:
-                time.sleep(0.75 * (attempt + 1))
+                time.sleep(0.5 * (attempt + 1))
                 continue
             return f"{symbol}|{code}", [], True
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
