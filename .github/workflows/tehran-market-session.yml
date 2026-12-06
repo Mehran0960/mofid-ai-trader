@@ -18,6 +18,8 @@ on:
       - "mofid/market_sessions.py"
       - "mofid/smart_money.py"
       - "mofid/smart_money_probe.py"
+      - "mofid/order_execution.py"
+      - "tests/test_order_execution.py"
       - "mofid/market_data.py"
       - "tests/test_smart_money.py"
       - "tests/test_market_data_sources.py"
