@@ -23,6 +23,8 @@ from playwright.sync_api import sync_playwright
 from .order_form_probe import get_top_market_symbol, probe_order_forms
 from .market_sessions import classify_instrument, in_runner_window, market_state, runner_window
 from .live_opportunities import LiveOpportunityEngine
+from .market_data import MarketDataUnavailable, fetch_client_type_all, fetch_market_watch
+from .smart_money import SmartMoneyTracker, build_market_flow_report, market_watch_freshness
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 APP_URL = "https://d.easytrader.ir/"
@@ -356,6 +358,8 @@ def main() -> int:
     api_symbol_universe: list[dict] = []
     api_symbol_cursor = 0
     opportunity_engine = LiveOpportunityEngine()
+    smart_money_tracker = SmartMoneyTracker(history_size=3, min_confirmations=2)
+    last_smart_money_status = "NOT_STARTED"
     api_token_warning_emitted = False
     order_form_probe_done = False
     order_form_probe_attempts = 0
@@ -455,6 +459,103 @@ MARKET_CLASSES_JSON=json.dumps({
                         return 6
 
                     last_monitor_status = read_public_market_monitor_status()
+                    # Bulk public TSETMC flow scan every three minutes. The
+                    # market-watch and ClientTypeAll feeds are joined by insCode;
+                    # values inferred as Rial from net volume x VWAP remain
+                    # explicitly labelled estimates. No raw symbol/price rows
+                    # or private account data are written to public logs.
+                    if polls % 3 == 0:
+                        try:
+                            smart_watch = fetch_market_watch(timeout=25, with_best_limits=True)
+                            client_types = fetch_client_type_all(timeout=25)
+                            freshness = market_watch_freshness(
+                                smart_watch.get("rows", []),
+                                now=local_now,
+                                max_age_seconds=240,
+                            )
+                            if freshness.get("status") != "FRESH":
+                                smart_money_tracker = SmartMoneyTracker(
+                                    history_size=3,
+                                    min_confirmations=2,
+                                )
+                                last_smart_money_status = "STALE_" + str(freshness.get("status"))
+                                emit(
+                                    "SMART_MONEY_FLOW_UNAVAILABLE",
+                                    STATUS=last_smart_money_status,
+                                    MARKET_ROWS=smart_watch.get("row_count", 0),
+                                    FLOW_ROWS=client_types.get("row_count", 0),
+                                    LATEST_EVENT_TIME=freshness.get("latest_event_time"),
+                                    EVENT_AGE_SECONDS=freshness.get("age_seconds"),
+                                    LIVE_ORDERS_ENABLED="false",
+                                )
+                            else:
+                                flow_report = build_market_flow_report(
+                                    smart_watch.get("rows", []),
+                                    client_types.get("rows", []),
+                                    freshness=freshness,
+                                )
+                                sustained = smart_money_tracker.observe(
+                                    flow_report.get("observations", [])
+                                )
+                                asset_summary = {
+                                    asset_class: {
+                                        "instruments": values.get("instruments", 0),
+                                        "turnover_rial": values.get("turnover_rial", 0),
+                                        "real_net_value_rial_estimate": values.get("real_net_value_rial_estimate", 0),
+                                        "legal_net_value_rial_estimate": values.get("legal_net_value_rial_estimate", 0),
+                                        "accumulation_watch": values.get("accumulation_watch", 0),
+                                        "distribution_warning": values.get("distribution_warning", 0),
+                                    }
+                                    for asset_class, values in flow_report.get("asset_flows", {}).items()
+                                }
+                                last_smart_money_status = "OK"
+                                emit(
+                                    "SMART_MONEY_FLOW_SCAN",
+                                    STATUS="OK",
+                                    MARKET_ROWS=flow_report.get("market_rows", 0),
+                                    FLOW_ROWS=flow_report.get("flow_rows", 0),
+                                    MATCHED_ROWS=flow_report.get("matched_rows", 0),
+                                    ELIGIBLE_INSTRUMENTS=flow_report.get("eligible_instruments", 0),
+                                    ACCUMULATION_WATCH=flow_report.get("accumulation_count", 0),
+                                    DISTRIBUTION_WARNING=flow_report.get("distribution_count", 0),
+                                    SUSTAINED_ACCUMULATIONS=sum(
+                                        1 for item in sustained
+                                        if item.get("sustained_state") == "SUSTAINED_ACCUMULATION"
+                                    ),
+                                    SUSTAINED_DISTRIBUTIONS=sum(
+                                        1 for item in sustained
+                                        if item.get("sustained_state") == "SUSTAINED_DISTRIBUTION"
+                                    ),
+                                    FLOW_VALUE_METHOD=flow_report.get("flow_value_method", "UNKNOWN"),
+                                    ASSET_FLOW_SUMMARY_JSON=json.dumps(
+                                        asset_summary,
+                                        ensure_ascii=False,
+                                        separators=(",", ":"),
+                                    ),
+                                    LIVE_ORDERS_ENABLED="false",
+                                )
+                        except (MarketDataUnavailable, TimeoutError, OSError) as exc:
+                            smart_money_tracker = SmartMoneyTracker(
+                                history_size=3,
+                                min_confirmations=2,
+                            )
+                            last_smart_money_status = "SOURCE_ERROR_" + type(exc).__name__
+                            emit(
+                                "SMART_MONEY_FLOW_UNAVAILABLE",
+                                STATUS=last_smart_money_status,
+                                LIVE_ORDERS_ENABLED="false",
+                            )
+                        except Exception as exc:
+                            smart_money_tracker = SmartMoneyTracker(
+                                history_size=3,
+                                min_confirmations=2,
+                            )
+                            last_smart_money_status = "PROCESSING_ERROR_" + type(exc).__name__
+                            emit(
+                                "SMART_MONEY_FLOW_UNAVAILABLE",
+                                STATUS=last_smart_money_status,
+                                LIVE_ORDERS_ENABLED="false",
+                            )
                     if not api_symbol_universe and market_auth_state.get("bearer_token"):
                         bearer_token = market_auth_state["bearer_token"]
                         api_symbol_universe, symbol_status = load_easytrader_symbol_universe(context, bearer_token)
