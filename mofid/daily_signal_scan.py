@@ -14,7 +14,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
-from typing import Mapping
+from typing import Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from .daily_history import fetch_daily_history
@@ -30,7 +30,7 @@ from .strategy import STRATEGY_NAMES, Signal, atr, analyze_long_entry
 from .historical_research import select_liquid_universe
 
 TEHRAN = ZoneInfo("Asia/Tehran")
-MAX_UNIVERSE = 12
+MAX_UNIVERSE = 30
 MIN_HISTORY_BARS = 120
 MIN_SYMBOLS = 5
 WORKERS = 6
@@ -92,6 +92,11 @@ def restore_paper_state(starting_cash_rial: int) -> tuple[dict | None, str]:
         return validated, "BOOTSTRAPPED_VERIFIED_INITIAL_SEED"
 
     return None, "PAPER_STATE_CACHE_MISSING_FAIL_CLOSED"
+
+
+def select_history_universe(selected: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:
+    """Return the full daily research universe, capped at MAX_UNIVERSE."""
+    return list(selected[:MAX_UNIVERSE])
 
 
 def paper_portfolio_summary(state: dict) -> dict:
@@ -162,6 +167,40 @@ def _write_report(
     if summary_path:
         with open(summary_path, "a", encoding="utf-8") as handle:
             handle.write(markdown + "\n")
+
+
+def _write_failure_report(
+    generated_at: str,
+    status: str,
+    detail_code: str,
+    diagnostics: dict | None = None,
+) -> int:
+    payload = {
+        "generated_at_tehran": generated_at,
+        "status": status,
+        "detail_code": detail_code,
+        "diagnostics": diagnostics or {},
+        "candidates": [],
+        "live_orders_enabled": False,
+        "private_account_data_used": False,
+    }
+    markdown = [
+        "# Mofid scan diagnostic",
+        f"- Generated (Tehran): **{generated_at}**",
+        f"- Status: **{status}**",
+        f"- Detail: **{detail_code}**",
+        "- No new paper entries were created.",
+        "- No broker order was submitted.",
+        "- Live orders enabled: **false**",
+    ]
+    for key, value in (diagnostics or {}).items():
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            markdown.append(f"- {key}: **{value}**")
+    _write_report(payload, "\n".join(markdown), [], None)
+    print(f"RESULT={status}")
+    print(f"DETAIL_CODE={detail_code}")
+    print("LIVE_ORDERS_ENABLED=false")
+    return 2
 
 
 def _candidate_row(
@@ -245,6 +284,49 @@ def scan_candidates(
             item["symbol"],
         ),
     )
+
+
+def summarize_strategy_diagnostics(
+    histories: Mapping[str, list],
+    *,
+    market_date: int,
+    regime_label: str,
+) -> dict:
+    """Count qualified candidates and rejection reasons for each strategy family.
+
+    This is observability only: it does not change candidate eligibility or
+    weaken any market, data-quality, or execution-cost filter.
+    """
+    diagnostics = {
+        name: {
+            "evaluated_symbols": 0,
+            "candidates": 0,
+            "blocked_by_regime": False,
+            "rejections": {},
+        }
+        for name in STRATEGY_NAMES
+    }
+    if regime_label in ("UNKNOWN", "BEAR"):
+        for item in diagnostics.values():
+            item["blocked_by_regime"] = True
+        return diagnostics
+
+    for symbol, bars in histories.items():
+        ordered = sorted(bars, key=lambda bar: bar.timestamp_ms)
+        if len(ordered) < MIN_HISTORY_BARS or ordered[-1].trade_date != market_date:
+            continue
+        candles = [bar.candle for bar in ordered[-120:]]
+        for strategy_name in STRATEGY_NAMES:
+            signal = analyze_long_entry(candles, strategy_name=strategy_name)
+            item = diagnostics[strategy_name]
+            item["evaluated_symbols"] += 1
+            if signal.action == "BUY_CANDIDATE":
+                item["candidates"] += 1
+            else:
+                reason = (signal.reason or signal.action or "UNKNOWN_REJECTION").split(":", 1)[0]
+                rejections = item["rejections"]
+                rejections[reason] = rejections.get(reason, 0) + 1
+    return diagnostics
 
 
 def resolve_market_session_date(
@@ -395,15 +477,18 @@ def main() -> int:
         latest_payload = fetch_json("/latest?limit=500")
         context_payload = fetch_json("/context")
     except Exception as exc:
-        print("RESULT=SCAN_DATA_SOURCE_UNAVAILABLE")
-        print(f"ERROR_TYPE={type(exc).__name__}")
-        print("LIVE_ORDERS_ENABLED=false")
-        return 0
+        return _write_failure_report(
+            generated_at,
+            "SCAN_DATA_SOURCE_UNAVAILABLE",
+            type(exc).__name__,
+        )
 
     if health.get("service") != "mofid-equity-shadow" or health.get("live_orders_enabled") is not False:
-        print("RESULT=INVALID_OR_UNSAFE_MARKET_MONITOR")
-        print("LIVE_ORDERS_ENABLED=false")
-        return 2
+        return _write_failure_report(
+            generated_at,
+            "INVALID_OR_UNSAFE_MARKET_MONITOR",
+            "MARKET_MONITOR_HEALTH_CHECK_FAILED",
+        )
 
     latest_rows = latest_payload.get("rows")
     valid_dates = [
@@ -423,18 +508,21 @@ def main() -> int:
             )
             universe_source = "TSETMC_MARKET_WATCH_UNIVERSE_ONLY"
         except Exception as exc:
-            print("RESULT=NO_CURRENT_UNIVERSE")
-            print(f"ERROR_TYPE={type(exc).__name__}")
-            print("LIVE_ORDERS_ENABLED=false")
-            return 0
+            return _write_failure_report(
+                generated_at,
+                "NO_CURRENT_UNIVERSE",
+                type(exc).__name__,
+            )
     else:
         market_date, selected = select_liquid_universe(latest_rows)
 
     if market_date is None or len(selected) < MIN_SYMBOLS:
-        print("RESULT=INSUFFICIENT_CURRENT_UNIVERSE")
-        print(f"SYMBOLS_FOUND={len(selected)}")
-        print("LIVE_ORDERS_ENABLED=false")
-        return 0
+        return _write_failure_report(
+            generated_at,
+            "INSUFFICIENT_CURRENT_UNIVERSE",
+            "LESS_THAN_MINIMUM_LIQUID_SYMBOLS",
+            {"symbols_found": len(selected), "market_date": market_date},
+        )
 
     context = context_payload.get("context") if isinstance(context_payload, dict) else None
     if not isinstance(context, dict) or int(context.get("trade_date") or 0) != market_date:
@@ -447,10 +535,14 @@ def main() -> int:
 
     histories: dict[str, list] = {}
     history_failures = 0
+    history_with_any_bars = 0
+    history_short = 0
+    history_empty = 0
+    history_universe = select_history_universe(selected)
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         futures = [
             pool.submit(fetch_daily_history, item)
-            for item in selected[:MAX_UNIVERSE]
+            for item in history_universe
         ]
         for future in as_completed(futures):
             try:
@@ -460,8 +552,14 @@ def main() -> int:
                 continue
             if failed:
                 history_failures += 1
-            elif len(bars) >= MIN_HISTORY_BARS:
-                histories[key] = bars
+            elif bars:
+                history_with_any_bars += 1
+                if len(bars) >= MIN_HISTORY_BARS:
+                    histories[key] = bars
+                else:
+                    history_short += 1
+            else:
+                history_empty += 1
 
     requested_market_date = market_date
     effective_market_date, market_date_source = resolve_market_session_date(
@@ -470,11 +568,21 @@ def main() -> int:
         min_symbols=MIN_SYMBOLS,
     )
     if effective_market_date is None:
-        print("RESULT=INSUFFICIENT_CURRENT_DAILY_HISTORY")
-        print(f"REQUESTED_MARKET_DATE={requested_market_date}")
-        print(f"SYMBOLS_WITH_HISTORY={len(histories)}")
-        print("LIVE_ORDERS_ENABLED=false")
-        return 0
+        return _write_failure_report(
+            generated_at,
+            "INSUFFICIENT_CURRENT_DAILY_HISTORY",
+            "NO_SHARED_SESSION_WITH_MINIMUM_SYMBOL_COVERAGE",
+            {
+                "requested_market_date": requested_market_date,
+                "symbols_selected": len(selected),
+                "symbols_queried_for_history": len(history_universe),
+                "symbols_with_any_history": history_with_any_bars,
+                "symbols_with_120_plus_bars": len(histories),
+                "symbols_with_short_history": history_short,
+                "symbols_with_empty_history": history_empty,
+                "history_fetch_failures": history_failures,
+            },
+        )
 
     market_date = effective_market_date
     today_date = int(datetime.now(TEHRAN).strftime("%Y%m%d"))
@@ -483,11 +591,12 @@ def main() -> int:
         - datetime.strptime(str(market_date), "%Y%m%d").date()
     ).days
     if age_days < 0 or age_days > 5:
-        print("RESULT=STALE_OR_FUTURE_DAILY_HISTORY")
-        print(f"MARKET_DATE={market_date}")
-        print(f"AGE_DAYS={age_days}")
-        print("LIVE_ORDERS_ENABLED=false")
-        return 0
+        return _write_failure_report(
+            generated_at,
+            "STALE_OR_FUTURE_DAILY_HISTORY",
+            "DAILY_HISTORY_OUTSIDE_ALLOWED_AGE",
+            {"market_date": market_date, "age_days": age_days},
+        )
 
     # Re-evaluate the regime against the actual date confirmed by daily
     # histories. When live breadth is unavailable, daily-history breadth is a
@@ -508,6 +617,11 @@ def main() -> int:
     regime_reason = combined_regime.reason
 
     candidates = scan_candidates(
+        histories,
+        market_date=market_date,
+        regime_label=regime_label,
+    )
+    strategy_diagnostics = summarize_strategy_diagnostics(
         histories,
         market_date=market_date,
         regime_label=regime_label,
@@ -578,8 +692,12 @@ def main() -> int:
         f"- Confirmed session source: **{market_date_source}** (requested date: {requested_market_date})",
         f"- Universe source: **{universe_source}**",
         f"- Instruments selected: **{len(selected)}**",
+        f"- Instruments queried for history: **{len(history_universe)}**",
+        f"- Instruments with any daily bars: **{history_with_any_bars}**",
         f"- Instruments with >= {MIN_HISTORY_BARS} daily bars: **{len(histories)}**",
-        f"- Daily-history failures: **{history_failures}**",
+        f"- Instruments with short history: **{history_short}**",
+        f"- Instruments with empty history: **{history_empty}**",
+        f"- Daily-history fetch failures: **{history_failures}**",
         f"- Market regime: **{regime_label} ({regime_reason})**",
         f"- Live context regime: **{context_regime.label}**",
         f"- Daily-history breadth: **{daily_regime.label} (advance ratio: {daily_regime.advance_ratio if daily_regime.advance_ratio is not None else 'unavailable'})**",
@@ -589,6 +707,22 @@ def main() -> int:
         "- Order status: **NO BROKER ORDER SUBMITTED**",
         "",
     ]
+    markdown.append("## Strategy filter diagnostics")
+    for strategy_name, metrics in strategy_diagnostics.items():
+        if metrics["blocked_by_regime"]:
+            markdown.append(f"- {strategy_name}: blocked by market regime")
+            continue
+        reasons = sorted(
+            metrics["rejections"].items(),
+            key=lambda item: (-item[1], item[0]),
+        )
+        reason_text = ", ".join(f"{reason}={count}" for reason, count in reasons[:3]) or "none"
+        markdown.append(
+            f"- {strategy_name}: candidates={metrics['candidates']}, "
+            f"evaluated={metrics['evaluated_symbols']}, top_rejections={reason_text}"
+        )
+    markdown.append("")
+
     if portfolio is not None:
         markdown.extend([
             "## Persistent paper portfolio",
@@ -659,8 +793,13 @@ def main() -> int:
         "market_date_source": market_date_source,
         "universe_source": universe_source,
         "selected_symbols": len(selected),
+        "symbols_queried_for_history": len(history_universe),
+        "symbols_with_any_history": history_with_any_bars,
         "symbols_with_history": len(histories),
+        "symbols_with_short_history": history_short,
+        "symbols_with_empty_history": history_empty,
         "history_failures": history_failures,
+        "strategy_diagnostics": strategy_diagnostics,
         "market_regime": regime_label,
         "market_regime_reason": regime_reason,
         "live_context_regime": context_regime.label,
@@ -679,7 +818,12 @@ def main() -> int:
     print("RESULT=DAILY_OPPORTUNITY_SCAN_COMPLETE")
     print(f"MARKET_DATE={market_date}")
     print(f"SYMBOLS_SELECTED={len(selected)}")
+    print(f"SYMBOLS_HISTORY_QUERIED={len(history_universe)}")
+    print(f"SYMBOLS_WITH_ANY_HISTORY={history_with_any_bars}")
     print(f"SYMBOLS_WITH_HISTORY={len(histories)}")
+    print(f"SYMBOLS_SHORT_HISTORY={history_short}")
+    print(f"SYMBOLS_EMPTY_HISTORY={history_empty}")
+    print(f"HISTORY_FETCH_FAILURES={history_failures}")
     print(f"CANDIDATES={len(rows)}")
     print(f"PAPER_STATE_SOURCE={state_source}")
     print(f"PAPER_EQUITY_RIAL={portfolio['equity_rial'] if portfolio else 'NOT_AVAILABLE'}")

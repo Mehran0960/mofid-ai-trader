@@ -6,11 +6,14 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from mofid.daily_signal_scan import (
+    MAX_UNIVERSE,
     classify_daily_history_breadth,
     combine_market_regimes,
     resolve_market_session_date,
     restore_paper_state,
     scan_candidates,
+    select_history_universe,
+    summarize_strategy_diagnostics,
 )
 from mofid.observations import SampledBar
 from mofid.regime import MarketRegime
@@ -86,6 +89,32 @@ def two_day_history(symbol, previous_close, current_close):
 
 
 class DailySignalScanTests(unittest.TestCase):
+    def test_daily_scanner_queries_the_full_30_symbol_universe(self):
+        selected = [{"symbol": f"S{i}"} for i in range(35)]
+        requested = select_history_universe(selected)
+        self.assertEqual(MAX_UNIVERSE, 30)
+        self.assertEqual(len(requested), 30)
+        self.assertEqual(requested[-1]["symbol"], "S29")
+
+    def test_strategy_diagnostics_count_candidates_without_changing_gates(self):
+        diagnostics = summarize_strategy_diagnostics(
+            {"TEST": breakout_history()},
+            market_date=20261206,
+            regime_label="BULL",
+        )
+        self.assertEqual(diagnostics["breakout_20"]["evaluated_symbols"], 1)
+        self.assertEqual(diagnostics["breakout_20"]["candidates"], 1)
+        self.assertFalse(diagnostics["breakout_20"]["blocked_by_regime"])
+
+    def test_strategy_diagnostics_explain_market_regime_blocks(self):
+        diagnostics = summarize_strategy_diagnostics(
+            {"TEST": breakout_history()},
+            market_date=20261206,
+            regime_label="BEAR",
+        )
+        self.assertTrue(diagnostics["breakout_20"]["blocked_by_regime"])
+        self.assertEqual(diagnostics["breakout_20"]["evaluated_symbols"], 0)
+
     def test_daily_history_breadth_detects_bull_market(self):
         histories = {
             f"S{i}": two_day_history(f"S{i}", 100.0, 102.0)
