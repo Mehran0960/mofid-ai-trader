@@ -22,6 +22,9 @@ on:
       - "mofid/regime.py"
       - "mofid/paper_session_report.py"
       - "tests/test_daily_signal_scan.py"
+      - "tests/test_market_sessions.py"
+      - "tests/test_live_opportunities.py"
+      - "tests/test_historical_research.py"
       - "tests/test_paper_portfolio.py"
       - ".github/workflows/daily-opportunity-scan.yml"
 
