@@ -12,6 +12,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, time as dt_time
 from zoneinfo import ZoneInfo
@@ -48,6 +49,100 @@ def now_tehran() -> datetime:
 
 def in_session_window(now: datetime) -> bool:
     return now.weekday() in ALLOWED_WEEKDAYS and SESSION_START <= now.timetz().replace(tzinfo=None) <= SESSION_END
+
+
+def attach_public_market_network_probe(page) -> set[str]:
+    """Record only public market-data URL paths; never retain query strings or payloads."""
+    discovered: set[str] = set()
+
+    def on_response(response) -> None:
+        try:
+            parsed = urllib.parse.urlsplit(response.url)
+            host = (parsed.hostname or "").lower()
+            path = parsed.path[:180]
+            path_lower = path.lower()
+            if host not in {
+                "api-mts.orbis.easytrader.ir",
+                "d.easytrader.ir",
+                "api.easytrader.ir",
+            }:
+                return
+            if any(word in path_lower for word in ("market", "watch", "quote", "ticker", "index", "instrument")):
+                if any(word in path_lower for word in ("account", "money", "portfolio", "order", "holding", "position")):
+                    return
+                discovered.add(host + path)
+        except Exception:
+            return
+
+    page.on("response", on_response)
+    return discovered
+
+
+def inspect_public_market_surface(page, network_paths: set[str]) -> dict:
+    """Inspect only visible market navigation and table metadata, never quote values."""
+    try:
+        dom = page.evaluate(
+            """() => {
+              const visible = element => {
+                const rect = element.getBoundingClientRect();
+                const style = window.getComputedStyle(element);
+                return rect.width > 0 && rect.height > 0 &&
+                  style.display !== "none" && style.visibility !== "hidden";
+              };
+              const nav = [...document.querySelectorAll(
+                'button, a, [role="tab"], [role="menuitem"], [data-cy*="market"], [data-cy*="watch"]'
+              )].filter(visible).map(element => {
+                const label = [
+                  element.getAttribute("aria-label"),
+                  element.getAttribute("title"),
+                  element.innerText
+                ].filter(Boolean).join(" ").replace(/\\s+/g, " ").trim().slice(0, 70);
+                return {
+                  tag: String(element.tagName || "").toLowerCase(),
+                  role: String(element.getAttribute("role") || "").slice(0, 24),
+                  data_cy: String(element.getAttribute("data-cy") || "").slice(0, 80),
+                  label
+                };
+              }).filter(item => /بازار|دیده.?بان|نماد|market|watch|ticker|stock/i.test(
+                [item.data_cy, item.label].join(" ")
+              )).slice(0, 40);
+
+              const grids = [...document.querySelectorAll("table, [role='grid'], .ag-root")]
+                .filter(visible).slice(0, 12).map(root => {
+                  const headers = [
+                    ...root.querySelectorAll("thead th"),
+                    ...root.querySelectorAll('[role="columnheader"]'),
+                    ...root.querySelectorAll(".ag-header-cell-text")
+                  ].map(node =>
+                    (node.innerText || node.textContent || "")
+                      .replace(/\\s+/g, " ").trim().slice(0, 60)
+                  ).filter(Boolean).slice(0, 25);
+                  const rows = root.querySelectorAll(
+                    "tbody tr, [role='row'], .ag-row"
+                  ).length;
+                  return {
+                    tag: String(root.tagName || "").toLowerCase(),
+                    id: String(root.id || "").slice(0, 80),
+                    data_cy: String(root.getAttribute("data-cy") || "").slice(0, 80),
+                    class_name: String(typeof root.className === "string" ? root.className : "").slice(0, 100),
+                    headers,
+                    visible_row_count: rows
+                  };
+                });
+              return {
+                page_path: location.pathname.slice(0, 120),
+                title: document.title.slice(0, 100),
+                navigation: nav,
+                grids
+              };
+            }"""
+        )
+    except Exception as exc:
+        dom = {"inspection_error": type(exc).__name__}
+    return {
+        "dom": dom if isinstance(dom, dict) else {},
+        "public_market_network_paths": sorted(network_paths)[:50],
+    }
 
 
 def read_public_market_monitor_status() -> str:
@@ -101,6 +196,7 @@ def main() -> int:
                 )
                 page = context.new_page()
                 page.set_default_timeout(15_000)
+                public_market_paths = attach_public_market_network_probe(page)
                 try:
                     page.goto(APP_URL, wait_until="domcontentloaded", timeout=35_000)
                     page.locator(USER_SELECTOR).wait_for(state="visible", timeout=20_000)
@@ -112,10 +208,17 @@ def main() -> int:
                     page.goto(APP_URL, wait_until="domcontentloaded", timeout=30_000)
                     page.locator(SUCCESS_SELECTOR).first.wait_for(state="visible", timeout=20_000)
                     page.locator(CLOCK_SELECTOR).first.wait_for(state="visible", timeout=10_000)
+                    page.wait_for_timeout(2_000)
                 except PlaywrightTimeoutError:
                     emit("BROKER_LOGIN_NOT_CONFIRMED")
                     return 3
 
+                market_surface = inspect_public_market_surface(page, public_market_paths)
+                emit(
+                    "BROKER_MARKET_SURFACE_DISCOVERED",
+                    METADATA_JSON=json.dumps(market_surface, ensure_ascii=False, separators=(",", ":"))[:12_000],
+                    PRIVATE_ACCOUNT_VALUES_CAPTURED="false",
+                )
                 emit("BROKER_SESSION_CONFIRMED", TEHRAN_TIME=now_tehran().isoformat(timespec="seconds"))
                 next_poll = time.monotonic()
                 while True:
@@ -157,6 +260,15 @@ def main() -> int:
                         return 6
 
                     last_monitor_status = read_public_market_monitor_status()
+                    new_surface = inspect_public_market_surface(page, public_market_paths)
+                    if new_surface.get("public_market_network_paths"):
+                        market_surface_paths = market_surface.get("public_market_network_paths", [])
+                        if new_surface["public_market_network_paths"] != market_surface_paths:
+                            market_surface["public_market_network_paths"] = new_surface["public_market_network_paths"]
+                            emit(
+                                "BROKER_MARKET_NETWORK_PATHS_UPDATED",
+                                PATHS_JSON=json.dumps(market_surface["public_market_network_paths"], ensure_ascii=False),
+                            )
                     polls += 1
 
                     # Inspect order-ticket controls once a valid public snapshot
