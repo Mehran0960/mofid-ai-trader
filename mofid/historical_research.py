@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from .backtest import BacktestConfig, BacktestResult, run_backtest
 from .daily_history import fetch_daily_history
+from .market_data import fetch_market_watch
 from .paper_session_report import fetch_json, fetch_tick_bars
 
 TEHRAN = ZoneInfo("Asia/Tehran")
@@ -49,31 +50,64 @@ def last_market_dates(last_date: int, calendar_days: int) -> list[int]:
     return dates
 
 
-def select_liquid_universe(rows: object) -> tuple[int | None, list[dict]]:
+def select_liquid_universe(
+    rows: object,
+    *,
+    fallback_date: int | None = None,
+) -> tuple[int | None, list[dict]]:
+    """Normalise Worker snapshots or raw TSETMC market-watch rows.
+
+    Raw market-watch rows are used only to discover instrument codes and rank
+    the current liquid universe. Their prices and event timestamps are never
+    passed to the backtest; all performance inputs come from dated history.
+    """
     if not isinstance(rows, list) or not rows:
         return None, []
-    valid = []
-    for row in rows:
-        if not isinstance(row, dict):
+
+    dated: list[tuple[int, dict]] = []
+    undated: list[dict] = []
+    for source in rows:
+        if not isinstance(source, dict):
             continue
+        code = str(source.get("ins_code") or source.get("insCode") or "").strip()
+        symbol = str(source.get("symbol") or source.get("lVal18AFC") or "").strip()
+        if not code.isdigit() or not symbol:
+            continue
+
+        value = _number(source.get("traded_value") or source.get("qTotCap"))
+        volume = _number(source.get("traded_volume") or source.get("qTotTran5J"))
+        last = _number(source.get("last_price") or source.get("pDrCotVal") or source.get("pClosing"))
+        if value <= 0 and volume > 0 and last > 0:
+            value = volume * last
+        if value < 0:
+            continue
+
+        row = dict(source)
+        row["ins_code"] = code
+        row["symbol"] = symbol
+        row["traded_value"] = value
         try:
-            trade_date = int(row.get("trade_date") or 0)
+            trade_date = int(source.get("trade_date") or source.get("dEven") or 0)
         except (TypeError, ValueError):
-            continue
-        code = str(row.get("ins_code") or "")
-        symbol = str(row.get("symbol") or "").strip()
-        if trade_date < 20100101 or not code.isdigit() or not symbol:
-            continue
-        valid.append((trade_date, row))
-    if not valid:
+            trade_date = 0
+
+        if trade_date >= 20100101:
+            dated.append((trade_date, row))
+        else:
+            undated.append(row)
+
+    if dated:
+        latest_date = max(item[0] for item in dated)
+        candidates = [row for day, row in dated if day == latest_date]
+    elif undated and fallback_date is not None:
+        latest_date = int(fallback_date)
+        candidates = undated
+    else:
         return None, []
 
-    latest_date = max(item[0] for item in valid)
     by_code: dict[str, dict] = {}
-    for trade_date, row in valid:
-        if trade_date != latest_date:
-            continue
-        code = str(row.get("ins_code") or "")
+    for row in candidates:
+        code = row["ins_code"]
         previous = by_code.get(code)
         if previous is None or _number(row.get("traded_value")) > _number(previous.get("traded_value")):
             by_code[code] = row
@@ -162,21 +196,38 @@ def main() -> int:
         print("LIVE_ORDERS_ENABLED=false")
         return 0
 
-    latest_date, selected = select_liquid_universe(latest_payload.get("rows"))
-    if latest_date is None or not selected:
-        print("RESULT=WAITING_FOR_FIRST_VALID_MARKET_SNAPSHOT")
-        print("DETAIL=The public market monitor has not stored a valid session yet.")
-        print("LIVE_ORDERS_ENABLED=false")
-        return 0
-
     now_date = int(datetime.now(TEHRAN).strftime("%Y%m%d"))
-    age = (
-        datetime.strptime(str(now_date), "%Y%m%d").date()
-        - datetime.strptime(str(latest_date), "%Y%m%d").date()
-    ).days
-    if age > 10:
-        print("RESULT=STALE_MARKET_UNIVERSE")
-        print(f"LATEST_MARKET_DATE={latest_date}")
+    latest_date, selected = select_liquid_universe(latest_payload.get("rows"))
+    universe_source = "CLOUDFLARE_FRESH_MARKET_MONITOR"
+
+    age = None
+    if latest_date is not None:
+        age = (
+            datetime.strptime(str(now_date), "%Y%m%d").date()
+            - datetime.strptime(str(latest_date), "%Y%m%d").date()
+        ).days
+
+    if latest_date is None or not selected or age is None or age > 10:
+        # The monitor intentionally stores only fresh in-session quotes, so its
+        # D1 table may be empty before the first session. Use public MarketWatch
+        # only to identify/rank instrument codes; the actual backtest uses
+        # historical tick and daily-history endpoints, never these quote values.
+        try:
+            raw_snapshot = fetch_market_watch()
+            latest_date, selected = select_liquid_universe(
+                raw_snapshot.get("rows"),
+                fallback_date=now_date,
+            )
+            universe_source = "TSETMC_MARKET_WATCH_UNIVERSE_ONLY"
+        except Exception as exc:
+            print("RESULT=HISTORICAL_UNIVERSE_UNAVAILABLE")
+            print(f"ERROR_TYPE={type(exc).__name__}")
+            print("LIVE_ORDERS_ENABLED=false")
+            return 0
+
+    if latest_date is None or len(selected) < MIN_SYMBOLS_PER_SESSION:
+        print("RESULT=INSUFFICIENT_HISTORICAL_UNIVERSE")
+        print(f"SYMBOLS_FOUND={len(selected)}")
         print("LIVE_ORDERS_ENABLED=false")
         return 0
 
@@ -194,6 +245,7 @@ def main() -> int:
         "# Mofid multi-horizon historical research",
         f"- Latest market session in source: **{latest_date}**",
         f"- Current liquid universe: **{len(selected)} symbols**",
+        f"- Universe source: **{universe_source}** (fallback MarketWatch is used only for symbol selection)",
         f"- Virtual starting capital: **{starting_cash:,} IRR** (not broker balance)",
         "- Entry policy: one open position, one new entry per session, 1% risk budget",
         "- Risk gates: 1.5% daily loss, 20% peak-to-trough drawdown, 52% exposure cap",
