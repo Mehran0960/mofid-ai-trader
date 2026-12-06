@@ -40,7 +40,7 @@ def build_easytrader_symbol_index(
         index[key].append({
             "name": name,
             "isin": isin,
-            "is_active": source.get("isActive") is True,
+            "is_active": source.get("isActive", source.get("is_active")) is True,
             "market_class": source.get("market_class"),
         })
     return dict(index)
