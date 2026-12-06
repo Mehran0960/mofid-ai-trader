@@ -1,10 +1,15 @@
+import io
+import json
 import math
 import unittest
+import zipfile
+from unittest.mock import patch
 
 from mofid.daily_signal_scan import (
     classify_daily_history_breadth,
     combine_market_regimes,
     resolve_market_session_date,
+    restore_paper_state,
     scan_candidates,
 )
 from mofid.observations import SampledBar
@@ -77,6 +82,30 @@ def two_day_history(symbol, previous_close, current_close):
             quality="NATIVE_TSETMC_ADJUSTED_DAILY_OHLC",
         ),
     ]
+
+
+
+class FakeResponse:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def read(self, size=-1):
+        return self.body
+
+
+def zip_bytes(files):
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, body in files.items():
+            archive.writestr(name, body)
+    return stream.getvalue()
+
 
 class DailySignalScanTests(unittest.TestCase):
     def test_daily_history_breadth_detects_bull_market(self):
@@ -171,6 +200,69 @@ class DailySignalScanTests(unittest.TestCase):
         )
         self.assertTrue(candidates)
         self.assertEqual(candidates[0]["risk_multiplier"], 0.5)
+
+    def test_restore_skips_report_only_artifact_and_restores_latest_state(self):
+        state = {
+            "schema_version": 1,
+            "starting_cash_rial": 100_000_000.0,
+            "cash_rial": 95_000_000.0,
+            "peak_equity_rial": 101_000_000.0,
+            "daily_start_equity_rial": 99_000_000.0,
+            "daily_start_date": 20261205,
+            "last_processed_market_date": 20261205,
+            "entries_this_session": 1,
+            "daily_halted": False,
+            "halted": False,
+            "positions": [],
+            "pending_entries": [],
+            "closed_trades": [],
+        }
+        no_state_zip = zip_bytes({
+            "daily-opportunity-scan.md": "# Report without a ledger",
+        })
+        state_zip = zip_bytes({
+            "paper-portfolio-state.json": json.dumps(state),
+        })
+        responses = [
+            FakeResponse(json.dumps({
+                "workflow_runs": [
+                    {"id": 8, "conclusion": "success"},
+                    {"id": 3, "conclusion": "success"},
+                ]
+            }).encode()),
+            FakeResponse(json.dumps({
+                "artifacts": [{
+                    "name": "mofid-daily-opportunity-scan",
+                    "expired": False,
+                    "archive_download_url": "https://api.github.com/report-only.zip",
+                }]
+            }).encode()),
+            FakeResponse(no_state_zip),
+            FakeResponse(json.dumps({
+                "artifacts": [{
+                    "name": "mofid-daily-opportunity-scan",
+                    "expired": False,
+                    "archive_download_url": "https://api.github.com/with-state.zip",
+                }]
+            }).encode()),
+            FakeResponse(state_zip),
+        ]
+
+        with patch.dict("os.environ", {
+            "GITHUB_REPOSITORY": "Mehran0960/mofid-ai-trader",
+            "GITHUB_RUN_ID": "9",
+            "GITHUB_TOKEN": "test-token",
+        }):
+            with patch(
+                "mofid.daily_signal_scan.urllib.request.urlopen",
+                side_effect=responses,
+            ):
+                restored, source = restore_paper_state(100_000_000)
+
+        self.assertEqual(source, "RESTORED_FROM_RUN_3")
+        self.assertIsNotNone(restored)
+        self.assertEqual(restored["cash_rial"], 95_000_000.0)
+        self.assertEqual(restored["last_processed_market_date"], 20261205)
 
     def test_scanner_ranks_qualified_candidates_and_sets_entry_band(self):
         candidates = scan_candidates(

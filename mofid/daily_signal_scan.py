@@ -72,7 +72,7 @@ def restore_paper_state(starting_cash_rial: int) -> tuple[dict | None, str]:
 
     workflow_url = (
         f"https://api.github.com/repos/{repo}/actions/workflows/"
-        "daily-opportunity-scan.yml/runs?status=success&per_page=30"
+        "daily-opportunity-scan.yml/runs?status=completed&per_page=100"
     )
     try:
         workflow_runs = _github_json(workflow_url, token).get("workflow_runs", [])
@@ -121,8 +121,11 @@ def restore_paper_state(starting_cash_rial: int) -> tuple[dict | None, str]:
                         name for name in archive.namelist()
                         if Path(name).name == "paper-portfolio-state.json"
                     ]
+                    # Earlier scan runs may have published only the signal
+                    # report. Skip those artifacts and continue to the latest
+                    # one that actually contains the durable virtual ledger.
                     if not names:
-                        raise ValueError("latest paper artifact has no state file")
+                        continue
                     state = json.loads(archive.read(names[0]).decode("utf-8"))
                 if not isinstance(state, dict) or state.get("schema_version") != 1:
                     raise ValueError("paper portfolio state schema is invalid")
@@ -133,6 +136,8 @@ def restore_paper_state(starting_cash_rial: int) -> tuple[dict | None, str]:
         if artifact_seen or prior_scan_run_seen:
             return None, "PAPER_STATE_ARTIFACT_MISSING_OR_UNREADABLE"
         return initial_paper_state(float(starting_cash_rial)), "BOOTSTRAPPED_FIRST_RUN"
+    except urllib.error.HTTPError as exc:
+        return None, f"STATE_RESTORE_FAILED_HTTP_{exc.code}"
     except Exception as exc:
         return None, f"STATE_RESTORE_FAILED_{type(exc).__name__}"
 
