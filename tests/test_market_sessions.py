@@ -69,5 +69,14 @@ class MarketSessionTests(unittest.TestCase):
         self.assertEqual(runner_window(thursday)[2], "THURSDAY_COMMODITY")
 
 
+
+    def test_thursday_commodity_session_closes_at_15(self):
+        from datetime import timezone, timedelta
+        tz = timezone(timedelta(hours=3, minutes=30))
+        thursday_open = datetime(2026, 12, 10, 14, 59, tzinfo=tz)
+        thursday_closed = datetime(2026, 12, 10, 15, 1, tzinfo=tz)
+        self.assertEqual(market_state("gold_silver", thursday_open), "OPEN")
+        self.assertEqual(market_state("gold_silver", thursday_closed), "CLOSED")
+
 if __name__ == "__main__":
     unittest.main()
