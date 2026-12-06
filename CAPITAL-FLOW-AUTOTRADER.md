@@ -1,25 +1,37 @@
 # Capital-Flow / Smart-Money Autotrader
 
 ## Trading thesis
-The bot does not need to trade every session. It should hold cash or a low-risk parking instrument until there is sustained, cross-checked evidence that capital is accumulating in a liquid, tradable asset. It should reduce or exit when that evidence reverses. Frequency is not a target; positive net expectancy after fees, slippage and drawdown is the target.
+The bot follows broad, observable liquidity rotation rather than trying to predict every ticker. It should hold cash or a verified low-risk parking instrument until capital flow, market breadth, price behaviour and instrument liquidity align. It reduces or exits only when distribution and price/market evidence persist. Frequency is not a target; positive net expectancy after commissions, slippage and drawdown is.
 
-## Evidence used
-1. Bulk TSETMC market watch joined to ClientTypeAll by instrument code.
-2. Real and legal buyer/seller net traded volume and investor counts.
-3. Estimated net money = net volume × that instrument's market VWAP when exact Rial values are absent. Such values are estimates, never exact flows.
-4. Five-level public bid/ask book imbalance and price relative to VWAP.
-5. Price confirmation, turnover and market-wide freshness.
-6. Asset-class aggregates to spot rotation across equities, gold/silver funds, fixed-income instruments, funds and commodities.
+"Smart money" is a measurable proxy, not an identity claim. TSETMC real/legal buyer-seller aggregates can indicate the behaviour of larger participants, but do not identify a named fund, broker, person or beneficial owner. A legal net buy alone is not proof of institutional accumulation.
 
-A legal net buy alone is not "smart money". The engine needs multiple independent confirmations. A signal becomes sustained only after at least two of the last three complete, fresh snapshots; stale or incomplete snapshots reset the evidence. A symbol that fails liquidity or data-quality filters cannot keep an earlier accumulation confirmation.
+## Live data design
+1. Fetch the full TSETMC market-watch snapshot with the five-level public order book.
+2. Reject a snapshot unless its event clock is fresh (maximum 240 seconds) and rows are current-session eligible.
+3. Build the eligible universe across equities, gold funds, fixed-income instruments/funds, other funds, commodities and energy.
+4. Stratify by asset class and select the highest-turnover cross-section. Current default per-snapshot caps are: 60 equities, 15 gold funds, 10 fixed-income instruments, 10 fixed-income funds, 5 other funds, 5 commodity instruments and 5 energy instruments. A cap is a maximum, not a promise that every class will have enough eligible instruments.
+5. For each selected instrument, request the current-day TSETMC ClientType/GetClientType/{insCode}/1/0 snapshot. The bulk ClientTypeAll endpoint is research-only because it may represent the last trading day; it is not used by the live capital-flow engine.
+6. Join only by exact instrument code. Record request success, join coverage and selected-turnover coverage per asset class. If the total sample is too small, the request success rate is below 60%, joined flow coverage is below 60%, or a class covers less than 40% of its eligible turnover, mark the corresponding output insufficient and do not infer a direction from it.
+7. Analyse each instrument using real and legal net volume, investor counts and per-capita buyer/seller power, turnover, estimated VWAP, price confirmation and visible order-book imbalance.
+
+The live supervisor evaluates the market-wide flow every three minutes while its authenticated Mofid session is open. It does not issue one API request per ticker for the whole market; it samples a bounded, turnover-weighted cross-section with a class quota. The scan is not tick-by-tick and its measured class coverage is disclosed.
+
+## Flow calculations and limitations
+- If TSETMC supplies exact Rial values, use them. Otherwise estimate Rial-equivalent net flow as net share volume multiplied by the instrument VWAP. Estimated values are never presented as exact cash flow.
+- For each asset class, aggregate sampled turnover, real net flow, legal net flow, combined net-flow/turnover ratios, the share of instruments with positive/negative flows, and accumulation/distribution observations.
+- Classify a group as inflow/outflow only with at least three eligible instruments and at least 40% coverage of that class's fresh eligible turnover. Otherwise its state is INSUFFICIENT_COVERAGE.
+- A class direction becomes sustained only after at least two of the last three complete, fresh snapshots. Stale data resets the persistence state. The market-wide state is considered dominant only when at least two asset classes show sustained inflow or outflow; otherwise it remains mixed/unconfirmed.
+- A current inflow/outflow in one class is not a recommendation by itself. Price/VWAP confirmation, liquidity, symbol mapping, broker quote and portfolio risk gates remain mandatory.
+- The sample is a cross-section, not a census of every instrument's client-type data. A 40% turnover-coverage floor limits but does not eliminate sampling bias. The reports expose coverage so a weak sample cannot masquerade as a market-wide conclusion.
 
 ## Candidate routing
 TSETMC tickers are connected to the Mofid catalogue by exact normalized Persian ticker name only. No fuzzy matching is allowed. A candidate is routable only when one unique, active Mofid catalogue row supplies its ISIN. Missing, inactive or ambiguous names are excluded.
 
 ## Entry gates
-- Current market session is confirmed open for the exact instrument/market.
-- TSETMC market and investor-flow snapshots are both fresh (latest event time no more than 240 seconds old).
-- Sustained accumulation is present, with positive flow and price/VWAP confirmation.
+- Current market session is confirmed open for the exact instrument/market and the symbol is active.
+- Market-watch and current-day per-instrument flow observations are fresh and the minimum sample/coverage gates pass.
+- The asset class has sustained inflow (two of the last three snapshots) or is part of a separately validated strategy; one positive snapshot cannot trigger entry.
+- Instrument-level accumulation is sustained, with positive flow, price/VWAP confirmation and sufficient turnover.
 - The broker symbol is uniquely mapped and active.
 - Current Mofid quote, daily price band, lot limits and symbol-specific commission are available.
 - Account buying power, existing positions and open orders are read from the broker.
@@ -31,23 +43,30 @@ TSETMC tickers are connected to the Mofid catalogue by exact normalized Persian 
 If any mandatory item is missing, the outcome is NO TRADE.
 
 ## Exit gates
-- Sustained distribution in the held instrument (not merely one legal sell snapshot).
+- Sustained distribution in the held instrument; not merely one legal sell snapshot.
+- Sustained outflow from the asset class may trigger a portfolio-level risk review, but it does not by itself authorise selling every holding.
 - Price invalidation / protective stop derived from a verified price-history measure.
 - Instrument suspension, loss of liquidity or an unverified broker holding/available quantity.
 - Reduce risk first if account-level loss circuit breakers trigger.
 
 A sell may not exceed verified free holdings after subtracting open sell orders. The broker's portfolio field asset is not assumed to be the sellable quantity until it is reconciled with the visible portfolio table or an explicit sellable-quantity field.
 
+## Session reports
+The live session appends only non-sensitive, market-wide and asset-class aggregates to reports/capital-flow-session.jsonl. The session workflow uploads that file as a 90-day GitHub Actions artifact when one exists. It does not write private account balances, holdings, bearer tokens or raw market rows into this report.
+
 ## Order execution
 The Mofid MTS adapter supports read-only preflight for cash, portfolio and order list, builds buy/sell payloads, and has a one-shot submit/reconcile path. It does not retry an uncertain create. A successful HTTP/OMS response is not a fill: the order id must appear in the broker's order list; fills must then be read from executed quantities/trades. A confirmed order is not yet a completed trade.
 
 ## Current live-trading lock
-LIVE_ORDERS_ENABLED remains false. The smart-money feed and order adapter are implemented, but actual automatic execution is not yet approved by the program because these live checks still need a market-open run:
-- fresh daytime market-watch / ClientTypeAll join,
-- exact active Mofid ISIN mapping coverage,
-- visible portfolio table vs /assetmodule/api/performance asset quantity reconciliation,
-- account buying-power field reconciliation against the Mofid UI,
-- current quote / commission / price-band correctness,
-- one test submission and independent order-list/fill reconciliation in a controlled, minimal-risk run.
+LIVE_ORDERS_ENABLED remains false. The current-day flow sampler and market-wide rotation tracker are implemented and covered by unit tests, but a market-open run is still required to establish:
+- that the per-instrument current-day endpoint returns the expected schema and same-session values from the actual GitHub runner;
+- stable live request/join success and adequate turnover coverage across asset classes;
+- repeatable two-of-three rotation and instrument-level distribution/accumulation signals;
+- exact active Mofid ISIN mapping coverage;
+- visible portfolio table vs /assetmodule/api/performance sellable-quantity reconciliation;
+- account buying-power field reconciliation against the Mofid UI;
+- current quote / commission / price-band correctness;
+- credible out-of-sample and paper-trading performance after costs and slippage;
+- one separately approved, controlled, minimal-risk order submission with independent order-list and fill reconciliation.
 
-Do not bypass any of these gates to force a trade. No position is better than an unverified or duplicated order.
+Do not bypass any of these gates to force a trade. No position is better than an unverified, duplicated or stale-data-driven order.
