@@ -333,12 +333,28 @@ async function collectMarketWatch(env, startedAt) {
   }
 
   if (sameDayRows < 25 || maxEventSeconds < 0) {
+    const sampleRow = raw[0] && typeof raw[0] === "object" ? raw[0] : {};
+    const dateFieldDetails = Array.isArray(sampleRow)
+      ? ("ARRAY_ROW_LENGTH_" + String(sampleRow.length))
+      : Object.keys(sampleRow)
+          .filter((key) => /(date|even|time)/i.test(key))
+          .slice(0, 8)
+          .map((key) => key + ":" + String(sampleRow[key] ?? "").slice(0, 14))
+          .join(",");
+    const schemaHint = dateFieldDetails ||
+      Object.keys(sampleRow).slice(0, 10).join(",");
     await logRun(env, {
       runId, startedAt, tehranDate: clock.date, tehranTime: clock.time,
       status: "STALE_DATA", httpStatus, sourceRows: raw.length,
-      noteCode: ("NO_CURRENT_TEHRAN_DATE_" + String(latestObservedDate || "NONE") +
-        "_ROWS_" + String(observedCurrentDayRows)).slice(0, 96)
+      noteCode: ("NO_CURRENT_DATE_" + String(latestObservedDate || "NONE") +
+        "_ROWS_" + String(observedCurrentDayRows) + "_FIELDS_" + schemaHint).slice(0, 96)
     });
+    console.warn(JSON.stringify({
+      event: "market_source_date_schema_mismatch",
+      sourceHost: selectedSourceHost,
+      sourceRows: raw.length,
+      dateFieldHint: schemaHint.slice(0, 160)
+    }));
     return;
   }
 
