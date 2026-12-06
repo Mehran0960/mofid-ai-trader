@@ -200,6 +200,144 @@ class PaperPortfolioTests(unittest.TestCase):
             for event in events
         ))
 
+    def test_empty_same_session_can_refresh_and_stage_a_new_signal(self):
+        state = initial_paper_state()
+        state["last_processed_market_date"] = 20261206
+        state["daily_start_date"] = 20261206
+        state["daily_start_equity_rial"] = 100_000_000
+        refreshed_candidate = candidate()
+        refreshed_candidate["trade_date"] = 20261206
+
+        state, events = process_paper_session(
+            state,
+            {"TEST": bar(date=20261206)},
+            [refreshed_candidate],
+            market_date=20261206,
+            market_regime="NEUTRAL",
+        )
+
+        self.assertEqual(len(state["pending_entries"]), 1)
+        self.assertEqual(events[0]["event"], "SAME_SESSION_SIGNAL_REFRESH")
+        self.assertTrue(any(event["event"] == "PAPER_ENTRY_STAGED" for event in events))
+
+    def test_risk_multiplier_halves_paper_position_size(self):
+        config = PaperPortfolioConfig(starting_cash_rial=200_000_000)
+        quantities = []
+        for multiplier in (1.0, 0.5):
+            state = initial_paper_state(200_000_000)
+            state["last_processed_market_date"] = 20261205
+            pending = candidate()
+            pending["risk_multiplier"] = multiplier
+            state["pending_entries"] = [pending]
+            state, events = process_paper_session(
+                state,
+                {"TEST": bar(date=20261206)},
+                [],
+                market_date=20261206,
+                market_regime="NEUTRAL",
+                config=config,
+            )
+            opened = next(event for event in events if event["event"] == "PAPER_ENTRY_OPENED")
+            quantities.append(opened["quantity"])
+        self.assertLess(quantities[1], quantities[0])
+
+    def test_pending_entry_expires_if_a_trading_session_was_skipped(self):
+        state = initial_paper_state()
+        state["last_processed_market_date"] = 20261205
+        state["pending_entries"] = [candidate()]
+
+        state, events = process_paper_session(
+            state,
+            {"TEST": bar(date=20261207)},
+            [],
+            market_date=20261207,
+            market_regime="BULL",
+            valid_market_dates=[20261205, 20261206, 20261207],
+        )
+
+        self.assertEqual(len(state["positions"]), 0)
+        self.assertEqual(len(state["pending_entries"]), 0)
+        self.assertTrue(any(
+            event.get("event") == "ENTRY_EXPIRED_SKIPPED_SESSION"
+            for event in events
+        ))
+
+    def test_open_position_exits_at_next_observable_open_after_data_gap(self):
+        state = initial_paper_state()
+        state["last_processed_market_date"] = 20261205
+        state["cash_rial"] = 75_000_000
+        state["positions"] = [{
+            "symbol": "TEST",
+            "strategy": "breakout_20",
+            "signal_date": 20261204,
+            "entry_date": 20261205,
+            "entry_reference_price": 1000.0,
+            "entry_cost_rial": 25_000_000.0,
+            "quantity": 25_000,
+            "stop_price": 900.0,
+            "target_price": 1200.0,
+            "last_price": 1000.0,
+            "last_date": 20261205,
+            "bars_held": 1,
+            "max_holding_bars": 20,
+        }]
+
+        state, events = process_paper_session(
+            state,
+            {"TEST": bar(date=20261207, opening=970, high=990, low=960, close=980)},
+            [],
+            market_date=20261207,
+            market_regime="NEUTRAL",
+            valid_market_dates=[20261205, 20261206, 20261207],
+        )
+
+        closed = [event for event in events if event.get("event") == "POSITION_CLOSED"]
+        self.assertEqual(len(closed), 1)
+        self.assertEqual(closed[0]["exit_reason"], "DATA_GAP_EXIT")
+        self.assertEqual(closed[0]["exit_reference_price"], 970)
+        self.assertEqual(len(state["positions"]), 0)
+
+    def test_global_drawdown_circuit_breaker_blocks_pending_entry(self):
+        state = initial_paper_state()
+        state["last_processed_market_date"] = 20261205
+        state["cash_rial"] = 70_000_000
+        state["pending_entries"] = [candidate()]
+        state["positions"] = [{
+            "symbol": "TEST",
+            "strategy": "breakout_20",
+            "signal_date": 20261204,
+            "entry_date": 20261205,
+            "entry_reference_price": 1000.0,
+            "entry_cost_rial": 30_000_000.0,
+            "quantity": 30_000,
+            "stop_price": 250.0,
+            "target_price": 1300.0,
+            "last_price": 300.0,
+            "last_date": 20261205,
+            "bars_held": 2,
+            "max_holding_bars": 20,
+        }]
+
+        state, events = process_paper_session(
+            state,
+            {"TEST": bar(date=20261206, opening=300, high=310, low=290, close=300)},
+            [],
+            market_date=20261206,
+            market_regime="BULL",
+        )
+
+        self.assertTrue(state["halted"])
+        self.assertEqual(len(state["positions"]), 0)
+        self.assertEqual(len(state["pending_entries"]), 0)
+        self.assertFalse(any(
+            event.get("event") == "PAPER_ENTRY_OPENED"
+            for event in events
+        ))
+        self.assertTrue(any(
+            event.get("event") == "GLOBAL_DRAWDOWN_CIRCUIT_BREAKER_TRIGGERED"
+            for event in events
+        ))
+
     def test_backwards_market_time_is_rejected(self):
         state = initial_paper_state()
         state["last_processed_market_date"] = 20261206

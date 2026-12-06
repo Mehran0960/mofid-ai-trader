@@ -28,7 +28,7 @@ from .paper_portfolio import (
     initial_paper_state,
     process_paper_session,
 )
-from .regime import classify_market_context
+from .regime import MarketRegime, classify_market_context
 from .strategy import STRATEGY_NAMES, Signal, atr, analyze_long_entry
 from .historical_research import select_liquid_universe
 
@@ -228,6 +228,7 @@ def _candidate_row(
         "stop_reference": float(signal.stop_price),
         "target_reference": float(signal.target_price),
         "target_net_pct": float(signal.expected_net_edge_pct or 0.0),
+        "risk_multiplier": 0.5 if regime_label == "NEUTRAL" else 1.0,
         "market_regime": regime_label,
         "history_bars": len(bars),
         "trade_date": last.trade_date,
@@ -322,6 +323,106 @@ def resolve_market_session_date(
     if not eligible:
         return None, "NO_SHARED_DAILY_HISTORY_DATE"
     return max(eligible), "FALLBACK_TO_LATEST_SHARED_DAILY_HISTORY"
+
+
+def classify_daily_history_breadth(
+    histories: Mapping[str, list],
+    market_date: int,
+    *,
+    min_symbols: int = MIN_SYMBOLS,
+) -> MarketRegime:
+    """Infer broad direction from the same-session adjusted daily close breadth."""
+    advances = declines = unchanged = 0
+    for bars in histories.values():
+        ordered = sorted(bars, key=lambda bar: (bar.trade_date, bar.timestamp_ms))
+        current = [bar for bar in ordered if int(bar.trade_date) == int(market_date)]
+        previous = [bar for bar in ordered if int(bar.trade_date) < int(market_date)]
+        if not current or not previous:
+            continue
+        close = float(current[-1].candle.close)
+        prior_close = float(previous[-1].candle.close)
+        if close > prior_close:
+            advances += 1
+        elif close < prior_close:
+            declines += 1
+        else:
+            unchanged += 1
+
+    total = advances + declines + unchanged
+    if total < min_symbols:
+        return MarketRegime("UNKNOWN", None, None, None, "INSUFFICIENT_DAILY_HISTORY_BREADTH")
+    ratio = advances / total
+    if ratio >= 0.65:
+        label, reason = "BULL", "DAILY_HISTORY_STRONG_LIQUID_UNIVERSE_BREADTH"
+    elif ratio <= 0.35:
+        label, reason = "BEAR", "DAILY_HISTORY_WEAK_LIQUID_UNIVERSE_BREADTH"
+    else:
+        label, reason = "NEUTRAL", "DAILY_HISTORY_MIXED_LIQUID_UNIVERSE_BREADTH"
+    return MarketRegime(label, ratio, None, None, reason)
+
+
+def combine_market_regimes(
+    context_regime: MarketRegime,
+    daily_regime: MarketRegime,
+) -> MarketRegime:
+    """A bullish reading from one source alone is neutral / half-risk."""
+    known = [
+        item for item in (context_regime, daily_regime)
+        if item.label != "UNKNOWN"
+    ]
+    if not known:
+        return MarketRegime("UNKNOWN", None, None, None, "NO_VALID_MARKET_BREADTH")
+    if any(item.label == "BEAR" for item in known):
+        return MarketRegime(
+            "BEAR", daily_regime.advance_ratio,
+            context_regime.index_positive,
+            context_regime.equal_weighted_positive,
+            "CONSERVATIVE_BEAR_CONSENSUS:" + "+".join(item.reason for item in known),
+        )
+    if len(known) == 2 and all(item.label == "BULL" for item in known):
+        return MarketRegime(
+            "BULL", daily_regime.advance_ratio,
+            context_regime.index_positive,
+            context_regime.equal_weighted_positive,
+            "DUAL_SOURCE_BULL_CONSENSUS",
+        )
+    reason = (
+        "SINGLE_SOURCE_BULL_REDUCED_RISK"
+        if len(known) == 1 and known[0].label == "BULL"
+        else "MIXED_OR_SINGLE_SOURCE_BREADTH_REDUCED_RISK"
+    )
+    return MarketRegime(
+        "NEUTRAL", daily_regime.advance_ratio,
+        context_regime.index_positive,
+        context_regime.equal_weighted_positive,
+        reason,
+    )
+
+
+def shared_market_dates(
+    histories: Mapping[str, list],
+    *,
+    min_symbols: int = 1,
+) -> list[int]:
+    """Dates with a minimum number of instruments, for chronological replay."""
+    counts: dict[int, set[str]] = {}
+    for symbol, bars in histories.items():
+        for day in {int(bar.trade_date) for bar in bars}:
+            counts.setdefault(day, set()).add(symbol)
+    return sorted(day for day, symbols in counts.items() if len(symbols) >= min_symbols)
+
+
+def bars_for_market_date(
+    histories: Mapping[str, list],
+    market_date: int,
+) -> dict:
+    """Return one last daily bar per instrument for a given session."""
+    result = {}
+    for symbol, bars in histories.items():
+        matches = [bar for bar in bars if int(bar.trade_date) == int(market_date)]
+        if matches:
+            result[symbol] = max(matches, key=lambda bar: bar.timestamp_ms)
+    return result
 
 
 def main() -> int:
@@ -427,16 +528,23 @@ def main() -> int:
         print("LIVE_ORDERS_ENABLED=false")
         return 0
 
-    # Re-evaluate the regime against the actual date confirmed by the daily
-    # histories; a quote snapshot from another date must not authorize entries.
+    # Re-evaluate the regime against the actual date confirmed by daily
+    # histories. When live breadth is unavailable, daily-history breadth is a
+    # conservative fallback; one bullish source means NEUTRAL / half risk.
     context = context_payload.get("context") if isinstance(context_payload, dict) else None
-    if not isinstance(context, dict) or int(context.get("trade_date") or 0) != market_date:
-        regime_label = "UNKNOWN"
-        regime_reason = "NO_SAME_SESSION_MARKET_CONTEXT"
-    else:
-        regime = classify_market_context(context)
-        regime_label = regime.label
-        regime_reason = regime.reason
+    context_regime = (
+        classify_market_context(context)
+        if isinstance(context, dict) and int(context.get("trade_date") or 0) == market_date
+        else MarketRegime("UNKNOWN", None, None, None, "NO_SAME_SESSION_MARKET_CONTEXT")
+    )
+    daily_regime = classify_daily_history_breadth(
+        histories,
+        market_date,
+        min_symbols=MIN_SYMBOLS,
+    )
+    combined_regime = combine_market_regimes(context_regime, daily_regime)
+    regime_label = combined_regime.label
+    regime_reason = combined_regime.reason
 
     candidates = scan_candidates(
         histories,
@@ -452,23 +560,44 @@ def main() -> int:
     paper_state, state_source = restore_paper_state(starting_cash)
     paper_events: list[dict] = []
     if paper_state is not None:
-        current_bars = {
-            symbol: max(
-                (bar for bar in bars if bar.trade_date == market_date),
-                key=lambda bar: bar.timestamp_ms,
-            )
-            for symbol, bars in histories.items()
-            if any(bar.trade_date == market_date for bar in bars)
-        }
         try:
-            paper_state, paper_events = process_paper_session(
-                paper_state,
-                current_bars,
-                candidates[:10],
-                market_date=market_date,
-                market_regime=regime_label,
-                config=PaperPortfolioConfig(starting_cash_rial=float(starting_cash)),
-            )
+            valid_dates = shared_market_dates(histories, min_symbols=1)
+            previous_processed_date = int(paper_state.get("last_processed_market_date", 0))
+            replay_dates = [
+                day for day in valid_dates
+                if previous_processed_date < day <= market_date
+            ]
+            if not replay_dates and previous_processed_date == market_date:
+                # A first pass may have been blocked only because live context
+                # was not yet available; an empty portfolio can refresh signals.
+                replay_dates = [market_date]
+
+            for replay_date in replay_dates:
+                replay_bars = bars_for_market_date(histories, replay_date)
+                replay_daily_regime = classify_daily_history_breadth(
+                    histories,
+                    replay_date,
+                    min_symbols=MIN_SYMBOLS,
+                )
+                if replay_date == market_date:
+                    replay_regime = combined_regime.label
+                else:
+                    replay_regime = combine_market_regimes(
+                        MarketRegime("UNKNOWN", None, None, None, "NO_HISTORICAL_LIVE_CONTEXT"),
+                        replay_daily_regime,
+                    ).label
+                replay_candidates = candidates[:10] if replay_date == market_date else []
+                paper_state, session_events = process_paper_session(
+                    paper_state,
+                    replay_bars,
+                    replay_candidates,
+                    market_date=replay_date,
+                    market_regime=replay_regime,
+                    valid_market_dates=valid_dates,
+                    config=PaperPortfolioConfig(starting_cash_rial=float(starting_cash)),
+                )
+                paper_events.extend(session_events)
+
             portfolio = paper_portfolio_summary(paper_state)
         except Exception as exc:
             paper_state = None
@@ -491,6 +620,9 @@ def main() -> int:
         f"- Instruments with >= {MIN_HISTORY_BARS} daily bars: **{len(histories)}**",
         f"- Daily-history failures: **{history_failures}**",
         f"- Market regime: **{regime_label} ({regime_reason})**",
+        f"- Live context regime: **{context_regime.label}**",
+        f"- Daily-history breadth: **{daily_regime.label} (advance ratio: {daily_regime.advance_ratio if daily_regime.advance_ratio is not None else 'unavailable'})**",
+        f"- Portfolio dates replayed: **{len(replay_dates) if 'replay_dates' in locals() else 0}**",
         f"- Paper state: **{state_source}**",
         f"- Virtual starting capital: **{starting_cash:,} IRR** (not broker balance)",
         "- Order status: **NO BROKER ORDER SUBMITTED**",
@@ -570,6 +702,9 @@ def main() -> int:
         "history_failures": history_failures,
         "market_regime": regime_label,
         "market_regime_reason": regime_reason,
+        "live_context_regime": context_regime.label,
+        "daily_history_regime": daily_regime.label,
+        "daily_advance_ratio": daily_regime.advance_ratio,
         "virtual_capital_rial": starting_cash,
         "status": status,
         "paper_state_source": state_source,

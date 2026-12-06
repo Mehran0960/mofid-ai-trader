@@ -40,6 +40,7 @@ def initial_paper_state(starting_cash_rial: float = 100_000_000.0) -> dict:
         "daily_start_equity_rial": float(starting_cash_rial),
         "daily_start_date": 0,
         "last_processed_market_date": 0,
+        "entries_this_session": 0,
         "daily_halted": False,
         "halted": False,
         "positions": [],
@@ -123,6 +124,7 @@ def _entry_quantity(
     cash: float,
     gross_exposure: float,
     daily_loss_room: float,
+    risk_multiplier: float,
     config: PaperPortfolioConfig,
 ) -> tuple[int, float]:
     effective_entry = (
@@ -137,8 +139,10 @@ def _entry_quantity(
     if not isfinite(risk_per_share) or risk_per_share <= 0:
         return 0, 0.0
 
+    if not isfinite(risk_multiplier) or not 0 < risk_multiplier <= 1:
+        return 0, 0.0
     risk_budget = min(
-        equity * config.risk_per_trade_pct,
+        equity * config.risk_per_trade_pct * risk_multiplier,
         max(0.0, daily_loss_room),
     )
     position_budget = min(
@@ -176,6 +180,7 @@ def process_paper_session(
     *,
     market_date: int,
     market_regime: str = "UNKNOWN",
+    valid_market_dates: Sequence[int] | None = None,
     config: PaperPortfolioConfig = PaperPortfolioConfig(),
 ) -> tuple[dict, list[dict]]:
     """Mark positions, process next-session entries/exits, and stage fresh signals.
@@ -189,24 +194,67 @@ def process_paper_session(
         raise ValueError("market_date must be YYYYMMDD")
     if market_date < int(state.get("last_processed_market_date", 0)):
         raise ValueError("paper portfolio cannot move backwards in market time")
-    if market_date == int(state.get("last_processed_market_date", 0)):
+    last_processed_date = int(state.get("last_processed_market_date", 0))
+    same_session_refresh = market_date == last_processed_date
+    closed_today = any(
+        int(trade.get("exit_date") or 0) == market_date
+        for trade in state.get("closed_trades", [])
+    )
+    if same_session_refresh and (
+        state.get("positions")
+        or state.get("pending_entries")
+        or closed_today
+        or int(state.get("entries_this_session", 0)) > 0
+        or state.get("halted")
+        or state.get("daily_halted")
+    ):
         return state, [{"event": "DUPLICATE_SESSION_IGNORED", "market_date": market_date}]
 
     config.costs.validate()
-    events: list[dict] = []
-    state["daily_halted"] = False
-    start_equity = marked_equity(state, costs=config.costs)
-    state["daily_start_equity_rial"] = start_equity
-    state["daily_start_date"] = market_date
-    entries_today = 0
+    if same_session_refresh:
+        # A previous scan may have had only partial market context and staged
+        # nothing. Allow a fresh signal pass on the same completed session, but
+        # never reset the daily loss budget, counters, positions or trade log.
+        events: list[dict] = [{
+            "event": "SAME_SESSION_SIGNAL_REFRESH",
+            "market_date": market_date,
+        }]
+        start_equity = float(state["daily_start_equity_rial"])
+        entries_today = int(state.get("entries_this_session", 0))
+    else:
+        events = []
+        state["daily_halted"] = False
+        start_equity = marked_equity(state, costs=config.costs)
+        state["daily_start_equity_rial"] = start_equity
+        state["daily_start_date"] = market_date
+        entries_today = 0
 
     # 1. Manage positions already open before today's session.
     for position in list(state.get("positions", [])):
         symbol = str(position["symbol"])
         bar = current_bars.get(symbol)
-        if bar is None:
+        if bar is None or bar.trade_date != market_date:
             continue
-        if bar.trade_date != market_date:
+
+        # If a portfolio scan missed a known trading session for this symbol,
+        # do not pretend its stop/target was monitored. Exit at the first next
+        # observable opening price instead of silently carrying stale risk.
+        last_observed_date = int(position.get("last_date", position.get("entry_date", 0)))
+        missed_dates = [
+            int(day)
+            for day in (valid_market_dates or ())
+            if last_observed_date < int(day) < market_date
+        ]
+        if missed_dates and bar.candle.open is not None:
+            trade = _close_position(
+                state,
+                position,
+                exit_reference_price=float(bar.candle.open),
+                exit_date=market_date,
+                reason="DATA_GAP_EXIT",
+                costs=config.costs,
+            )
+            events.append({"event": "POSITION_CLOSED", **trade})
             continue
 
         open_price = bar.candle.open
@@ -286,6 +334,36 @@ def process_paper_session(
             events.append({"event": "POSITION_CLOSED", **trade})
         events.append({"event": "DAILY_CIRCUIT_BREAKER_TRIGGERED"})
 
+    # A prior peak-to-trough breach is a global circuit breaker. Check it
+    # before new entries so the system never tries to trade out of a drawdown.
+    pre_entry_equity = marked_equity(state, current_bars, config.costs)
+    pre_entry_peak = max(float(state["peak_equity_rial"]), pre_entry_equity)
+    state["peak_equity_rial"] = pre_entry_peak
+    pre_entry_drawdown_pct = (
+        (pre_entry_peak - pre_entry_equity) / pre_entry_peak
+        if pre_entry_peak > 0 else 0.0
+    )
+    if pre_entry_drawdown_pct >= config.max_total_drawdown_pct:
+        state["halted"] = True
+        state["daily_halted"] = True
+        state["pending_entries"] = []
+        for position in list(state.get("positions", [])):
+            mark_bar = current_bars.get(str(position["symbol"]))
+            mark = (
+                float(mark_bar.candle.close)
+                if mark_bar is not None
+                else float(position["last_price"])
+            )
+            trade = _close_position(
+                state, position,
+                exit_reference_price=mark,
+                exit_date=market_date,
+                reason="MAX_TOTAL_DRAWDOWN_STOP",
+                costs=config.costs,
+            )
+            events.append({"event": "POSITION_CLOSED", **trade})
+        events.append({"event": "GLOBAL_DRAWDOWN_CIRCUIT_BREAKER_TRIGGERED"})
+
     # 2. Execute pending paper entries at today's actual opening price.
     remaining_pending: list[dict] = []
     for candidate in state.get("pending_entries", []):
@@ -295,6 +373,21 @@ def process_paper_session(
         if signal_date >= market_date:
             remaining_pending.append(candidate)
             continue
+        if valid_market_dates is not None:
+            intervening_sessions = sorted({
+                int(day)
+                for day in valid_market_dates
+                if signal_date < int(day) <= market_date
+            })
+            if intervening_sessions and intervening_sessions[0] != market_date:
+                events.append({
+                    "event": "ENTRY_EXPIRED_SKIPPED_SESSION",
+                    "symbol": symbol,
+                    "signal_date": signal_date,
+                    "next_session": intervening_sessions[0],
+                    "current_session": market_date,
+                })
+                continue
         if market_regime in ("UNKNOWN", "BEAR"):
             events.append({
                 "event": "ENTRY_BLOCKED_MARKET_REGIME",
@@ -347,6 +440,11 @@ def process_paper_session(
             float(state["daily_start_equity_rial"]) * config.max_daily_loss_pct
             + daily_pnl
         )
+        stored_risk_multiplier = float(candidate.get("risk_multiplier", 1.0))
+        effective_risk_multiplier = min(
+            stored_risk_multiplier,
+            0.5 if market_regime == "NEUTRAL" else 1.0,
+        )
         quantity, entry_cost = _entry_quantity(
             entry_price=fill,
             stop_price=stop_price,
@@ -354,6 +452,7 @@ def process_paper_session(
             cash=float(state["cash_rial"]),
             gross_exposure=gross_exposure,
             daily_loss_room=daily_loss_room,
+            risk_multiplier=effective_risk_multiplier,
             config=config,
         )
         if quantity <= 0:
@@ -485,6 +584,7 @@ def process_paper_session(
             available_slots -= 1
             events.append({"event": "PAPER_ENTRY_STAGED", "symbol": symbol, "strategy": pending["strategy"]})
 
+    state["entries_this_session"] = entries_today
     state["last_processed_market_date"] = market_date
     state["last_equity_rial"] = marked_equity(state, current_bars, config.costs)
     state["last_drawdown_pct"] = (

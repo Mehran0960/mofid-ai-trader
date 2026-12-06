@@ -1,8 +1,14 @@
 import math
 import unittest
 
-from mofid.daily_signal_scan import resolve_market_session_date, scan_candidates
+from mofid.daily_signal_scan import (
+    classify_daily_history_breadth,
+    combine_market_regimes,
+    resolve_market_session_date,
+    scan_candidates,
+)
 from mofid.observations import SampledBar
+from mofid.regime import MarketRegime
 from mofid.strategy import Candle, STRATEGY_NAMES
 
 
@@ -33,7 +39,112 @@ def breakout_history(symbol="TEST", latest_date=20261206):
     return bars
 
 
+
+
+
+def two_day_history(symbol, previous_close, current_close):
+    return [
+        SampledBar(
+            symbol=symbol,
+            timestamp_ms=1_800_000_000_000,
+            trade_date=20261204,
+            candle=Candle(
+                open=previous_close,
+                high=previous_close * 1.01,
+                low=previous_close * 0.99,
+                close=previous_close,
+                volume=1_000,
+            ),
+            volume_delta=1_000,
+            value_delta=previous_close * 1_000,
+            freshness_seconds=0,
+            quality="NATIVE_TSETMC_ADJUSTED_DAILY_OHLC",
+        ),
+        SampledBar(
+            symbol=symbol,
+            timestamp_ms=1_800_086_400_000,
+            trade_date=20261205,
+            candle=Candle(
+                open=current_close,
+                high=current_close * 1.01,
+                low=current_close * 0.99,
+                close=current_close,
+                volume=1_000,
+            ),
+            volume_delta=1_000,
+            value_delta=current_close * 1_000,
+            freshness_seconds=0,
+            quality="NATIVE_TSETMC_ADJUSTED_DAILY_OHLC",
+        ),
+    ]
+
 class DailySignalScanTests(unittest.TestCase):
+    def test_daily_history_breadth_detects_bull_market(self):
+        histories = {
+            f"S{i}": two_day_history(f"S{i}", 100.0, 102.0)
+            for i in range(5)
+        }
+        regime = classify_daily_history_breadth(histories, 20261205)
+        self.assertEqual(regime.label, "BULL")
+        self.assertEqual(regime.advance_ratio, 1.0)
+
+    def test_daily_history_breadth_detects_bear_market(self):
+        histories = {
+            f"S{i}": two_day_history(f"S{i}", 100.0, 98.0)
+            for i in range(5)
+        }
+        regime = classify_daily_history_breadth(histories, 20261205)
+        self.assertEqual(regime.label, "BEAR")
+        self.assertEqual(regime.advance_ratio, 0.0)
+
+    def test_daily_history_breadth_returns_neutral_for_mixed_market(self):
+        histories = {
+            "A": two_day_history("A", 100.0, 102.0),
+            "B": two_day_history("B", 100.0, 102.0),
+            "C": two_day_history("C", 100.0, 98.0),
+            "D": two_day_history("D", 100.0, 98.0),
+            "E": two_day_history("E", 100.0, 100.0),
+        }
+        regime = classify_daily_history_breadth(histories, 20261205)
+        self.assertEqual(regime.label, "NEUTRAL")
+        self.assertAlmostEqual(regime.advance_ratio, 0.4)
+
+    def test_daily_history_breadth_requires_minimum_cross_section(self):
+        histories = {
+            f"S{i}": two_day_history(f"S{i}", 100.0, 102.0)
+            for i in range(4)
+        }
+        regime = classify_daily_history_breadth(histories, 20261205)
+        self.assertEqual(regime.label, "UNKNOWN")
+
+    def test_single_source_bull_is_neutral_for_reduced_risk(self):
+        live = MarketRegime("UNKNOWN", None, None, None, "NO_LIVE_CONTEXT")
+        daily = MarketRegime("BULL", 0.8, None, None, "DAILY_BREADTH")
+        combined = combine_market_regimes(live, daily)
+        self.assertEqual(combined.label, "NEUTRAL")
+        self.assertEqual(combined.reason, "SINGLE_SOURCE_BULL_REDUCED_RISK")
+
+    def test_two_bull_sources_are_required_for_full_bull(self):
+        live = MarketRegime("BULL", None, True, True, "LIVE_BREADTH")
+        daily = MarketRegime("BULL", 0.8, None, None, "DAILY_BREADTH")
+        combined = combine_market_regimes(live, daily)
+        self.assertEqual(combined.label, "BULL")
+
+    def test_bear_from_either_source_overrides_bull(self):
+        live = MarketRegime("BULL", None, True, True, "LIVE_BREADTH")
+        daily = MarketRegime("BEAR", 0.2, None, None, "DAILY_BREADTH")
+        combined = combine_market_regimes(live, daily)
+        self.assertEqual(combined.label, "BEAR")
+
+    def test_neutral_scan_candidates_carry_half_risk_multiplier(self):
+        candidates = scan_candidates(
+            {"TEST": breakout_history()},
+            market_date=20261206,
+            regime_label="NEUTRAL",
+        )
+        self.assertTrue(candidates)
+        self.assertEqual(candidates[0]["risk_multiplier"], 0.5)
+
     def test_scanner_ranks_qualified_candidates_and_sets_entry_band(self):
         candidates = scan_candidates(
             {"TEST": breakout_history()},
