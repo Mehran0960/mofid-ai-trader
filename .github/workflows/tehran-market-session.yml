@@ -2,7 +2,11 @@ name: Mofid Tehran market session monitor (paper only)
 
 on:
   schedule:
-    - cron: "50 8 * * SAT,SUN,MON,TUE,WED"
+    - cron: "20 8 * * SAT,SUN,MON,TUE,WED"
+      timezone: "Asia/Tehran"
+    - cron: "15 13 * * SAT,SUN,MON,TUE,WED"
+      timezone: "Asia/Tehran"
+    - cron: "40 11 * * THU"
       timezone: "Asia/Tehran"
   workflow_dispatch:
   push:
@@ -11,6 +15,8 @@ on:
     paths:
       - ".github/workflows/tehran-market-session.yml"
       - "mofid/session_supervisor.py"
+      - "mofid/market_sessions.py"
+      - "tests/test_market_sessions.py"
       - "mofid/order_form_probe.py"
       - "mofid/paper_portfolio.py"
 
@@ -24,7 +30,7 @@ concurrency:
 jobs:
   market-session:
     runs-on: ubuntu-latest
-    timeout-minutes: 235
+    timeout-minutes: 310
     steps:
       - name: Checkout trusted repository code
         uses: actions/checkout@v7
@@ -40,13 +46,14 @@ jobs:
         id: session
         run: |
           python - <<'PY' >> "$GITHUB_OUTPUT"
-          from datetime import datetime, time
+          from datetime import datetime
           from zoneinfo import ZoneInfo
+          from mofid.market_sessions import in_runner_window, runner_window
           now = datetime.now(ZoneInfo("Asia/Tehran"))
-          allowed_day = now.weekday() in {5, 6, 0, 1, 2}
-          current_time = now.time().replace(tzinfo=None)
-          active = allowed_day and time(8, 45) <= current_time <= time(12, 35)
+          active = in_runner_window(now)
+          window = runner_window(now)
           print(f"active={str(active).lower()}")
+          print(f"market_window={window[2] if window else 'CLOSED'}")
           print(f"tehran_time={now.isoformat(timespec='seconds')}")
           PY
 
@@ -70,7 +77,7 @@ jobs:
         run: echo "RESULT=OUTSIDE_TEHRAN_SESSION; no broker login, market polling, or order action."
 
       - name: Run multi-session paper backtest report
-        if: steps.session.outputs.active == 'true'
+        if: steps.session.outputs.market_window == 'EXTENDED_HOURS'
         env:
           PAPER_STARTING_CASH_RIAL: "100000000"
           PYTHONUNBUFFERED: "1"
