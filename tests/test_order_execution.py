@@ -80,6 +80,9 @@ class OrderExecutionTests(unittest.TestCase):
             requested_quantity=100,
             available_holding_quantity=200,
             open_sell_quantity=50,
+            price=100_000,
+            low_allowed_price=90_000,
+            high_allowed_price=110_000,
             stop_price=None,
         )
         p = portfolio(daily_loss_pct=2.0, peak_drawdown_pct=25)
@@ -118,7 +121,15 @@ class OrderExecutionTests(unittest.TestCase):
         buy_payload = build_order_payload(draft(), buy, now=NOW)
         self.assertEqual(buy_payload["order"]["side"], 0)
 
-        sell_draft = draft(side="SELL", requested_quantity=10, available_holding_quantity=10, stop_price=None)
+        sell_draft = draft(
+            side="SELL",
+            requested_quantity=10,
+            available_holding_quantity=10,
+            price=510_000,
+            low_allowed_price=500_000,
+            high_allowed_price=520_000,
+            stop_price=None,
+        )
         sell = evaluate_order(sell_draft, portfolio(), now=NOW)
         sell_payload = build_order_payload(sell_draft, sell, now=NOW)
         self.assertEqual(sell_payload["order"]["side"], 1)
