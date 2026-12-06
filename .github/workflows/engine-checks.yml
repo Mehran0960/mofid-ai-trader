@@ -39,10 +39,12 @@ jobs:
       - name: Run safety and native TSETMC tick tests
         run: python -m unittest discover -s tests -v
 
-      - name: Probe public market data (read-only)
+      - name: Probe public market data (read-only, scheduled/manual only)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         continue-on-error: true
         run: python -m mofid.market_data_probe
 
-      - name: Probe bulk TSETMC real/legal smart-money data (read-only)
+      - name: Probe current-day TSETMC institutional-flow sample (read-only)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         continue-on-error: true
         run: python -m mofid.smart_money_probe
