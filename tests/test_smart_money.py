@@ -2,10 +2,12 @@ import unittest
 from datetime import datetime, timezone, timedelta
 
 from mofid.smart_money import (
+    CapitalRotationTracker,
     SmartMoneyTracker,
     analyze_instrument_flow,
     build_market_flow_report,
     market_watch_freshness,
+    select_flow_universe,
 )
 
 
@@ -195,6 +197,127 @@ class SmartMoneyTests(unittest.TestCase):
     def test_invalid_freshness_clock_is_not_accepted(self):
         result = market_watch_freshness([{"hEven": 129999}])
         self.assertEqual(result["status"], "INVALID_EVENT_TIME")
+
+
+    def test_select_flow_universe_is_fresh_and_stratified_by_asset_class(self):
+        now = datetime(2026, 12, 6, 11, 0, 30, tzinfo=timezone(timedelta(hours=3, minutes=30)))
+        rows = [
+            market_row(code="100000001", symbol="سهام الف", yval=300, turnover=10_000_000_000),
+            market_row(code="100000002", symbol="سهام ب", yval=300, turnover=20_000_000_000),
+            market_row(code="200000001", symbol="صندوق طلا", yval=305, turnover=8_000_000_000),
+            market_row(code="200000002", symbol="صندوق طلا دوم", yval=305, turnover=12_000_000_000),
+            market_row(code="300000001", symbol="سهام قدیمی", yval=300, turnover=99_000_000_000),
+        ]
+        rows[-1]["hEven"] = 105000
+        result = select_flow_universe(
+            rows,
+            now=now,
+            limits={"equity": 1, "gold_fund": 1},
+        )
+        self.assertEqual(result["eligible_count"], 4)
+        self.assertEqual(result["selected_count"], 2)
+        selected_codes = {row["insCode"] for row in result["rows"]}
+        self.assertEqual(selected_codes, {"100000002", "200000002"})
+        self.assertEqual(result["coverage"]["equity"]["selected_turnover_coverage_pct"], 66.7)
+        self.assertEqual(result["coverage"]["gold_fund"]["selected_turnover_coverage_pct"], 60.0)
+
+    def test_select_flow_universe_excludes_wrong_trade_date_and_stale_rows(self):
+        now = datetime(2026, 12, 6, 11, 0, 30, tzinfo=timezone(timedelta(hours=3, minutes=30)))
+        current = market_row(code="100000001", yval=300)
+        current["dEven"] = 20261206
+        yesterday = market_row(code="100000002", yval=300)
+        yesterday["dEven"] = 20261205
+        stale = market_row(code="100000003", yval=300)
+        stale["hEven"] = 104000
+        result = select_flow_universe(
+            [current, yesterday, stale],
+            now=now,
+            limits={"equity": 10},
+        )
+        self.assertEqual(result["eligible_count"], 1)
+        self.assertEqual(result["selected_count"], 1)
+        self.assertEqual(result["rows"][0]["insCode"], "100000001")
+
+    def test_capital_rotation_requires_two_fresh_confirmations(self):
+        tracker = CapitalRotationTracker(history_size=3, min_confirmations=2)
+        report = {
+            "freshness": {"status": "FRESH"},
+            "asset_flows": {
+                "equity": {
+                    "flow_direction": "INFLOW",
+                    "legal_flow_direction": "LEGAL_INFLOW",
+                    "instruments": 8,
+                    "eligible_instruments": 10,
+                    "market_turnover_coverage_pct": 75.0,
+                    "turnover_rial": 100_000_000_000,
+                    "real_net_value_rial_estimate": 2_000_000_000,
+                    "legal_net_value_rial_estimate": 3_000_000_000,
+                    "combined_net_flow_rial_estimate": 5_000_000_000,
+                    "combined_net_flow_turnover_pct": 5.0,
+                    "positive_legal_flow_share_pct": 75.0,
+                },
+                "gold_fund": {
+                    "flow_direction": "INFLOW",
+                    "legal_flow_direction": "LEGAL_INFLOW",
+                    "instruments": 4,
+                    "eligible_instruments": 5,
+                    "market_turnover_coverage_pct": 80.0,
+                    "turnover_rial": 40_000_000_000,
+                    "real_net_value_rial_estimate": 1_000_000_000,
+                    "legal_net_value_rial_estimate": 1_000_000_000,
+                    "combined_net_flow_rial_estimate": 2_000_000_000,
+                    "combined_net_flow_turnover_pct": 5.0,
+                    "positive_legal_flow_share_pct": 75.0,
+                },
+            },
+        }
+        first = tracker.observe(report)
+        self.assertEqual(first["market_flow_state"], "MIXED_OR_UNCONFIRMED")
+        second = tracker.observe(report)
+        self.assertEqual(second["market_flow_state"], "CAPITAL_INFLOW_DOMINANT")
+        self.assertEqual(second["leading_sustained_inflow_class"], "equity")
+        self.assertEqual(second["sustained_inflow_classes"], 2)
+
+    def test_capital_rotation_fails_closed_on_stale_or_low_coverage_data(self):
+        tracker = CapitalRotationTracker(history_size=3, min_confirmations=2)
+        stale = tracker.observe({
+            "freshness": {"status": "STALE"},
+            "asset_flows": {"equity": {"flow_direction": "INFLOW"}},
+        })
+        self.assertEqual(stale["status"], "BLOCKED_STALE_OR_UNVERIFIED_DATA")
+        blocked = tracker.observe({
+            "freshness": {"status": "FRESH"},
+            "asset_flows": {
+                "equity": {
+                    "flow_direction": "INSUFFICIENT_COVERAGE",
+                    "instruments": 2,
+                    "market_turnover_coverage_pct": 12.0,
+                }
+            },
+        })
+        self.assertEqual(blocked["asset_rotation"][0]["sustained_state"], "UNCONFIRMED")
+        self.assertIsNone(blocked["leading_sustained_inflow_class"])
+
+    def test_market_flow_report_requires_broad_asset_class_coverage(self):
+        now = datetime(2026, 12, 6, 11, 0, 30, tzinfo=timezone(timedelta(hours=3, minutes=30)))
+        rows = [
+            market_row(code=str(index), symbol=f"نماد{index}", yval=300)
+            for index in range(1, 4)
+        ]
+        flows = [flow_row(code=str(index)) for index in range(1, 4)]
+        report = build_market_flow_report(
+            rows,
+            flows,
+            freshness={"status": "FRESH"},
+            market_coverage={
+                "equity": {
+                    "eligible_instruments": 30,
+                    "eligible_turnover_rial": 100_000_000_000,
+                }
+            },
+        )
+        self.assertEqual(report["flow_join_coverage_pct"], 100.0)
+        self.assertEqual(report["asset_flows"]["equity"]["flow_direction"], "INSUFFICIENT_COVERAGE")
 
 
 if __name__ == "__main__":
