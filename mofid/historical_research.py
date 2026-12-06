@@ -35,6 +35,22 @@ MIN_OOS_SESSIONS_FOR_MONTH = 60
 MIN_OOS_TRADES_FOR_CLAIM = 10
 
 
+# Shorter horizons are preferred only when every statistical gate is already
+# passed. This is a ranking prior, never a relaxation of sample/edge/drawdown.
+HORIZON_PREFERENCE = {
+    "Hourly / 60 one-minute bars": 1.35,
+    "Same-session / up to 210 one-minute bars": 1.25,
+    "Daily / 1 session": 1.15,
+    "Weekly / 5 sessions": 1.00,
+    "Monthly / 20 sessions": 0.90,
+}
+
+
+def horizon_preference_multiplier(label: str) -> float:
+    """Mildly prefer short holding periods after all validation gates pass."""
+    return HORIZON_PREFERENCE.get(str(label), 1.0)
+
+
 def _number(value: object) -> float:
     try:
         return float(str(value).replace(",", "").strip())
@@ -263,6 +279,7 @@ def main() -> int:
         "- Costs: modeled two-sided fees and 15 bps slippage each side",
         "- Live orders: **disabled**",
         "- Important: scores rank qualified signals; they are not profit probabilities",
+        "- Selection preference: shorter holding horizons rank ahead only after identical validation gates pass",
         "- Important: current-universe history may contain survivorship bias",
         "",
     ]
@@ -502,7 +519,7 @@ def main() -> int:
                     validation_score = (
                         validation_result.total_return_pct
                         / max(0.5, validation_result.max_drawdown_pct)
-                    )
+                    ) * horizon_preference_multiplier(label)
                     validation_candidates.append((
                         validation_score,
                         strategy_name,
