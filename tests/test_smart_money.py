@@ -155,6 +155,16 @@ class SmartMoneyTests(unittest.TestCase):
         tracker.observe([neutral])
         self.assertEqual(tracker.observe([neutral]), [])
 
+    def test_missing_or_ineligible_symbol_breaks_persistence(self):
+        tracker = SmartMoneyTracker(history_size=3, min_confirmations=2)
+        signal = analyze_instrument_flow(market_row(), flow_row())
+        tracker.observe([signal], complete_snapshot_codes=["123456789"])
+        tracker.observe([], complete_snapshot_codes=["123456789"])
+        self.assertEqual(
+            tracker.observe([signal], complete_snapshot_codes=["123456789"]),
+            [],
+        )
+
     def test_event_clock_freshness_accepts_current_feed_without_deven(self):
         now = datetime(2026, 12, 6, 11, 0, 30, tzinfo=timezone(timedelta(hours=3, minutes=30)))
         result = market_watch_freshness(
