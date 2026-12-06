@@ -21,6 +21,7 @@ class MarketSchedule:
     open_start: time
     close: time
     weekdays: frozenset[int] = SAT_TO_WED
+    thursday_close: time | None = None
 
 
 SCHEDULES = {
@@ -32,6 +33,7 @@ SCHEDULES = {
     "gold_silver": MarketSchedule(
         time(11, 45), time(12, 0), time(18, 0),
         frozenset(SAT_TO_WED | {THURSDAY}),
+        thursday_close=time(15, 0),
     ),
     # Agricultural warehouse receipts and related instruments.
     "agriculture": MarketSchedule(time(8, 45), time(8, 45), time(15, 0)),
@@ -107,6 +109,11 @@ def market_state(
     clock = current.timetz().replace(tzinfo=None)
     if schedule.preopen_start and schedule.preopen_start <= clock < schedule.open_start:
         return "PREOPEN"
-    if schedule.open_start <= clock <= schedule.close:
+    close_time = (
+        schedule.thursday_close
+        if current.weekday() == THURSDAY and schedule.thursday_close is not None
+        else schedule.close
+    )
+    if schedule.open_start <= clock <= close_time:
         return "OPEN"
     return "CLOSED"
