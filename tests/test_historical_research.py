@@ -1,6 +1,6 @@
 import unittest
 
-from mofid.historical_research import select_liquid_universe
+from mofid.historical_research import horizon_preference_multiplier, select_liquid_universe
 
 
 class HistoricalUniverseTests(unittest.TestCase):
@@ -60,6 +60,34 @@ class HistoricalUniverseTests(unittest.TestCase):
         latest, selected = select_liquid_universe(rows)
         self.assertIsNone(latest)
         self.assertEqual(selected, [])
+
+
+
+
+class HorizonPreferenceTests(unittest.TestCase):
+    def test_shorter_horizons_receive_higher_selection_priority(self):
+        hourly = horizon_preference_multiplier("Hourly / 60 one-minute bars")
+        same_session = horizon_preference_multiplier("Same-session / up to 210 one-minute bars")
+        daily = horizon_preference_multiplier("Daily / 1 session")
+        weekly = horizon_preference_multiplier("Weekly / 5 sessions")
+        monthly = horizon_preference_multiplier("Monthly / 20 sessions")
+        self.assertGreater(hourly, same_session)
+        self.assertGreater(same_session, daily)
+        self.assertGreater(daily, weekly)
+        self.assertGreater(weekly, monthly)
+
+    def test_unknown_horizon_has_neutral_multiplier(self):
+        self.assertEqual(horizon_preference_multiplier("unknown"), 1.0)
+
+    def test_all_horizon_multipliers_are_positive(self):
+        for label in (
+            "Hourly / 60 one-minute bars",
+            "Same-session / up to 210 one-minute bars",
+            "Daily / 1 session",
+            "Weekly / 5 sessions",
+            "Monthly / 20 sessions",
+        ):
+            self.assertGreater(horizon_preference_multiplier(label), 0.0)
 
 
 if __name__ == "__main__":
