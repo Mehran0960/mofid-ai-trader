@@ -118,12 +118,17 @@ def _is_terminal_order(row: Mapping[str, object]) -> bool:
         state = int(raw_state)
     except (TypeError, ValueError):
         state = None
+    if state in _OPEN_ORDER_STATES:
+        return False
     if state in _TERMINAL_ORDER_STATES:
         return True
     status = str(_field(row, "orderStateStr", "stateStr", "status", default="")).casefold()
+    # Partial execution is not terminal: the unfilled remainder can still be open.
+    if "partial" in status or "بخشی" in status:
+        return False
     return any(token in status for token in (
-        "cancel", "execut", "filled", "expired", "expire", "delete", "done",
-        "لغو", "انجام", "باطل", "منقضی",
+        "cancel", "fully executed", "orderexecuted", "filled", "expired",
+        "expire", "delete", "done", "لغو", "انجام کامل", "باطل", "منقضی",
     ))
 
 
