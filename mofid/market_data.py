@@ -353,3 +353,85 @@ def fetch_client_type_history_days(
         "failed_codes": failed,
         "rows": rows,
     }
+
+
+def fetch_client_type_history(
+    ins_code: str,
+    timeout: float = 15.0,
+    *,
+    max_rows: int = 5000,
+) -> dict:
+    """Fetch the instrument's complete daily real/legal-flow history.
+
+    This is the preferred source for after-hours 3/5/20-session analysis:
+    one request returns all daily observations. Callers must retain only
+    completed dates and must never treat the latest partial row as final.
+    """
+    code = str(ins_code or "").strip()
+    if not re.fullmatch(r"\d{5,24}", code):
+        raise ValueError("ins_code must be a 5-24 digit TSETMC instrument code")
+    if timeout <= 0 or timeout > 30:
+        raise ValueError("timeout must be between 0 and 30 seconds")
+    if not 1 <= max_rows <= 10000:
+        raise ValueError("max_rows must be between 1 and 10000")
+
+    request = Request(
+        f"https://cdn.tsetmc.com/api/ClientType/GetClientTypeHistory/{code}",
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json,text/plain,*/*",
+            "Referer": "https://www.tsetmc.com/",
+        },
+        method="GET",
+    )
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            status = getattr(response, "status", 200)
+            body = response.read(5_000_000)
+    except (HTTPError, URLError, TimeoutError, OSError):
+        raise MarketDataUnavailable("historical client-type series request failed") from None
+
+    if status != 200:
+        raise MarketDataUnavailable(f"historical client-type series HTTP status {status}")
+    try:
+        payload = json.loads(body.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise MarketDataUnavailable("historical client-type series returned non-JSON content") from None
+
+    rows = payload.get("clientType") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise MarketDataUnavailable("historical client-type series had an unexpected schema")
+    if len(rows) > max_rows:
+        raise MarketDataUnavailable("historical client-type series exceeded the configured row limit")
+
+    normalized = []
+    seen_dates = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        row_code = str(row.get("insCode") or row.get("ins_code") or code).strip()
+        if row_code != code:
+            raise MarketDataUnavailable("historical client-type series instrument identity mismatch")
+        raw_date = str(row.get("recDate") or row.get("dEven") or "").replace("-", "").replace("/", "")
+        if not re.fullmatch(r"\d{8}", raw_date):
+            continue
+        try:
+            datetime.strptime(raw_date, "%Y%m%d")
+        except ValueError:
+            continue
+        if raw_date in seen_dates:
+            continue
+        seen_dates.add(raw_date)
+        item = dict(row)
+        item["insCode"] = code
+        item["recDate"] = int(raw_date)
+        normalized.append(item)
+
+    normalized.sort(key=lambda item: int(item["recDate"]))
+    return {
+        "source": "TSETMC ClientType/GetClientTypeHistory/{insCode}",
+        "ins_code": code,
+        "row_count": len(normalized),
+        "rows": normalized,
+        "fetched_at_utc": datetime.now(timezone.utc).isoformat(),
+    }
