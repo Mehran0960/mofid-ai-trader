@@ -837,3 +837,119 @@ class CapitalRotationTracker:
             "snapshots_required": self.min_confirmations,
             "snapshots_in_window": self.history_size,
         }
+
+
+def build_sustained_flow_watchlist(
+    sustained_instruments: Sequence[Mapping[str, object]],
+    rotation: Mapping[str, object],
+    *,
+    limit_per_side: int = 20,
+) -> dict:
+    """Create audit-only buy/distribution watchlists from aligned class and symbol flow.
+
+    A symbol must have sustained legal accumulation/distribution, an exact
+    active broker ISIN mapping, and its asset class must independently show
+    sustained institutional inflow/outflow. The result is not an order.
+    """
+    if limit_per_side < 1 or limit_per_side > 100:
+        raise ValueError("limit_per_side must be between 1 and 100")
+    if rotation.get("status") != "OK":
+        return {
+            "status": "BLOCKED_ROTATION_UNAVAILABLE",
+            "buy_watch": [],
+            "distribution_watch": [],
+            "broker_orders_submitted": False,
+        }
+
+    asset_rotation = rotation.get("asset_rotation")
+    if not isinstance(asset_rotation, Sequence) or isinstance(asset_rotation, (str, bytes)):
+        return {
+            "status": "BLOCKED_ROTATION_SCHEMA",
+            "buy_watch": [],
+            "distribution_watch": [],
+            "broker_orders_submitted": False,
+        }
+
+    inflow_classes = {
+        str(item.get("asset_class"))
+        for item in asset_rotation
+        if isinstance(item, Mapping)
+        and item.get("sustained_state") == "SUSTAINED_INFLOW"
+    }
+    outflow_classes = {
+        str(item.get("asset_class"))
+        for item in asset_rotation
+        if isinstance(item, Mapping)
+        and item.get("sustained_state") == "SUSTAINED_OUTFLOW"
+    }
+
+    buy_watch: list[dict] = []
+    distribution_watch: list[dict] = []
+    seen_buy: set[str] = set()
+    seen_distribution: set[str] = set()
+    for source in sustained_instruments:
+        if not isinstance(source, Mapping):
+            continue
+        if source.get("broker_mapping_status") != "EXACT_ACTIVE_MATCH":
+            continue
+        isin = str(source.get("broker_isin") or "").strip()
+        symbol = str(source.get("symbol") or "").strip()
+        asset_class = str(source.get("asset_class") or "").strip()
+        if not isin or not symbol or not asset_class:
+            continue
+
+        common = {
+            "symbol": symbol,
+            "asset_class": asset_class,
+            "broker_isin": isin,
+            "smart_money_score": float(source.get("smart_money_score") or 0.0),
+            "legal_flow_turnover_pct": float(
+                source.get("legal_flow_turnover_pct") or 0.0
+            ),
+            "real_flow_turnover_pct": float(
+                source.get("real_flow_turnover_pct") or 0.0
+            ),
+            "price_change_pct": source.get("price_change_pct"),
+            "vwap_premium_pct": float(source.get("vwap_premium_pct") or 0.0),
+            "turnover_rial": int(source.get("turnover_rial") or 0),
+        }
+        code = str(source.get("ins_code") or "").strip()
+        if (
+            source.get("sustained_state") == "SUSTAINED_ACCUMULATION"
+            and asset_class in inflow_classes
+            and code not in seen_buy
+        ):
+            buy_watch.append({**common, "action": "BUY_WATCH"})
+            seen_buy.add(code)
+        elif (
+            source.get("sustained_state") == "SUSTAINED_DISTRIBUTION"
+            and asset_class in outflow_classes
+            and code not in seen_distribution
+        ):
+            distribution_watch.append({**common, "action": "DISTRIBUTION_WATCH"})
+            seen_distribution.add(code)
+
+    buy_watch.sort(
+        key=lambda item: (
+            -item["smart_money_score"],
+            -item["legal_flow_turnover_pct"],
+            -item["turnover_rial"],
+            item["symbol"],
+        )
+    )
+    distribution_watch.sort(
+        key=lambda item: (
+            item["smart_money_score"],
+            item["legal_flow_turnover_pct"],
+            -item["turnover_rial"],
+            item["symbol"],
+        )
+    )
+    return {
+        "status": "OK",
+        "sustained_inflow_classes": len(inflow_classes),
+        "sustained_outflow_classes": len(outflow_classes),
+        "buy_watch": buy_watch[:limit_per_side],
+        "distribution_watch": distribution_watch[:limit_per_side],
+        "broker_orders_submitted": False,
+    }
