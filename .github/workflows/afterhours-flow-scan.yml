@@ -1,0 +1,58 @@
+name: Mofid after-hours historical capital-flow scan
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Run after the Tehran session on the normal Saturday-Wednesday market days.
+    - cron: "15 13 * * SAT,SUN,MON,TUE,WED"
+      timezone: "Asia/Tehran"
+  push:
+    branches:
+      - main
+    paths:
+      - "mofid/afterhours_flow_scan.py"
+      - "mofid/historical_flow.py"
+      - "mofid/market_data.py"
+      - "mofid/smart_money.py"
+      - "tests/test_afterhours_flow_scan.py"
+      - ".github/workflows/afterhours-flow-scan.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofid-afterhours-flow-scan
+  cancel-in-progress: false
+
+jobs:
+  afterhours-flow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout trusted repository code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Run unit and safety tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Scan historical real/legal flows after market close (read-only)
+        env:
+          TSETMC_HISTORY_DELAY_SECONDS: "0.75"
+          PYTHONUNBUFFERED: "1"
+        run: python -m mofid.afterhours_flow_scan
+
+      - name: Publish after-hours flow report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mofid-afterhours-flow-scan
+          path: reports/afterhours-flow-scan.*
+          if-no-files-found: warn
+          retention-days: 90
