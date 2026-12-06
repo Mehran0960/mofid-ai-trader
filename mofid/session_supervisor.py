@@ -34,6 +34,7 @@ from .smart_money import (
     CapitalRotationTracker,
     SmartMoneyTracker,
     build_market_flow_report,
+    build_sustained_flow_watchlist,
     market_watch_freshness,
     select_flow_universe,
 )
@@ -66,6 +67,7 @@ def save_capital_flow_snapshot(
     flow_report: dict,
     rotation: dict,
     sample: dict,
+    watchlist: dict,
 ) -> bool:
     """Append only market-wide/class aggregates; never write private account data."""
     path = Path(os.environ.get(
@@ -88,6 +90,9 @@ def save_capital_flow_snapshot(
         "leading_sustained_inflow_class": rotation.get("leading_sustained_inflow_class"),
         "leading_sustained_outflow_class": rotation.get("leading_sustained_outflow_class"),
         "asset_rotation": rotation.get("asset_rotation", []),
+        "buy_watch": watchlist.get("buy_watch", [])[:10],
+        "distribution_watch": watchlist.get("distribution_watch", [])[:10],
+        "broker_orders_submitted": False,
     }
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -753,6 +758,11 @@ MARKET_CLASSES_JSON=json.dumps({
                                                 complete_snapshot_codes=selected_codes,
                                             )
                                             rotation = capital_rotation_tracker.observe(flow_report)
+                                            watchlist = build_sustained_flow_watchlist(
+                                                sustained,
+                                                rotation,
+                                                limit_per_side=20,
+                                            )
                                             asset_summary = {
                                                 asset_class: {
                                                     "instruments": values.get("instruments", 0),
@@ -789,6 +799,7 @@ MARKET_CLASSES_JSON=json.dumps({
                                                 flow_report=flow_report,
                                                 rotation=rotation,
                                                 sample=sample_summary,
+                                                watchlist=watchlist,
                                             )
                                             emit(
                                                 "MARKET_WIDE_CAPITAL_FLOW",
@@ -837,6 +848,20 @@ MARKET_CLASSES_JSON=json.dumps({
                                                 LEADING_CURRENT_OUTFLOW_CLASS=rotation.get("leading_current_outflow_class"),
                                                 SUSTAINED_INFLOW_CLASSES=rotation.get("sustained_inflow_classes", 0),
                                                 SUSTAINED_OUTFLOW_CLASSES=rotation.get("sustained_outflow_classes", 0),
+                                                BUY_WATCH_CANDIDATES=len(watchlist.get("buy_watch", [])),
+                                                DISTRIBUTION_WATCH_CANDIDATES=len(watchlist.get("distribution_watch", [])),
+                                                BUY_WATCH_ITEMS_JSON=json.dumps(
+                                                    watchlist.get("buy_watch", [])[:10],
+                                                    ensure_ascii=False,
+                                                    separators=(",", ":"),
+                                                ),
+                                                DISTRIBUTION_WATCH_ITEMS_JSON=json.dumps(
+                                                    watchlist.get("distribution_watch", [])[:10],
+                                                    ensure_ascii=False,
+                                                    separators=(",", ":"),
+                                                ),
+                                                PAPER_WATCHLIST_STATUS=watchlist.get("status"),
+                                                BROKER_ORDERS_SUBMITTED="false",
                                                 ASSET_CLASS_FLOWS_JSON=json.dumps(
                                                     asset_summary,
                                                     ensure_ascii=False,
