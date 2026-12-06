@@ -43,6 +43,7 @@ jobs:
         run: python -m unittest discover -s tests -v
 
       - name: Scan historical real/legal flows after market close (read-only)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         env:
           TSETMC_HISTORY_DELAY_SECONDS: "0.75"
           PYTHONUNBUFFERED: "1"
