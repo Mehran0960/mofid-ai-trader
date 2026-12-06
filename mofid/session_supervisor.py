@@ -21,13 +21,11 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 from .order_form_probe import get_top_market_symbol, probe_order_forms
+from .market_sessions import classify_instrument, in_runner_window, market_state, runner_window
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 APP_URL = "https://d.easytrader.ir/"
 MONITOR_HEALTH_URL = "https://mofid-market-monitor.m-hoseyni-6966.workers.dev/health"
-ALLOWED_WEEKDAYS = frozenset({5, 6, 0, 1, 2})  # Saturday through Wednesday
-SESSION_START = dt_time(8, 45)
-SESSION_END = dt_time(12, 35)
 POLL_SECONDS = 60
 
 USER_SELECTOR = "#user-name"
@@ -48,7 +46,7 @@ def now_tehran() -> datetime:
 
 
 def in_session_window(now: datetime) -> bool:
-    return now.weekday() in ALLOWED_WEEKDAYS and SESSION_START <= now.timetz().replace(tzinfo=None) <= SESSION_END
+    return in_runner_window(now)
 
 
 def attach_public_market_network_probe(page, auth_state: dict) -> set[str]:
@@ -145,9 +143,21 @@ def load_easytrader_symbol_universe(context, bearer_token: str) -> tuple[list[di
             if not isin or isin in seen:
                 continue
             seen.add(isin)
+            name = str(row.get("symbolName") or row.get("symbolTitle") or isin)[:60]
+            metadata_parts = []
+            for key in (
+                "marketName", "marketType", "boardName", "symbolType",
+                "instrumentType", "groupName", "category", "industryName",
+            ):
+                value = row.get(key)
+                if isinstance(value, (str, int, float)) and str(value).strip():
+                    metadata_parts.append(str(value).strip()[:80])
+            metadata = " ".join(metadata_parts)[:500]
             symbols.append({
                 "isin": isin,
-                "name": str(row.get("symbolName") or row.get("symbolTitle") or isin)[:60],
+                "name": name,
+                "market_metadata": metadata,
+                "market_class": classify_instrument(name, metadata),
             })
         return symbols, "OK"
     except Exception as exc:
@@ -178,6 +188,7 @@ def fetch_easytrader_quote_batch(
         if not isinstance(rows, list):
             return {"status": "QUOTES_SCHEMA_INVALID", "quote_rows": 0, "top_movers": []}
         names = {item["isin"]: item["name"] for item in symbols}
+        classes = {item["isin"]: item.get("market_class", "instrument_specific") for item in symbols}
         movers = []
         traded_rows = 0
         for row in rows:
@@ -191,8 +202,10 @@ def fetch_easytrader_quote_batch(
             if last <= 0 or close <= 0:
                 continue
             change_pct = (last / close - 1.0) * 100.0
+            isin = str(row.get("symbolIsin") or "")
             movers.append({
-                "symbol": names.get(str(row.get("symbolIsin") or ""), "UNKNOWN"),
+                "symbol": names.get(isin, "UNKNOWN"),
+                "market_class": classes.get(isin, "instrument_specific"),
                 "change_pct": round(change_pct, 2),
                 "traded_value_rial": int(traded_value),
             })
@@ -301,12 +314,12 @@ def main() -> int:
     username = os.environ.get("MOFID_USERNAME", "")
     password = os.environ.get("MOFID_PASSWORD", "")
     now = now_tehran()
-    if now.weekday() not in ALLOWED_WEEKDAYS:
-        emit("NON_TRADING_WEEKDAY", TEHRAN_TIME=now.isoformat(timespec="seconds"))
+    active_window = runner_window(now)
+    if active_window is None:
+        emit("OUTSIDE_MARKET_RUNNER_WINDOWS", TEHRAN_TIME=now.isoformat(timespec="seconds"))
         return 0
-    if now.timetz().replace(tzinfo=None) < SESSION_START or now.timetz().replace(tzinfo=None) > SESSION_END:
-        emit("OUTSIDE_SESSION_WINDOW", TEHRAN_TIME=now.isoformat(timespec="seconds"))
-        return 0
+    window_start, window_end, window_name = active_window
+    emit("MARKET_RUNNER_WINDOW_SELECTED", WINDOW=window_name, START=window_start, END=window_end)
     if not username or not password:
         emit("MISSING_SECRET")
         return 2
@@ -363,6 +376,11 @@ def main() -> int:
                         "BROKER_READONLY_SYMBOL_CATALOGUE",
                         STATUS=symbol_status,
                         SYMBOLS=len(api_symbol_universe),
+MARKET_CLASSES_JSON=json.dumps({
+                            key: sum(1 for item in api_symbol_universe if item.get("market_class") == key)
+                            for key in sorted({item.get("market_class", "instrument_specific") for item in api_symbol_universe})
+                        }, ensure_ascii=False, separators=(",", ":")),
+
                         AUTH_TOKEN_PERSISTED="false",
                     )
                 else:
@@ -417,6 +435,11 @@ def main() -> int:
                             "BROKER_READONLY_SYMBOL_CATALOGUE",
                             STATUS=symbol_status,
                             SYMBOLS=len(api_symbol_universe),
+MARKET_CLASSES_JSON=json.dumps({
+                                key: sum(1 for item in api_symbol_universe if item.get("market_class") == key)
+                                for key in sorted({item.get("market_class", "instrument_specific") for item in api_symbol_universe})
+                            }, ensure_ascii=False, separators=(",", ":")),
+
                             AUTH_TOKEN_PERSISTED="false",
                         )
                     if api_symbol_universe:
@@ -440,6 +463,11 @@ def main() -> int:
                             QUOTES=quote_summary.get("quote_rows", 0),
                             TRADED_SYMBOLS=quote_summary.get("traded_rows", 0),
                             POSITIVE_MOVERS=quote_summary.get("positive_movers", 0),
+                            MARKET_WINDOW=window_name,
+                            MARKET_STATES_JSON=json.dumps({
+                                key: market_state(key, local_now)
+                                for key in ("equity", "fixed_income", "gold_silver", "agriculture")
+                            }, ensure_ascii=False, separators=(",", ":")),
                             TOP_MOVERS_JSON=json.dumps(quote_summary.get("top_movers", []), ensure_ascii=False, separators=(",", ":")),
                         )
                         api_symbol_cursor = (api_symbol_cursor + batch_size) % len(api_symbol_universe)
