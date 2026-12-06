@@ -51,7 +51,9 @@ def _int(row: Mapping[str, object], *keys: str, default: int = 0) -> int:
 def _asset_class(row: Mapping[str, object]) -> str | None:
     yval = _int(row, "yVal", "type_code", default=-1)
     flow = _int(row, "flow", default=0)
-    name = str(row.get("lvc") or row.get("lva") or "").replace("ي", "ی").replace("ك", "ک")
+    name = " ".join(
+        str(value or "") for value in (row.get("lva"), row.get("lvc"))
+    ).replace("ي", "ی").replace("ك", "ک")
     if yval in EQUITY_TYPES:
         return "equity"
     if yval in FUND_TYPES:
@@ -328,6 +330,7 @@ def build_market_flow_report(
         if str(row.get("insCode") or row.get("ins_code") or "").strip()
     }
     observations: list[dict] = []
+    matched_rows = 0
     for market_row in market_rows:
         if not isinstance(market_row, Mapping):
             continue
@@ -335,6 +338,7 @@ def build_market_flow_report(
         flow_row = flow_by_code.get(code)
         if not flow_row:
             continue
+        matched_rows += 1
         candidate = analyze_instrument_flow(
             market_row,
             flow_row,
@@ -385,7 +389,7 @@ def build_market_flow_report(
         "freshness": dict(freshness or {}),
         "market_rows": len(market_rows),
         "flow_rows": len(flow_rows),
-        "matched_rows": len(flow_by_code),
+        "matched_rows": matched_rows,
         "eligible_instruments": len(observations),
         "accumulation_count": len(accumulation),
         "distribution_count": len(distribution),
