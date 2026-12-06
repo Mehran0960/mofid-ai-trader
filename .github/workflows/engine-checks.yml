@@ -42,3 +42,7 @@ jobs:
       - name: Probe public market data (read-only)
         continue-on-error: true
         run: python -m mofid.market_data_probe
+
+      - name: Probe bulk TSETMC real/legal smart-money data (read-only)
+        continue-on-error: true
+        run: python -m mofid.smart_money_probe
