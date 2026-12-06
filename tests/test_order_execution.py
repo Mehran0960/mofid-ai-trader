@@ -91,7 +91,7 @@ class OrderExecutionTests(unittest.TestCase):
         sell = draft(side="SELL", requested_quantity=100, available_holding_quantity=100, open_sell_quantity=50, stop_price=None)
         result = evaluate_order(sell, portfolio(), now=NOW)
         self.assertFalse(result.allowed)
-        self.assertEqual(result.reason, "INSUFFICIENT_AVAILABLE_HOLDINGS")
+        self.assertEqual(result.reason, "SELL_QUANTITY_EXCEEDS_AVAILABLE_HOLDINGS")
 
     def test_leverage_and_unverified_asset_classes_are_excluded(self):
         for asset in ("commodity", "energy", "instrument_specific", "fund_other"):
