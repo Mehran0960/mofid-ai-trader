@@ -58,10 +58,14 @@ def _asset_class(row: Mapping[str, object]) -> str | None:
         return "equity"
     if yval in FUND_TYPES:
         lowered = name.casefold()
-        if any(word in lowered for word in GOLD_WORDS):
-            return "gold_fund"
+        # Leveraged and market-maker funds are excluded from this long-only,
+        # non-leveraged capital-rotation strategy.
+        if any(word in lowered for word in ("اهرم", "اهرمی", "اهرمى", "بازارگردانی", "بازارگردان")):
+            return None
         if any(word in lowered for word in FIXED_INCOME_WORDS):
             return "fixed_income_fund"
+        if any(word in lowered for word in GOLD_WORDS):
+            return "gold_fund"
         return "fund_other"
     if yval in FIXED_INCOME_TYPES:
         return "fixed_income"
