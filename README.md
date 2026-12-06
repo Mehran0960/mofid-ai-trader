@@ -107,3 +107,17 @@ Workflow مستقل **Mofid daily opportunity scan (paper only)** پس از پا
 اسکن فرصت روزانه تا سقف ۵۰ نماد را برای تاریخچهٔ روزانه بررسی می‌کند؛ پژوهش تاریخی چندافقی جداگانه همچنان از ۳۰ نماد برای ارزیابی توسعه/اعتبارسنجی زمانی استفاده می‌کند. پنج خانوادهٔ استراتژی با فیلترهای هزینه، رژیم بازار و کیفیت داده مقایسه می‌شوند. فقط یک استراتژی/افق که هم در توسعه و هم در اعتبارسنجی حداقل تعداد معاملات، سود خالص مثبت، Profit Factor و افت سرمایهٔ محدود داشته باشد برای یک‌بار آزمون نهایی انتخاب می‌شود. اگر هیچ گزینه‌ای از فیلترها عبور نکند، هیچ استراتژی‌ای به مرحلهٔ نهایی یا اجرای واقعی ارتقا نمی‌یابد.
 
 برای جلوگیری از مصرف بی‌رویهٔ endpoint تیک، پژوهش چندافقی سنگین فقط چهارشنبه‌ها (پس از پایان بازار) اجرا می‌شود؛ اسکن روزانهٔ سبک‌تر گزارش فرصت‌های جلسهٔ بعد را تولید می‌کند. سقف اولیهٔ پرتفوی Paper به دو موقعیت هم‌زمان، ۰٫۵٪ ریسک برای هر موقعیت و حداکثر ۱٫۵٪ زیان روزانه محدود است.
+
+
+## Overnight historical flow and cross-market research
+
+The after-hours research layer now includes:
+
+- Full historical TSETMC real/legal client-type series retrieval by instrument, plus a dated endpoint for one completed session.
+- A five-session flow analyzer that requires repeated legal-person accumulation/distribution with the real-person counterflow agreeing; legal and real sides are counterpart views and are never added as separate cash sources.
+- A scheduled, read-only cross-section scanner that ranks liquid names separately by asset class and emits sustained-flow watchlists with coverage diagnostics.
+- Initial cross-market lead/lag research primitives for commodities, currencies, yields, global equity risk and sector drivers; these outputs remain research bias, not a probability or order signal.
+
+See [Overnight cross-asset design](docs/OVERNIGHT-CROSS-ASSET.md).
+
+**Important boundary:** The scheduled scanner and TSETMC history source must still be validated from the actual GitHub runner. Community endpoint notes warn that TSETMC's CDN can be geo-restricted outside Iran and may rate-limit aggressive requests. Global quote ingestion is not yet wired into the production workflow; the candidate Yahoo chart route is unofficial. The historical flow watchlist is not yet connected to the paper ledger or an order intent engine. Mofid offline-order registration must be captured and verified separately before the automation can submit it. LIVE_ORDERS_ENABLED remains off; no live orders are sent.
