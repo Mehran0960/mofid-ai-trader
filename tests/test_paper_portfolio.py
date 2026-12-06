@@ -234,7 +234,7 @@ class PaperPortfolioTests(unittest.TestCase):
                 {"TEST": bar(date=20261206)},
                 [],
                 market_date=20261206,
-                market_regime="NEUTRAL",
+                market_regime="BULL",
                 config=config,
             )
             opened = next(event for event in events if event["event"] == "PAPER_ENTRY_OPENED")
