@@ -180,6 +180,52 @@ class OrderExecutionTests(unittest.TestCase):
         self.assertEqual(context.posts, 1)
         self.assertEqual(context.gets, 2)
 
+    def test_gateway_blocks_duplicate_or_unknown_open_order_before_post(self):
+        class Resp:
+            status = 200
+
+            def __init__(self, payload):
+                self.payload = payload
+
+            def json(self):
+                return self.payload
+
+        class ExistingOrderContext:
+            def __init__(self, state):
+                self.state = state
+                self.posts = 0
+
+            def get(self, url, **kwargs):
+                return Resp({
+                    "orders": [{
+                        "id": "OLD",
+                        "symbolIsin": "IR0TEST00001",
+                        "side": 0,
+                        "orderState": self.state,
+                    }]
+                })
+
+            def post(self, url, **kwargs):
+                self.posts += 1
+                return Resp({"isSuccessful": True, "id": "NEW"})
+
+        dec = evaluate_order(draft(), portfolio(), now=NOW)
+        for state in (6, 8, None):
+            ctx = ExistingOrderContext(state)
+            gateway = EasyTraderOrderGateway(ctx, "t" * 100, live_enabled=True)
+            with self.assertRaises(OrderSubmissionRejected):
+                gateway.submit(draft(), dec, now=NOW, dry_run=False)
+            self.assertEqual(ctx.posts, 0)
+
+        # A clearly cancelled order must not block a new one.
+        ctx = ExistingOrderContext(3)
+        gateway = EasyTraderOrderGateway(ctx, "t" * 100, live_enabled=True)
+        ctx.get = lambda *args, **kwargs: Resp({"orders": [{"id":"OLD","symbolIsin":"IR0TEST00001","side":0,"orderState":3}]})
+        result = gateway.submit(draft(), dec, now=NOW, dry_run=False)
+        self.assertEqual(result["status"], "BROKER_ORDER_CONFIRMED")
+        self.assertEqual(ctx.posts, 1)
+
+
     def test_gateway_does_not_retry_rejected_or_unconfirmed_orders(self):
         class Resp:
             status = 200
