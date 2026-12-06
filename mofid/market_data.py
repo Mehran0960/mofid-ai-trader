@@ -235,3 +235,121 @@ def fetch_client_type_snapshots(
         "failed_codes": failed,
         "rows": rows,
     }
+
+
+
+def fetch_client_type_history_day(
+    ins_code: str,
+    trade_date: int | str,
+    timeout: float = 10.0,
+) -> dict:
+    """Fetch one completed session's real/legal flow, usable after market close."""
+    code = str(ins_code or "").strip()
+    if not re.fullmatch(r"\d{5,24}", code):
+        raise ValueError("ins_code must be a 5-24 digit TSETMC instrument code")
+    raw_date = str(trade_date).strip().replace("-", "").replace("/", "")
+    if not re.fullmatch(r"\d{8}", raw_date):
+        raise ValueError("trade_date must be Gregorian YYYYMMDD")
+    try:
+        parsed_date = datetime.strptime(raw_date, "%Y%m%d")
+    except ValueError:
+        raise ValueError("trade_date must be a valid Gregorian date") from None
+    if parsed_date.strftime("%Y%m%d") != raw_date:
+        raise ValueError("trade_date must be a valid Gregorian date")
+    if timeout <= 0 or timeout > 30:
+        raise ValueError("timeout must be between 0 and 30 seconds")
+
+    request = Request(
+        f"https://cdn.tsetmc.com/api/ClientType/GetClientTypeHistory/{code}/{raw_date}",
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json,text/plain,*/*",
+            "Referer": "https://www.tsetmc.com/",
+        },
+        method="GET",
+    )
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            status = getattr(response, "status", 200)
+            body = response.read(256_000)
+    except (HTTPError, URLError, TimeoutError, OSError):
+        raise MarketDataUnavailable("historical client-type request failed") from None
+
+    if status != 200:
+        raise MarketDataUnavailable(f"historical client-type HTTP status {status}")
+    try:
+        payload = json.loads(body.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise MarketDataUnavailable("historical client-type source returned non-JSON content") from None
+
+    row = payload.get("clientType") if isinstance(payload, dict) else None
+    if isinstance(row, list) and len(row) == 1:
+        row = row[0]
+    if not isinstance(row, dict):
+        raise MarketDataUnavailable("historical client-type response had an unexpected schema")
+    row_code = str(row.get("insCode") or row.get("ins_code") or code).strip()
+    if row_code != code:
+        raise MarketDataUnavailable("historical client-type instrument identity mismatch")
+    row_date = str(row.get("recDate") or row.get("dEven") or raw_date).replace("-", "").replace("/", "")
+    if row_date != raw_date:
+        raise MarketDataUnavailable("historical client-type trade-date mismatch")
+
+    required = ("buy_I_Value", "sell_I_Value", "buy_N_Value", "sell_N_Value")
+    if not all(key in row for key in required):
+        raise MarketDataUnavailable("historical client-type response omitted reported value fields")
+    result = dict(row)
+    result["insCode"] = code
+    result["recDate"] = int(raw_date)
+    return result
+
+
+def fetch_client_type_history_days(
+    ins_codes: list[str] | tuple[str, ...],
+    trade_date: int | str,
+    *,
+    timeout: float = 10.0,
+    max_workers: int = 4,
+) -> dict:
+    """Fetch a bounded set of historical ClientType rows for one completed day."""
+    if timeout <= 0 or timeout > 30:
+        raise ValueError("timeout must be between 0 and 30 seconds")
+    if not 1 <= max_workers <= 8:
+        raise ValueError("max_workers must be between 1 and 8")
+    raw_date = str(trade_date).strip().replace("-", "").replace("/", "")
+    if not re.fullmatch(r"\d{8}", raw_date):
+        raise ValueError("trade_date must be Gregorian YYYYMMDD")
+    try:
+        datetime.strptime(raw_date, "%Y%m%d")
+    except ValueError:
+        raise ValueError("trade_date must be a valid Gregorian date") from None
+
+    codes = list(dict.fromkeys(str(code or "").strip() for code in ins_codes))
+    codes = [code for code in codes if re.fullmatch(r"\d{5,24}", code)]
+    if len(codes) > 200:
+        raise ValueError("historical client-type sample is capped at 200 instruments")
+
+    rows: list[dict] = []
+    failed: list[str] = []
+    if codes:
+        with ThreadPoolExecutor(max_workers=min(max_workers, len(codes))) as executor:
+            futures = {
+                executor.submit(fetch_client_type_history_day, code, raw_date, timeout): code
+                for code in codes
+            }
+            for future in as_completed(futures):
+                code = futures[future]
+                try:
+                    rows.append(future.result())
+                except (MarketDataUnavailable, TimeoutError, OSError, ValueError):
+                    failed.append(code)
+
+    rows.sort(key=lambda row: str(row.get("insCode") or ""))
+    return {
+        "source": "TSETMC ClientType/GetClientTypeHistory/{insCode}/{DEven}",
+        "trade_date": int(raw_date),
+        "requested_count": len(codes),
+        "row_count": len(rows),
+        "failed_count": len(failed),
+        "failed_codes": failed,
+        "rows": rows,
+    }
