@@ -1,0 +1,566 @@
+const API_URLS = [
+  "https://cdn.tsetmc.com/api/ClosingPrice/GetMarketWatch",
+  "https://cdn10.tsetmc.com/api/ClosingPrice/GetMarketWatch"
+];
+const USER_AGENT = "mofid-equity-shadow/1.0";
+const MAX_SYMBOLS = 50;
+const RETENTION_DAYS = 30;
+const MAX_DATA_AGE_SECONDS = 300;
+const REQUEST_TIMEOUT_MS = 12000;
+const INSERT_SQL = "INSERT INTO market_snapshots (snapshot_slot_ms,captured_at_ms,trade_date,event_time,ins_code,symbol,instrument_name,flow,close_price,last_price,open_price,high_price,low_price,previous_close,change_pct,traded_volume,traded_value,trade_count,is_closed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(snapshot_slot_ms,ins_code) DO UPDATE SET captured_at_ms=excluded.captured_at_ms,trade_date=excluded.trade_date,event_time=excluded.event_time,symbol=excluded.symbol,instrument_name=excluded.instrument_name,flow=excluded.flow,close_price=excluded.close_price,last_price=excluded.last_price,open_price=excluded.open_price,high_price=excluded.high_price,low_price=excluded.low_price,previous_close=excluded.previous_close,change_pct=excluded.change_pct,traded_volume=excluded.traded_volume,traded_value=excluded.traded_value,trade_count=excluded.trade_count,is_closed=excluded.is_closed";
+
+function response(payload, status) {
+  return new Response(JSON.stringify(payload), {
+    status: status || 200,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "GET,POST,OPTIONS",
+      "access-control-allow-headers": "content-type"
+    }
+  });
+}
+
+function tehranClock(date) {
+  const values = {};
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Tehran",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23"
+  }).formatToParts(date);
+  for (const part of parts) {
+    if (part.type !== "literal") values[part.type] = part.value;
+  }
+  const time = values.hour + ":" + values.minute + ":" + values.second;
+  const tradeDate = Number(values.year + values.month + values.day);
+  const seconds = Number(values.hour) * 3600 + Number(values.minute) * 60 + Number(values.second);
+  const minutes = Number(values.hour) * 60 + Number(values.minute);
+  const weekday = values.weekday;
+  const dayAllowed = ["Sat", "Sun", "Mon", "Tue", "Wed"].includes(weekday);
+  const sessionAllowed = minutes >= 9 * 60 && minutes <= 12 * 60 + 35;
+  return { date: values.year + "-" + values.month + "-" + values.day, tradeDate, time, seconds, weekday, dayAllowed, sessionAllowed };
+}
+
+function numeric(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function hEvenToSeconds(value) {
+  const time = Math.trunc(Number(value));
+  if (!Number.isFinite(time) || time < 0) return null;
+  const hours = Math.floor(time / 10000);
+  const minutes = Math.floor((time % 10000) / 100);
+  const seconds = time % 100;
+  if (hours > 23 || minutes > 59 || seconds > 59) return null;
+  return hours * 3600 + minutes * 60 + seconds;
+}
+
+function safeCode(value) {
+  const text = String(value ?? "").trim();
+  return /^\d{5,24}$/.test(text) ? text : null;
+}
+
+async function logRun(env, values) {
+  await env.DB.prepare(
+    "INSERT OR REPLACE INTO monitor_runs (run_id,started_at_ms,tehran_date,tehran_time,status,http_status,source_rows,selected_rows,max_event_time,max_event_date,freshness_seconds,note_code) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
+  ).bind(
+    values.runId,
+    values.startedAt,
+    values.tehranDate,
+    values.tehranTime,
+    values.status,
+    values.httpStatus ?? null,
+    values.sourceRows ?? 0,
+    values.selectedRows ?? 0,
+    values.maxEventTime ?? null,
+    values.maxEventDate ?? null,
+    values.freshnessSeconds ?? null,
+    values.noteCode ?? null
+  ).run();
+}
+
+async function saveSnapshots(env, rows, nowMs) {
+  const slot = Math.floor(nowMs / 60000) * 60000;
+  const statements = rows.map((row) => env.DB.prepare(INSERT_SQL).bind(
+    slot,
+    nowMs,
+    row.eventDate,
+    row.eventTime,
+    row.insCode,
+    row.symbol,
+    row.name,
+    row.flow,
+    row.close,
+    row.last,
+    row.open,
+    row.high,
+    row.low,
+    row.previousClose,
+    row.changePct,
+    row.volume,
+    row.value,
+    row.trades,
+    row.isClosed
+  ));
+  const batchSize = 40;
+  for (let offset = 0; offset < statements.length; offset += batchSize) {
+    await env.DB.batch(statements.slice(offset, offset + batchSize));
+  }
+  return { slot, count: statements.length };
+}
+
+
+async function fetchMarketOverview(clock) {
+  try {
+    const upstream = await fetch("https://cdn.tsetmc.com/api/MarketData/GetMarketOverview/0", {
+      method: "GET",
+      headers: {
+        "user-agent": USER_AGENT,
+        "accept": "application/json,text/plain,*/*",
+        "referer": "https://www.tsetmc.com/"
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!upstream.ok) return null;
+    const payload = await upstream.json();
+    const overview = payload && payload.marketOverview;
+    if (!overview || typeof overview !== "object") return null;
+    const eventDate = Number(overview.marketActivityDEven || overview.lastDataDEven);
+    const eventTime = Number(overview.marketActivityHEven || overview.lastDataHEven);
+    const eventSeconds = hEvenToSeconds(eventTime);
+    if (eventDate !== clock.tradeDate || eventSeconds === null) return null;
+    const ageSeconds = clock.seconds - eventSeconds;
+    if (ageSeconds < -30 || ageSeconds > MAX_DATA_AGE_SECONDS) return null;
+    return {
+      indexValue: numeric(overview.indexLastValue),
+      indexChange: numeric(overview.indexChange),
+      equalWeightedIndexValue: numeric(overview.indexEqualWeightedLastValue),
+      equalWeightedIndexChange: numeric(overview.indexEqualWeightedChange),
+      marketState: String(overview.marketState ?? "").slice(0, 40),
+      marketStateTitle: String(overview.marketStateTitle ?? "").slice(0, 120),
+      eventDate,
+      eventTime,
+      fresh: 1
+    };
+  } catch {
+    // Market overview is supplemental; the breadth context below does not depend on it.
+    return null;
+  }
+}
+
+async function saveMarketContext(env, values) {
+  const slot = Math.floor(values.capturedAtMs / 60000) * 60000;
+  await env.DB.prepare(
+    "INSERT INTO market_context (snapshot_slot_ms,captured_at_ms,trade_date,event_time,source_rows,valid_rows,advancers,decliners,unchanged,advance_ratio,total_traded_value,index_value,index_change,equal_weighted_index_value,equal_weighted_index_change,market_state,market_state_title,overview_event_date,overview_event_time,market_overview_fresh) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(snapshot_slot_ms) DO UPDATE SET captured_at_ms=excluded.captured_at_ms,trade_date=excluded.trade_date,event_time=excluded.event_time,source_rows=excluded.source_rows,valid_rows=excluded.valid_rows,advancers=excluded.advancers,decliners=excluded.decliners,unchanged=excluded.unchanged,advance_ratio=excluded.advance_ratio,total_traded_value=excluded.total_traded_value,index_value=excluded.index_value,index_change=excluded.index_change,equal_weighted_index_value=excluded.equal_weighted_index_value,equal_weighted_index_change=excluded.equal_weighted_index_change,market_state=excluded.market_state,market_state_title=excluded.market_state_title,overview_event_date=excluded.overview_event_date,overview_event_time=excluded.overview_event_time,market_overview_fresh=excluded.market_overview_fresh"
+  ).bind(
+    slot,
+    values.capturedAtMs,
+    values.tradeDate,
+    values.eventTime,
+    values.sourceRows,
+    values.validRows,
+    values.advancers,
+    values.decliners,
+    values.unchanged,
+    values.advanceRatio,
+    values.totalTradedValue,
+    values.overview?.indexValue ?? null,
+    values.overview?.indexChange ?? null,
+    values.overview?.equalWeightedIndexValue ?? null,
+    values.overview?.equalWeightedIndexChange ?? null,
+    values.overview?.marketState ?? null,
+    values.overview?.marketStateTitle ?? null,
+    values.overview?.eventDate ?? null,
+    values.overview?.eventTime ?? null,
+    values.overview?.fresh ?? 0
+  ).run();
+}
+
+async function collectMarketWatch(env, startedAt) {
+  const clock = tehranClock(new Date(startedAt));
+  const runId = String(startedAt);
+  if (!clock.dayAllowed || !clock.sessionAllowed) {
+    await logRun(env, {
+      runId, startedAt, tehranDate: clock.date, tehranTime: clock.time,
+      status: "SKIPPED", noteCode: "OUTSIDE_TEHRAN_EQUITY_SESSION"
+    });
+    return;
+  }
+
+  const params = new URLSearchParams();
+  params.set("market", "0");
+  params.set("industrialGroup", "");
+  for (let index = 0; index < 9; index++) params.set("paperTypes[" + index + "]", String(index + 1));
+  params.set("showTraded", "false");
+  params.set("withBestLimits", "false");
+  params.set("hEven", "0");
+  params.set("RefID", "0");
+
+  let raw = null;
+  let httpStatus = null;
+  let selectedSourceHost = null;
+  let latestObservedDate = 0;
+  let observedCurrentDayRows = 0;
+  let lastFailureCode = "NO_UPSTREAM_RESPONSE";
+  const sourceCandidates = [];
+
+  // The primary CDN can be unreachable from some Worker egress regions.
+  // Try the documented mirror too, then select the response with the strongest
+  // same-session timestamp/row coverage. Do not accept yesterday's quotes.
+  for (const apiUrl of API_URLS) {
+    try {
+      const upstream = await fetch(apiUrl + "?" + params.toString(), {
+        method: "GET",
+        headers: {
+          "user-agent": USER_AGENT,
+          "accept": "application/json,text/plain,*/*",
+          "referer": "https://www.tsetmc.com/"
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, 8000))
+      });
+      httpStatus = upstream.status;
+      if (!upstream.ok) {
+        lastFailureCode = "HTTP_" + String(upstream.status);
+        continue;
+      }
+
+      const payload = await upstream.json();
+      const candidateRows = payload && Array.isArray(payload.marketwatch)
+        ? payload.marketwatch
+        : null;
+      if (!candidateRows) {
+        lastFailureCode = "MARKETWATCH_SCHEMA_MISSING";
+        continue;
+      }
+
+      let currentRows = 0;
+      let maxCurrentEventSeconds = -1;
+      let candidateLatestDate = 0;
+      for (const row of candidateRows) {
+        const eventDate = Number(row?.dEven);
+        if (!Number.isInteger(eventDate) || eventDate < 20100101) continue;
+        if (eventDate > candidateLatestDate) candidateLatestDate = eventDate;
+        const eventSeconds = hEvenToSeconds(row?.hEven);
+        if (eventDate === clock.tradeDate && eventSeconds !== null) {
+          currentRows++;
+          if (eventSeconds > maxCurrentEventSeconds) {
+            maxCurrentEventSeconds = eventSeconds;
+          }
+        }
+      }
+
+      sourceCandidates.push({
+        rows: candidateRows,
+        host: new URL(apiUrl).hostname,
+        httpStatus: upstream.status,
+        currentRows,
+        maxCurrentEventSeconds,
+        latestObservedDate: candidateLatestDate
+      });
+      if (currentRows >= 25) break;
+      lastFailureCode = "NO_CURRENT_SESSION_ROWS_" + String(candidateLatestDate || "NONE");
+    } catch (error) {
+      const errorName = String(error?.name || "ERROR")
+        .replace(/[^A-Z0-9_]/gi, "")
+        .slice(0, 24) || "ERROR";
+      lastFailureCode = "FETCH_" + errorName;
+    }
+  }
+
+  sourceCandidates.sort((a, b) =>
+    (b.currentRows >= 25 ? 1 : 0) - (a.currentRows >= 25 ? 1 : 0) ||
+    b.currentRows - a.currentRows ||
+    b.maxCurrentEventSeconds - a.maxCurrentEventSeconds ||
+    b.rows.length - a.rows.length
+  );
+  const chosenSource = sourceCandidates[0];
+  if (chosenSource) {
+    raw = chosenSource.rows;
+    httpStatus = chosenSource.httpStatus;
+    selectedSourceHost = chosenSource.host;
+    latestObservedDate = chosenSource.latestObservedDate;
+    observedCurrentDayRows = chosenSource.currentRows;
+  } else {
+    await logRun(env, {
+      runId, startedAt, tehranDate: clock.date, tehranTime: clock.time,
+      status: "SOURCE_ERROR", httpStatus,
+      noteCode: ("UPSTREAM_" + lastFailureCode).slice(0, 96)
+    });
+    console.warn(JSON.stringify({
+      event: "market_source_unavailable",
+      tehranDate: clock.date,
+      tehranTime: clock.time,
+      reason: lastFailureCode
+    }));
+    return;
+  }
+
+  if (!raw || raw.length < 50) {
+    await logRun(env, {
+      runId, startedAt, tehranDate: clock.date, tehranTime: clock.time,
+      status: "SCHEMA_ERROR", httpStatus, sourceRows: raw?.length || 0,
+      noteCode: "MARKETWATCH_ROWS_MISSING_OR_TOO_FEW"
+    });
+    return;
+  }
+
+  let maxEventSeconds = -1;
+  let maxEventTime = null;
+  let maxEventDate = null;
+  let sameDayRows = 0;
+  for (const row of raw) {
+    const eventDate = Number(row.dEven);
+    const eventSeconds = hEvenToSeconds(row.hEven);
+    if (eventDate === clock.tradeDate && eventSeconds !== null) {
+      sameDayRows++;
+      if (eventSeconds > maxEventSeconds) {
+        maxEventSeconds = eventSeconds;
+        maxEventTime = Number(row.hEven);
+        maxEventDate = eventDate;
+      }
+    }
+  }
+
+  if (sameDayRows < 25 || maxEventSeconds < 0) {
+    await logRun(env, {
+      runId, startedAt, tehranDate: clock.date, tehranTime: clock.time,
+      status: "STALE_DATA", httpStatus, sourceRows: raw.length,
+      noteCode: ("NO_CURRENT_TEHRAN_DATE_" + String(latestObservedDate || "NONE") +
+        "_ROWS_" + String(observedCurrentDayRows)).slice(0, 96)
+    });
+    return;
+  }
+
+  const ageSeconds = clock.seconds - maxEventSeconds;
+  if (ageSeconds < -30 || ageSeconds > MAX_DATA_AGE_SECONDS) {
+    await logRun(env, {
+      runId, startedAt, tehranDate: clock.date, tehranTime: clock.time,
+      status: "STALE_DATA", httpStatus, sourceRows: raw.length,
+      maxEventTime, maxEventDate, freshnessSeconds: ageSeconds,
+      noteCode: "EVENT_TIME_OUTSIDE_FRESHNESS_WINDOW"
+    });
+    return;
+  }
+
+  const normalised = [];
+  for (const row of raw) {
+    const insCode = safeCode(row.insCode);
+    const symbol = String(row.lVal18AFC ?? "").trim();
+    const last = numeric(row.pDrCotVal);
+    const close = numeric(row.pClosing);
+    const value = numeric(row.qTotCap);
+    const volume = numeric(row.qTotTran5J);
+    const trades = numeric(row.zTotTran);
+    const eventDate = Number(row.dEven);
+    const eventTime = Number(row.hEven);
+    const eventSeconds = hEvenToSeconds(eventTime);
+    const rowAgeSeconds = eventSeconds === null ? null : clock.seconds - eventSeconds;
+    const isClosed = row.iClose === true || Number(row.iClose) === 1;
+    // A fresh market-wide timestamp does not make every instrument fresh.
+    // Reject each instrument with an old or future event time independently.
+    if (!insCode || !symbol || last === null || last <= 0 ||
+        close === null || close <= 0 || eventDate !== clock.tradeDate ||
+        eventSeconds === null || rowAgeSeconds === null ||
+        rowAgeSeconds < -30 || rowAgeSeconds > MAX_DATA_AGE_SECONDS ||
+        isClosed || (value ?? 0) <= 0 || (trades ?? 0) <= 0) continue;
+
+    normalised.push({
+      insCode,
+      symbol,
+      name: String(row.lVal30 ?? "").trim().slice(0, 120),
+      flow: numeric(row.flow),
+      close,
+      last,
+      open: numeric(row.pFirst),
+      high: numeric(row.pMax),
+      low: numeric(row.pMin),
+      previousClose: numeric(row.py),
+      changePct: numeric(row.pcpc),
+      volume,
+      value,
+      trades,
+      eventDate,
+      eventTime,
+      freshnessSeconds: rowAgeSeconds,
+      isClosed: 0
+    });
+  }
+
+  if (normalised.length < 25) {
+    await logRun(env, {
+      runId, startedAt, tehranDate: clock.date, tehranTime: clock.time,
+      status: "INSUFFICIENT_VALID_ROWS", httpStatus, sourceRows: raw.length,
+      selectedRows: normalised.length, maxEventTime, maxEventDate,
+      freshnessSeconds: ageSeconds, noteCode: "FEWER_THAN_25_FRESH_OPEN_TRADEABLE_ROWS"
+    });
+    return;
+  }
+
+  let advancers = 0;
+  let decliners = 0;
+  let unchanged = 0;
+  let totalTradedValue = 0;
+  for (const row of normalised) {
+    totalTradedValue += row.value || 0;
+    const previous = row.previousClose;
+    if (previous === null || previous <= 0) continue;
+    if (row.last > previous) advancers++;
+    else if (row.last < previous) decliners++;
+    else unchanged++;
+  }
+  const breadthCount = advancers + decliners + unchanged;
+  const overview = await fetchMarketOverview(clock);
+  await saveMarketContext(env, {
+    capturedAtMs: startedAt,
+    tradeDate: clock.tradeDate,
+    eventTime: maxEventTime,
+    sourceRows: raw.length,
+    validRows: normalised.length,
+    advancers,
+    decliners,
+    unchanged,
+    advanceRatio: breadthCount > 0 ? advancers / breadthCount : 0,
+    totalTradedValue,
+    overview
+  });
+
+  normalised.sort((a, b) => (b.value || 0) - (a.value || 0));
+  const selected = normalised.slice(0, MAX_SYMBOLS);
+  const saved = await saveSnapshots(env, selected, startedAt);
+
+  // Retain a rolling 14-calendar-day history; run cleanup once per hour.
+  if (clock.time.slice(3, 5) === "00") {
+    await cleanup(env);
+  }
+
+  await logRun(env, {
+    runId, startedAt, tehranDate: clock.date, tehranTime: clock.time,
+    status: "OK", httpStatus, sourceRows: raw.length,
+    selectedRows: saved.count, maxEventTime, maxEventDate,
+    freshnessSeconds: ageSeconds,
+    noteCode: ("CURRENT_SESSION_DATA_STORED_" + (selectedSourceHost || "UNKNOWN")).slice(0, 96)
+  });
+
+  console.info(JSON.stringify({
+    event: "market_snapshot_saved",
+    tehranDate: clock.date,
+    tehranTime: clock.time,
+    sourceRows: raw.length,
+    validRows: normalised.length,
+    storedRows: saved.count,
+    freshnessSeconds: ageSeconds
+  }));
+}
+
+async function cleanup(env) {
+  const cutoff = Date.now() - RETENTION_DAYS * 86400000;
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM market_snapshots WHERE captured_at_ms < ?").bind(cutoff),
+    env.DB.prepare("DELETE FROM market_context WHERE captured_at_ms < ?").bind(cutoff),
+    env.DB.prepare("DELETE FROM monitor_runs WHERE started_at_ms < ?").bind(cutoff),
+    env.DB.prepare("DELETE FROM risk_events WHERE event_at_ms < ?").bind(cutoff)
+  ]);
+}
+
+export default {
+  async scheduled(controller, env, ctx) {
+    const startedAt = Date.now();
+    if (controller.cron === "0 10 * * sat") {
+      ctx.waitUntil(cleanup(env));
+      return;
+    }
+    ctx.waitUntil(collectMarketWatch(env, startedAt));
+  },
+
+  async fetch(request, env) {
+    if (request.method === "OPTIONS") return response({}, 204);
+
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    if (path === "/refresh") {
+      if (request.method !== "POST") return response({error: "METHOD_NOT_ALLOWED"}, 405);
+      const startedAt = Date.now();
+      const clock = tehranClock(new Date(startedAt));
+      if (!clock.dayAllowed || !clock.sessionAllowed) {
+        return response({accepted: false, code: "OUTSIDE_TEHRAN_EQUITY_SESSION", live_orders_enabled: false}, 409);
+      }
+      const lock = await env.DB.prepare(
+        "UPDATE refresh_state SET last_started_ms=? WHERE id=1 AND last_started_ms<=?"
+      ).bind(startedAt, startedAt - 55000).run();
+      if (Number(lock?.meta?.changes || 0) !== 1) {
+        return response({accepted: false, code: "RATE_LIMITED", live_orders_enabled: false}, 429);
+      }
+      await collectMarketWatch(env, startedAt);
+      const run = await env.DB.prepare(
+        "SELECT status,source_rows,selected_rows,max_event_time,max_event_date,freshness_seconds,note_code FROM monitor_runs WHERE run_id=?"
+      ).bind(String(startedAt)).first();
+      return response({accepted: true, run: run || null, live_orders_enabled: false});
+    }
+
+    if (request.method !== "GET") return response({error: "METHOD_NOT_ALLOWED"}, 405);
+    if (path === "/health") {
+      const [run, snapshot, count] = await Promise.all([
+        env.DB.prepare("SELECT started_at_ms,tehran_date,tehran_time,status,source_rows,selected_rows,max_event_time,max_event_date,freshness_seconds,note_code FROM monitor_runs ORDER BY started_at_ms DESC LIMIT 1").first(),
+        env.DB.prepare("SELECT MAX(captured_at_ms) AS captured_at_ms FROM market_snapshots").first(),
+        // Count only the most recent minute, not the entire rolling history.
+        // This keeps the 60-second health poll well within D1 Free read quotas.
+        env.DB.prepare("SELECT COUNT(*) AS rows FROM market_snapshots WHERE snapshot_slot_ms=(SELECT MAX(snapshot_slot_ms) FROM market_snapshots)").first()
+      ]);
+      return response({
+        service: "mofid-equity-shadow",
+        mode: "market-data-and-paper-research-only",
+        live_orders_enabled: false,
+        last_run: run || null,
+        latest_snapshot_ms: snapshot?.captured_at_ms ?? null,
+        latest_snapshot_rows: count?.rows ?? 0
+      });
+    }
+
+    if (path === "/latest") {
+      const requested = Math.max(1, Math.min(500, Number(url.searchParams.get("limit")) || 100));
+      const rows = await env.DB.prepare(
+        "SELECT snapshot_slot_ms,captured_at_ms,trade_date,event_time,ins_code,symbol,instrument_name,flow,close_price,last_price,open_price,high_price,low_price,previous_close,change_pct,traded_volume,traded_value,trade_count,is_closed FROM market_snapshots WHERE snapshot_slot_ms=(SELECT MAX(snapshot_slot_ms) FROM market_snapshots) ORDER BY traded_value DESC LIMIT ?"
+      ).bind(requested).all();
+      return response({rows: rows.results || []});
+    }
+
+    if (path === "/context") {
+      const row = await env.DB.prepare(
+        "SELECT snapshot_slot_ms,captured_at_ms,trade_date,event_time,source_rows,valid_rows,advancers,decliners,unchanged,advance_ratio,total_traded_value,index_value,index_change,equal_weighted_index_value,equal_weighted_index_change,market_state,market_state_title,overview_event_date,overview_event_time,market_overview_fresh FROM market_context ORDER BY snapshot_slot_ms DESC LIMIT 1"
+      ).first();
+      return response({context: row || null});
+    }
+
+    if (path === "/context-history") {
+      const requested = Math.max(1, Math.min(5000, Number(url.searchParams.get("limit")) || 500));
+      const rows = await env.DB.prepare(
+        "SELECT snapshot_slot_ms,captured_at_ms,trade_date,event_time,source_rows,valid_rows,advancers,decliners,unchanged,advance_ratio,total_traded_value,index_value,index_change,equal_weighted_index_value,equal_weighted_index_change,market_state,overview_event_date,overview_event_time,market_overview_fresh FROM market_context ORDER BY snapshot_slot_ms DESC LIMIT ?"
+      ).bind(requested).all();
+      return response({rows: rows.results || []});
+    }
+
+    if (path === "/history") {
+      const code = url.searchParams.get("ins_code") || "";
+      if (!/^\d{5,24}$/.test(code)) return response({error: "INVALID_INSTRUMENT_CODE"}, 400);
+      const requested = Math.max(1, Math.min(5000, Number(url.searchParams.get("limit")) || 500));
+      const rows = await env.DB.prepare(
+        "SELECT snapshot_slot_ms,captured_at_ms,trade_date,event_time,ins_code,symbol,close_price,last_price,open_price,high_price,low_price,previous_close,change_pct,traded_volume,traded_value,trade_count FROM market_snapshots WHERE ins_code=? ORDER BY snapshot_slot_ms DESC LIMIT ?"
+      ).bind(code, requested).all();
+      return response({rows: rows.results || []});
+    }
+
+    return response({error: "NOT_FOUND"}, 404);
+  }
+};
