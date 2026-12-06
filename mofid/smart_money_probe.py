@@ -24,11 +24,13 @@ def main() -> int:
             now=now,
             max_age_seconds=240,
         )
-        report = build_market_flow_report(
-            market.get("rows", []),
-            client_types.get("rows", []),
-            freshness=freshness,
-        )
+        report = None
+        if freshness.get("status") == "FRESH":
+            report = build_market_flow_report(
+                market.get("rows", []),
+                client_types.get("rows", []),
+                freshness=freshness,
+            )
     except MarketDataUnavailable as exc:
         print("RESULT=SMART_MONEY_SOURCE_UNAVAILABLE")
         print(f"DETAIL={type(exc).__name__}")
@@ -51,19 +53,28 @@ def main() -> int:
             "accumulation_watch": values.get("accumulation_watch", 0),
             "distribution_warning": values.get("distribution_warning", 0),
         }
-        for asset_class, values in report.get("asset_flows", {}).items()
+        for asset_class, values in (report.get("asset_flows", {}).items() if report else [])
     }
     print("RESULT=SMART_MONEY_DATA_OK")
-    print(f"MARKET_ROWS={report.get('market_rows', 0)}")
-    print(f"FLOW_ROWS={report.get('flow_rows', 0)}")
-    print(f"MATCHED_ROWS={report.get('matched_rows', 0)}")
-    print(f"ELIGIBLE_INSTRUMENTS={report.get('eligible_instruments', 0)}")
-    print(f"ACCUMULATION_WATCH={report.get('accumulation_count', 0)}")
-    print(f"DISTRIBUTION_WARNING={report.get('distribution_count', 0)}")
+    print(f"MARKET_ROWS={market.get('row_count', 0)}")
+    print(f"FLOW_ROWS={client_types.get('row_count', 0)}")
+    if report:
+        print(f"MATCHED_ROWS={report.get('matched_rows', 0)}")
+        print(f"ELIGIBLE_INSTRUMENTS={report.get('eligible_instruments', 0)}")
+        print(f"ACCUMULATION_WATCH={report.get('accumulation_count', 0)}")
+        print(f"DISTRIBUTION_WARNING={report.get('distribution_count', 0)}")
+    else:
+        print("MATCHED_ROWS=NOT_EVALUATED_STALE")
+        print("ELIGIBLE_INSTRUMENTS=NOT_EVALUATED_STALE")
+        print("ACCUMULATION_WATCH=NOT_EVALUATED_STALE")
+        print("DISTRIBUTION_WARNING=NOT_EVALUATED_STALE")
     print(f"FRESHNESS_STATUS={freshness.get('status')}")
     print(f"LATEST_EVENT_TIME={freshness.get('latest_event_time')}")
     print(f"EVENT_AGE_SECONDS={freshness.get('age_seconds')}")
-    print(f"FLOW_VALUE_METHOD={report.get('flow_value_method')}")
+    print(
+        "FLOW_VALUE_METHOD="
+        + (report.get("flow_value_method") if report else "NOT_EVALUATED_STALE")
+    )
     print("ASSET_FLOW_SUMMARY_JSON=" + json.dumps(asset_summary, ensure_ascii=False, separators=(",", ":")))
     print("RAW_MARKET_ROWS_LOGGED=false")
     print("RAW_FLOW_ROWS_LOGGED=false")
