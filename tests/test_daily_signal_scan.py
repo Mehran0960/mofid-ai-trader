@@ -1,7 +1,7 @@
 import math
 import unittest
 
-from mofid.daily_signal_scan import scan_candidates
+from mofid.daily_signal_scan import resolve_market_session_date, scan_candidates
 from mofid.observations import SampledBar
 from mofid.strategy import Candle, STRATEGY_NAMES
 
@@ -48,6 +48,36 @@ class DailySignalScanTests(unittest.TestCase):
         self.assertLess(candidate["entry_min"], candidate["last_close"])
         self.assertGreater(candidate["entry_max"], candidate["last_close"])
         self.assertGreater(candidate["target_net_pct"], 0)
+
+    def test_requested_session_requires_five_daily_history_symbols(self):
+        histories = {
+            f"S{i}": breakout_history(symbol=f"S{i}", latest_date=20261206)
+            for i in range(5)
+        }
+        self.assertEqual(
+            resolve_market_session_date(histories, 20261206),
+            (20261206, "REQUESTED_MARKET_DATE_CONFIRMED"),
+        )
+
+    def test_preopen_request_falls_back_to_latest_shared_history_date(self):
+        histories = {
+            f"S{i}": breakout_history(symbol=f"S{i}", latest_date=20261205)
+            for i in range(5)
+        }
+        self.assertEqual(
+            resolve_market_session_date(histories, 20261206),
+            (20261205, "FALLBACK_TO_LATEST_SHARED_DAILY_HISTORY"),
+        )
+
+    def test_insufficient_shared_history_does_not_invent_a_session(self):
+        histories = {
+            f"S{i}": breakout_history(symbol=f"S{i}", latest_date=20261205)
+            for i in range(4)
+        }
+        self.assertEqual(
+            resolve_market_session_date(histories, 20261206),
+            (None, "NO_SHARED_DAILY_HISTORY_DATE"),
+        )
 
     def test_bear_regime_blocks_long_candidates(self):
         candidates = scan_candidates(

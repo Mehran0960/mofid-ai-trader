@@ -289,6 +289,41 @@ def scan_candidates(
     )
 
 
+def resolve_market_session_date(
+    histories: Mapping[str, list],
+    requested_market_date: int,
+    *,
+    min_symbols: int = MIN_SYMBOLS,
+) -> tuple[int | None, str]:
+    """Accept only a date supported by a minimum cross-section of daily bars.
+
+    If the latest market-watch snapshot has no corresponding completed daily
+    bars (pre-open, holiday, stale quote), fall back to the latest shared
+    historical session at or before that date. Never invent a trading date.
+    """
+    counts: dict[int, int] = {}
+    for bars in histories.values():
+        dates = {
+            int(bar.trade_date)
+            for bar in bars
+            if int(bar.trade_date) <= int(requested_market_date)
+        }
+        if not dates:
+            continue
+        latest_date = max(dates)
+        counts[latest_date] = counts.get(latest_date, 0) + 1
+
+    if counts.get(int(requested_market_date), 0) >= min_symbols:
+        return int(requested_market_date), "REQUESTED_MARKET_DATE_CONFIRMED"
+    eligible = [
+        date for date, count in counts.items()
+        if count >= min_symbols and date <= int(requested_market_date)
+    ]
+    if not eligible:
+        return None, "NO_SHARED_DAILY_HISTORY_DATE"
+    return max(eligible), "FALLBACK_TO_LATEST_SHARED_DAILY_HISTORY"
+
+
 def main() -> int:
     generated_at = datetime.now(TEHRAN).isoformat(timespec="seconds")
     starting_cash = int(os.environ.get("PAPER_STARTING_CASH_RIAL", "100000000"))
@@ -366,6 +401,43 @@ def main() -> int:
             elif len(bars) >= MIN_HISTORY_BARS:
                 histories[key] = bars
 
+    requested_market_date = market_date
+    effective_market_date, market_date_source = resolve_market_session_date(
+        histories,
+        requested_market_date,
+        min_symbols=MIN_SYMBOLS,
+    )
+    if effective_market_date is None:
+        print("RESULT=INSUFFICIENT_CURRENT_DAILY_HISTORY")
+        print(f"REQUESTED_MARKET_DATE={requested_market_date}")
+        print(f"SYMBOLS_WITH_HISTORY={len(histories)}")
+        print("LIVE_ORDERS_ENABLED=false")
+        return 0
+
+    market_date = effective_market_date
+    today_date = int(datetime.now(TEHRAN).strftime("%Y%m%d"))
+    age_days = (
+        datetime.strptime(str(today_date), "%Y%m%d").date()
+        - datetime.strptime(str(market_date), "%Y%m%d").date()
+    ).days
+    if age_days < 0 or age_days > 5:
+        print("RESULT=STALE_OR_FUTURE_DAILY_HISTORY")
+        print(f"MARKET_DATE={market_date}")
+        print(f"AGE_DAYS={age_days}")
+        print("LIVE_ORDERS_ENABLED=false")
+        return 0
+
+    # Re-evaluate the regime against the actual date confirmed by the daily
+    # histories; a quote snapshot from another date must not authorize entries.
+    context = context_payload.get("context") if isinstance(context_payload, dict) else None
+    if not isinstance(context, dict) or int(context.get("trade_date") or 0) != market_date:
+        regime_label = "UNKNOWN"
+        regime_reason = "NO_SAME_SESSION_MARKET_CONTEXT"
+    else:
+        regime = classify_market_context(context)
+        regime_label = regime.label
+        regime_reason = regime.reason
+
     candidates = scan_candidates(
         histories,
         market_date=market_date,
@@ -413,6 +485,7 @@ def main() -> int:
         "# Mofid next-session opportunity scan",
         f"- Generated (Tehran): **{generated_at}**",
         f"- Market session: **{market_date}**",
+        f"- Confirmed session source: **{market_date_source}** (requested date: {requested_market_date})",
         f"- Universe source: **{universe_source}**",
         f"- Instruments selected: **{len(selected)}**",
         f"- Instruments with >= {MIN_HISTORY_BARS} daily bars: **{len(histories)}**",
@@ -489,6 +562,8 @@ def main() -> int:
     payload = {
         "generated_at_tehran": generated_at,
         "market_date": market_date,
+        "requested_market_date": requested_market_date,
+        "market_date_source": market_date_source,
         "universe_source": universe_source,
         "selected_symbols": len(selected),
         "symbols_with_history": len(histories),
