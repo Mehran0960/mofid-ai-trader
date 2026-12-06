@@ -28,6 +28,19 @@ GOLD_WORDS = ("طلا", "سکه", "شمش", "نقره", "زر", "عیار", "م�
 FIXED_INCOME_WORDS = ("درآمد ثابت", "خزانه", "اخزا", "اراد", "مرابحه", "اوراق", "گنجینه")
 MIN_TURNOVER_RIAL = 1_000_000_000
 
+# Current-day ClientType requests are made for a turnover-weighted cross-section,
+# rather than for every instrument. Every class receives its own budget so
+# equities cannot crowd out gold, fixed-income, commodity or energy markets.
+FLOW_SAMPLE_LIMITS = {
+    "equity": 60,
+    "gold_fund": 15,
+    "fixed_income": 10,
+    "fixed_income_fund": 10,
+    "fund_other": 5,
+    "commodity": 5,
+    "energy": 5,
+}
+
 
 def _num(row: Mapping[str, object], *keys: str, default: float | None = None) -> float | None:
     for key in keys:
@@ -113,6 +126,115 @@ def market_watch_freshness(
         "status": status,
         "latest_event_time": f"{hour:02d}:{minute:02d}:{second:02d}",
         "age_seconds": age,
+    }
+
+
+
+def select_flow_universe(
+    market_rows: Sequence[Mapping[str, object]],
+    *,
+    now: datetime | None = None,
+    max_age_seconds: int = 240,
+    limits: Mapping[str, int] | None = None,
+) -> dict:
+    """Select a fresh, turnover-weighted cross-section across asset classes.
+
+    The market-watch feed is market-wide. Current-day legal/real flow snapshots
+    are then fetched only for this representative sample. Selection is
+    stratified by asset class and coverage is measured against all fresh,
+    eligible turnover in each class.
+    """
+    current = now or datetime.now(TEHRAN)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=TEHRAN)
+    else:
+        current = current.astimezone(TEHRAN)
+
+    budgets = dict(limits or FLOW_SAMPLE_LIMITS)
+    if any(not isinstance(value, int) or value < 0 for value in budgets.values()):
+        raise ValueError("flow sample limits must be non-negative integers")
+
+    current_date = int(current.strftime("%Y%m%d"))
+    current_seconds = current.hour * 3600 + current.minute * 60 + current.second
+    by_class: dict[str, list[tuple[float, Mapping[str, object]]]] = defaultdict(list)
+    totals: dict[str, dict[str, float]] = defaultdict(lambda: {
+        "eligible_instruments": 0,
+        "eligible_turnover_rial": 0.0,
+    })
+    seen: set[str] = set()
+
+    for row in market_rows:
+        if not isinstance(row, Mapping):
+            continue
+        code = str(row.get("insCode") or row.get("ins_code") or "").strip()
+        if not code or code in seen:
+            continue
+        seen.add(code)
+
+        event_time = _int(row, "hEven", "last_update")
+        if event_time <= 0:
+            continue
+        hhmmss = f"{event_time:06d}"
+        hour, minute, second = int(hhmmss[:2]), int(hhmmss[2:4]), int(hhmmss[4:6])
+        if hour > 23 or minute > 59 or second > 59:
+            continue
+        event_seconds = hour * 3600 + minute * 60 + second
+        age = current_seconds - event_seconds
+        if age < -60:
+            age += 24 * 3600
+        elif age > 12 * 3600:
+            age -= 24 * 3600
+        if age < -60 or age > max_age_seconds:
+            continue
+
+        event_date = _int(row, "dEven", "trade_date", default=0)
+        if event_date not in (0, current_date):
+            continue
+
+        asset_class = _asset_class(row)
+        if asset_class is None:
+            continue
+        turnover = _num(row, "qtc", "value", "traded_value", default=0.0) or 0.0
+        volume = _num(row, "qtj", "volume", "traded_volume", default=0.0) or 0.0
+        last = _num(row, "pdv", "last", "last_price")
+        if turnover < MIN_TURNOVER_RIAL or volume <= 0 or last is None or last <= 0:
+            continue
+
+        by_class[asset_class].append((turnover, row))
+        totals[asset_class]["eligible_instruments"] += 1
+        totals[asset_class]["eligible_turnover_rial"] += turnover
+
+    selected: list[Mapping[str, object]] = []
+    coverage: dict[str, dict] = {}
+    for asset_class, candidates in by_class.items():
+        candidates.sort(key=lambda pair: pair[0], reverse=True)
+        budget = budgets.get(asset_class, 0)
+        chosen = candidates[:budget]
+        selected.extend(row for _, row in chosen)
+        selected_turnover = sum(turnover for turnover, _ in chosen)
+        eligible_turnover = totals[asset_class]["eligible_turnover_rial"]
+        coverage[asset_class] = {
+            "eligible_instruments": int(totals[asset_class]["eligible_instruments"]),
+            "eligible_turnover_rial": round(eligible_turnover),
+            "selected_instruments": len(chosen),
+            "selected_turnover_rial": round(selected_turnover),
+            "selected_turnover_coverage_pct": round(
+                selected_turnover / eligible_turnover * 100.0, 1
+            ) if eligible_turnover > 0 else 0.0,
+        }
+
+    selected.sort(
+        key=lambda row: (
+            str(_asset_class(row) or ""),
+            -(_num(row, "qtc", "value", "traded_value", default=0.0) or 0.0),
+        )
+    )
+    return {
+        "rows": list(selected),
+        "selected_count": len(selected),
+        "eligible_count": sum(int(item["eligible_instruments"]) for item in totals.values()),
+        "coverage": coverage,
+        "max_age_seconds": max_age_seconds,
     }
 
 
@@ -326,6 +448,7 @@ def build_market_flow_report(
     *,
     freshness: Mapping[str, object] | None = None,
     min_turnover_rial: int = MIN_TURNOVER_RIAL,
+    market_coverage: Mapping[str, Mapping[str, object]] | None = None,
 ) -> dict:
     """Join the two TSETMC bulk feeds, rank flow signals, and aggregate capital rotation."""
     flow_by_code = {
@@ -360,6 +483,8 @@ def build_market_flow_report(
             "legal_net_value_rial_estimate": 0.0,
             "accumulation_watch": 0,
             "distribution_warning": 0,
+            "positive_real_flow": 0,
+            "negative_real_flow": 0,
             "positive_legal_flow": 0,
             "negative_legal_flow": 0,
         })
@@ -369,16 +494,73 @@ def build_market_flow_report(
         group["legal_net_value_rial_estimate"] += item["legal_net_value_rial"]
         group["accumulation_watch"] += int(item["signal_state"] == "ACCUMULATION_WATCH")
         group["distribution_warning"] += int(item["signal_state"] == "DISTRIBUTION_WARNING")
+        group["positive_real_flow"] += int(item["real_net_volume"] > 0)
+        group["negative_real_flow"] += int(item["real_net_volume"] < 0)
         group["positive_legal_flow"] += int(item["legal_net_volume"] > 0)
         group["negative_legal_flow"] += int(item["legal_net_volume"] < 0)
 
-    for group in asset_flows.values():
+    for asset_class, group in asset_flows.items():
         for key in (
             "turnover_rial",
             "real_net_value_rial_estimate",
             "legal_net_value_rial_estimate",
         ):
             group[key] = round(group[key])
+
+        turnover = float(group["turnover_rial"])
+        real_net = float(group["real_net_value_rial_estimate"])
+        legal_net = float(group["legal_net_value_rial_estimate"])
+        combined_net = real_net + legal_net
+        count = int(group["instruments"])
+        coverage_meta = (market_coverage or {}).get(asset_class, {})
+        eligible_turnover = float(coverage_meta.get("eligible_turnover_rial") or 0)
+        group["eligible_instruments"] = int(
+            coverage_meta.get("eligible_instruments") or count
+        )
+        group["market_eligible_turnover_rial"] = round(eligible_turnover)
+        group["market_turnover_coverage_pct"] = round(
+            turnover / eligible_turnover * 100.0, 1
+        ) if eligible_turnover > 0 else 100.0
+        group["combined_net_flow_rial_estimate"] = round(combined_net)
+        group["real_net_flow_turnover_pct"] = round(
+            real_net / turnover * 100.0, 3
+        ) if turnover > 0 else 0.0
+        group["legal_net_flow_turnover_pct"] = round(
+            legal_net / turnover * 100.0, 3
+        ) if turnover > 0 else 0.0
+        group["combined_net_flow_turnover_pct"] = round(
+            combined_net / turnover * 100.0, 3
+        ) if turnover > 0 else 0.0
+        group["positive_real_flow_share_pct"] = round(
+            group["positive_real_flow"] / count * 100.0, 1
+        ) if count > 0 else 0.0
+        group["positive_legal_flow_share_pct"] = round(
+            group["positive_legal_flow"] / count * 100.0, 1
+        ) if count > 0 else 0.0
+        group["negative_legal_flow_share_pct"] = round(
+            group["negative_legal_flow"] / count * 100.0, 1
+        ) if count > 0 else 0.0
+        group["legal_flow_direction"] = (
+            "LEGAL_INFLOW" if legal_net > 0
+            else "LEGAL_OUTFLOW" if legal_net < 0
+            else "LEGAL_NEUTRAL"
+        )
+
+        net_pct = float(group["combined_net_flow_turnover_pct"])
+        legal_pct = float(group["legal_net_flow_turnover_pct"])
+        positive_legal = float(group["positive_legal_flow_share_pct"])
+        negative_legal = float(group["negative_legal_flow_share_pct"])
+        if count < 3 or group["market_turnover_coverage_pct"] < 40.0:
+            direction = "INSUFFICIENT_COVERAGE"
+        elif net_pct >= 0.75 and legal_pct >= 0.15 and positive_legal >= 50.0:
+            direction = "INFLOW"
+        elif net_pct <= -0.75 and legal_pct <= -0.15 and negative_legal >= 50.0:
+            direction = "OUTFLOW"
+        elif abs(net_pct) >= 1.0 or abs(legal_pct) >= 1.0:
+            direction = "MIXED"
+        else:
+            direction = "NEUTRAL"
+        group["flow_direction"] = direction
 
     accumulation = sorted(
         (item for item in observations if item["signal_state"] == "ACCUMULATION_WATCH"),
@@ -389,11 +571,15 @@ def build_market_flow_report(
         key=lambda item: (item["smart_money_score"], item["legal_flow_turnover_pct"], -item["turnover_rial"]),
     )
     return {
-        "source": "TSETMC market-watch + ClientTypeAll",
+        "source": "TSETMC market-watch + per-instrument current-day ClientType",
         "freshness": dict(freshness or {}),
         "market_rows": len(market_rows),
         "flow_rows": len(flow_rows),
         "matched_rows": matched_rows,
+        "flow_join_coverage_pct": round(
+            matched_rows / len(market_rows) * 100.0, 1
+        ) if market_rows else 0.0,
+        "market_coverage": dict(market_coverage or {}),
         "eligible_instruments": len(observations),
         "accumulation_count": len(accumulation),
         "distribution_count": len(distribution),
@@ -464,3 +650,171 @@ class SmartMoneyTracker:
             )
         )
         return confirmed
+
+
+class CapitalRotationTracker:
+    """Track persistent market-wide liquidity rotation by asset class.
+
+    Only fresh, adequately covered class aggregates advance the tracker.
+    Legal flow is treated as an institutional proxy, not proof of a named
+    fund or investor's activity.
+    """
+
+    def __init__(self, *, history_size: int = 3, min_confirmations: int = 2) -> None:
+        if history_size < 2 or not 1 <= min_confirmations <= history_size:
+            raise ValueError("invalid capital rotation persistence settings")
+        self.history_size = history_size
+        self.min_confirmations = min_confirmations
+        self._states: dict[str, deque[str]] = defaultdict(
+            lambda: deque(maxlen=history_size)
+        )
+
+    def reset(self) -> None:
+        self._states.clear()
+
+    def observe(self, report: Mapping[str, object]) -> dict:
+        freshness = report.get("freshness")
+        if not isinstance(freshness, Mapping) or freshness.get("status") != "FRESH":
+            self.reset()
+            return {
+                "status": "BLOCKED_STALE_OR_UNVERIFIED_DATA",
+                "market_flow_state": "UNAVAILABLE",
+                "asset_rotation": [],
+                "leading_sustained_inflow_class": None,
+                "leading_sustained_outflow_class": None,
+            }
+
+        groups = report.get("asset_flows")
+        if not isinstance(groups, Mapping):
+            self.reset()
+            return {
+                "status": "BLOCKED_MISSING_ASSET_FLOWS",
+                "market_flow_state": "UNAVAILABLE",
+                "asset_rotation": [],
+                "leading_sustained_inflow_class": None,
+                "leading_sustained_outflow_class": None,
+            }
+
+        rotation: list[dict] = []
+        current_classes = set()
+        for asset_class, source in groups.items():
+            if not isinstance(source, Mapping):
+                continue
+            key = str(asset_class)
+            direction = str(source.get("flow_direction") or "INSUFFICIENT_COVERAGE")
+            if direction == "INSUFFICIENT_COVERAGE":
+                self._states.pop(key, None)
+                rotation.append({
+                    "asset_class": key,
+                    "flow_direction": direction,
+                    "sustained_state": "UNCONFIRMED",
+                    "instruments": int(source.get("instruments") or 0),
+                    "market_turnover_coverage_pct": float(
+                        source.get("market_turnover_coverage_pct") or 0.0
+                    ),
+                })
+                continue
+
+            current_classes.add(key)
+            history = self._states[key]
+            history.append(direction)
+            inflow_hits = sum(value == "INFLOW" for value in history)
+            outflow_hits = sum(value == "OUTFLOW" for value in history)
+            sustained_state = "UNCONFIRMED"
+            if inflow_hits >= self.min_confirmations:
+                sustained_state = "SUSTAINED_INFLOW"
+            elif outflow_hits >= self.min_confirmations:
+                sustained_state = "SUSTAINED_OUTFLOW"
+
+            rotation.append({
+                "asset_class": key,
+                "flow_direction": direction,
+                "legal_flow_direction": source.get("legal_flow_direction"),
+                "sustained_state": sustained_state,
+                "instruments": int(source.get("instruments") or 0),
+                "eligible_instruments": int(source.get("eligible_instruments") or 0),
+                "market_turnover_coverage_pct": float(
+                    source.get("market_turnover_coverage_pct") or 0.0
+                ),
+                "turnover_rial": int(source.get("turnover_rial") or 0),
+                "real_net_flow_rial_estimate": int(
+                    source.get("real_net_value_rial_estimate") or 0
+                ),
+                "legal_net_flow_rial_estimate": int(
+                    source.get("legal_net_value_rial_estimate") or 0
+                ),
+                "combined_net_flow_rial_estimate": int(
+                    source.get("combined_net_flow_rial_estimate") or 0
+                ),
+                "real_net_flow_turnover_pct": float(
+                    source.get("real_net_flow_turnover_pct") or 0.0
+                ),
+                "legal_net_flow_turnover_pct": float(
+                    source.get("legal_net_flow_turnover_pct") or 0.0
+                ),
+                "combined_net_flow_turnover_pct": float(
+                    source.get("combined_net_flow_turnover_pct") or 0.0
+                ),
+                "positive_legal_flow_share_pct": float(
+                    source.get("positive_legal_flow_share_pct") or 0.0
+                ),
+            })
+
+        for key in list(self._states):
+            if key not in current_classes and key not in groups:
+                self._states.pop(key, None)
+
+        inflows = sorted(
+            (item for item in rotation if item["flow_direction"] == "INFLOW"),
+            key=lambda item: (
+                item["sustained_state"] != "SUSTAINED_INFLOW",
+                -item["combined_net_flow_rial_estimate"],
+                -item["combined_net_flow_turnover_pct"],
+            ),
+        )
+        outflows = sorted(
+            (item for item in rotation if item["flow_direction"] == "OUTFLOW"),
+            key=lambda item: (
+                item["sustained_state"] != "SUSTAINED_OUTFLOW",
+                item["combined_net_flow_rial_estimate"],
+                item["combined_net_flow_turnover_pct"],
+            ),
+        )
+        sustained_in = sum(
+            item["sustained_state"] == "SUSTAINED_INFLOW" for item in rotation
+        )
+        sustained_out = sum(
+            item["sustained_state"] == "SUSTAINED_OUTFLOW" for item in rotation
+        )
+        if sustained_in > sustained_out and sustained_in >= 2:
+            market_flow_state = "CAPITAL_INFLOW_DOMINANT"
+        elif sustained_out > sustained_in and sustained_out >= 2:
+            market_flow_state = "CAPITAL_OUTFLOW_DOMINANT"
+        else:
+            market_flow_state = "MIXED_OR_UNCONFIRMED"
+
+        rotation.sort(
+            key=lambda item: (
+                item.get("flow_direction") == "INSUFFICIENT_COVERAGE",
+                -abs(item.get("combined_net_flow_rial_estimate", 0)),
+            )
+        )
+        return {
+            "status": "OK",
+            "market_flow_state": market_flow_state,
+            "asset_rotation": rotation,
+            "leading_sustained_inflow_class": (
+                next((item["asset_class"] for item in inflows
+                      if item["sustained_state"] == "SUSTAINED_INFLOW"), None)
+            ),
+            "leading_sustained_outflow_class": (
+                next((item["asset_class"] for item in outflows
+                      if item["sustained_state"] == "SUSTAINED_OUTFLOW"), None)
+            ),
+            "leading_current_inflow_class": inflows[0]["asset_class"] if inflows else None,
+            "leading_current_outflow_class": outflows[0]["asset_class"] if outflows else None,
+            "sustained_inflow_classes": sustained_in,
+            "sustained_outflow_classes": sustained_out,
+            "snapshots_required": self.min_confirmations,
+            "snapshots_in_window": self.history_size,
+        }
