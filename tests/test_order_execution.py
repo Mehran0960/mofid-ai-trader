@@ -220,7 +220,14 @@ class OrderExecutionTests(unittest.TestCase):
         # A clearly cancelled order must not block a new one.
         ctx = ExistingOrderContext(3)
         gateway = EasyTraderOrderGateway(ctx, "t" * 100, live_enabled=True)
-        ctx.get = lambda *args, **kwargs: Resp({"orders": [{"id":"OLD","symbolIsin":"IR0TEST00001","side":0,"orderState":3}]})
+        reads = {"count": 0}
+        def cancelled_then_new(*args, **kwargs):
+            reads["count"] += 1
+            old = {"id":"OLD","symbolIsin":"IR0TEST00001","side":0,"orderState":3}
+            if reads["count"] == 1:
+                return Resp({"orders": [old]})
+            return Resp({"orders": [old, {"id":"NEW","symbolIsin":"IR0TEST00001","side":0,"orderState":6}]})
+        ctx.get = cancelled_then_new
         result = gateway.submit(draft(), dec, now=NOW, dry_run=False)
         self.assertEqual(result["status"], "BROKER_ORDER_CONFIRMED")
         self.assertEqual(ctx.posts, 1)
