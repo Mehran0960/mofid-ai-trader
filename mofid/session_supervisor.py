@@ -25,6 +25,7 @@ from .market_sessions import classify_instrument, in_runner_window, market_state
 from .live_opportunities import LiveOpportunityEngine
 from .market_data import MarketDataUnavailable, fetch_client_type_all, fetch_market_watch
 from .smart_money import SmartMoneyTracker, build_market_flow_report, market_watch_freshness
+from .account_snapshot import collect_portfolio_structure
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 APP_URL = "https://d.easytrader.ir/"
@@ -246,6 +247,85 @@ def fetch_easytrader_quote_batch(
         return {"status": "QUOTES_" + type(exc).__name__, "quote_rows": 0, "top_movers": [], "observations": []}
 
 
+
+
+
+def fetch_private_account_state(context, bearer_token: str) -> dict:
+    """Read cash, broker holdings and open orders into process memory only.
+
+    The holding quantity field 'asset' is retained for comparison with the
+    visible portfolio grid, but is not assumed to be sellable quantity until
+    the UI schema has been validated. No values are returned to workflow logs.
+    """
+    headers = easytrader_read_headers(bearer_token)
+
+    def get_json(path: str) -> tuple[bool, object]:
+        try:
+            response = context.request.get(
+                "https://api-mts.orbis.easytrader.ir" + path,
+                headers=headers,
+                timeout=10_000,
+            )
+            if response.status != 200:
+                return False, None
+            return True, response.json()
+        except Exception:
+            return False, None
+
+    money_ok, money_payload = get_json("/easy/api/money")
+    performance_ok, performance_payload = get_json("/assetmodule/api/performance")
+    orders_ok, orders_payload = get_json("/core/api/order")
+
+    money = money_payload if money_ok and isinstance(money_payload, dict) else {}
+    performance_rows = (
+        performance_payload.get("items")
+        if performance_ok and isinstance(performance_payload, dict)
+        else None
+    )
+    order_rows = (
+        orders_payload.get("orders")
+        if orders_ok and isinstance(orders_payload, dict)
+        else None
+    )
+    performance_rows = performance_rows if isinstance(performance_rows, list) else []
+    order_rows = order_rows if isinstance(order_rows, list) else []
+    return {
+        "money": money,
+        "performance_rows": performance_rows,
+        "orders": order_rows,
+        "money_available": bool(money),
+        "performance_available": bool(performance_rows),
+        "orders_available": orders_ok and isinstance(order_rows, list),
+        "asset_field_present": bool(
+            performance_rows
+            and isinstance(performance_rows[0], dict)
+            and "asset" in performance_rows[0]
+        ),
+    }
+
+
+def portfolio_structure_summary(structure: dict) -> dict:
+    """Return only non-sensitive table headers and shape diagnostics."""
+    tables = structure.get("tables") if isinstance(structure, dict) else []
+    tables = tables if isinstance(tables, list) else []
+    headers = []
+    row_count = 0
+    for table in tables:
+        if not isinstance(table, dict):
+            continue
+        row_count += int(table.get("row_count") or len(table.get("rows") or []))
+        for header in table.get("headers") or []:
+            text = str(header).strip()[:80]
+            if text and text not in headers:
+                headers.append(text)
+    return {
+        "available": bool(structure.get("available")),
+        "table_count": len(tables),
+        "row_count": row_count,
+        "headers": headers[:30],
+    }
+
+
 def inspect_public_market_surface(page, network_paths: set[str]) -> dict:
     """Inspect only visible market navigation and table metadata, never quote values."""
     try:
@@ -417,6 +497,45 @@ MARKET_CLASSES_JSON=json.dumps({
                 else:
                     symbol_status = "AUTH_TOKEN_NOT_OBSERVED"
                     emit("BROKER_READONLY_API_NOT_READY", STATUS=symbol_status)
+
+                private_account_state: dict = {}
+                portfolio_structure: dict = {}
+                if bearer_token:
+                    # Use the visible portfolio tab as a schema cross-check;
+                    # values remain in RAM and only headers/counts are logged.
+                    portfolio_structure = collect_portfolio_structure(page)
+                    portfolio_summary = portfolio_structure_summary(portfolio_structure)
+                    # Return to the ordinary market surface so the session
+                    # supervisor can continue checking the broker clock.
+                    try:
+                        page.goto(APP_URL, wait_until="domcontentloaded", timeout=15_000)
+                        page.locator(SUCCESS_SELECTOR).first.wait_for(state="visible", timeout=10_000)
+                        page.locator(CLOCK_SELECTOR).first.wait_for(state="visible", timeout=5_000)
+                    except Exception:
+                        portfolio_summary["home_surface_restore"] = False
+                    else:
+                        portfolio_summary["home_surface_restore"] = True
+
+                    private_account_state = fetch_private_account_state(context, bearer_token)
+                    emit(
+                        "BROKER_PRIVATE_READONLY_PREFLIGHT",
+                        MONEY_AVAILABLE=str(private_account_state.get("money_available")).lower(),
+                        PERFORMANCE_AVAILABLE=str(private_account_state.get("performance_available")).lower(),
+                        PERFORMANCE_ROWS=len(private_account_state.get("performance_rows") or []),
+                        ASSET_FIELD_PRESENT=str(private_account_state.get("asset_field_present")).lower(),
+                        OPEN_ORDER_LIST_AVAILABLE=str(private_account_state.get("orders_available")).lower(),
+                        OPEN_ORDER_ROWS=len(private_account_state.get("orders") or []),
+                        PORTFOLIO_UI_AVAILABLE=str(portfolio_summary.get("available")).lower(),
+                        PORTFOLIO_TABLES=portfolio_summary.get("table_count", 0),
+                        PORTFOLIO_UI_ROWS=portfolio_summary.get("row_count", 0),
+                        PORTFOLIO_HEADERS_JSON=json.dumps(
+                            portfolio_summary.get("headers", []),
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        ),
+                        SELLABLE_QUANTITY_VERIFIED="false",
+                        PRIVATE_VALUES_LOGGED="false",
+                    )
 
                 emit("BROKER_SESSION_CONFIRMED", TEHRAN_TIME=now_tehran().isoformat(timespec="seconds"))
                 next_poll = time.monotonic()
