@@ -357,9 +357,9 @@ def fetch_client_type_history_days(
 
 def fetch_client_type_history(
     ins_code: str,
-    timeout: float = 15.0,
+    timeout: float = 8.0,
     *,
-    max_rows: int = 5000,
+    max_rows: int = 10000,
 ) -> dict:
     """Fetch the instrument's complete daily real/legal-flow history.
 
