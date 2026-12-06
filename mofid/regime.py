@@ -41,10 +41,17 @@ def classify_market_context(context: Mapping[str, object] | None) -> MarketRegim
         _optional_float(context.get("decliners")),
         _optional_float(context.get("unchanged")),
     ]
-    if any(value is not None for value in breadth_counts):
-        count_total = sum(value or 0 for value in breadth_counts)
+    if all(value is not None for value in breadth_counts):
+        advancers, decliners, unchanged = (float(value) for value in breadth_counts)
+        count_total = advancers + decliners + unchanged
         if count_total < 25:
             return MarketRegime("UNKNOWN", ratio, None, None, "INSUFFICIENT_BREADTH_DENOMINATOR")
+        mover_total = advancers + decliners
+        if mover_total < 25:
+            return MarketRegime("UNKNOWN", None, None, None, "INSUFFICIENT_MOVING_SYMBOLS")
+        # Exclude unchanged instruments from the directional ratio. A flat
+        # market must never become bearish simply because advancers are zero.
+        ratio = advancers / mover_total
 
     index_change = _optional_float(context.get("index_change"))
     equal_change = _optional_float(context.get("equal_weighted_index_change"))

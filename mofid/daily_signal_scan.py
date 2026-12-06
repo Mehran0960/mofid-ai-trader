@@ -351,7 +351,11 @@ def classify_daily_history_breadth(
     total = advances + declines + unchanged
     if total < min_symbols:
         return MarketRegime("UNKNOWN", None, None, None, "INSUFFICIENT_DAILY_HISTORY_BREADTH")
-    ratio = advances / total
+    moving = advances + declines
+    if moving < min_symbols:
+        return MarketRegime("UNKNOWN", None, None, None, "INSUFFICIENT_DAILY_MOVERS")
+    # Unchanged instruments are excluded so a flat tape is not labelled bear.
+    ratio = advances / moving
     if ratio >= 0.65:
         label, reason = "BULL", "DAILY_HISTORY_STRONG_LIQUID_UNIVERSE_BREADTH"
     elif ratio <= 0.35:

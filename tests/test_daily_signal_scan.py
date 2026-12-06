@@ -107,7 +107,33 @@ class DailySignalScanTests(unittest.TestCase):
         }
         regime = classify_daily_history_breadth(histories, 20261205)
         self.assertEqual(regime.label, "NEUTRAL")
-        self.assertAlmostEqual(regime.advance_ratio, 0.4)
+        self.assertAlmostEqual(regime.advance_ratio, 0.5)
+
+    def test_flat_daily_market_is_unknown_not_bearish(self):
+        histories = {
+            f"S{i}": two_day_history(f"S{i}", 100.0, 100.0)
+            for i in range(5)
+        }
+        regime = classify_daily_history_breadth(histories, 20261205)
+        self.assertEqual(regime.label, "UNKNOWN")
+        self.assertEqual(regime.reason, "INSUFFICIENT_DAILY_MOVERS")
+
+    def test_daily_advance_ratio_excludes_unchanged_instruments(self):
+        histories = {
+            "A": two_day_history("A", 100.0, 102.0),
+            "B": two_day_history("B", 100.0, 102.0),
+            "C": two_day_history("C", 100.0, 102.0),
+            "D": two_day_history("D", 100.0, 102.0),
+            "E": two_day_history("E", 100.0, 102.0),
+            "F": two_day_history("F", 100.0, 98.0),
+            "G": two_day_history("G", 100.0, 100.0),
+            "H": two_day_history("H", 100.0, 100.0),
+            "I": two_day_history("I", 100.0, 100.0),
+            "J": two_day_history("J", 100.0, 100.0),
+        }
+        regime = classify_daily_history_breadth(histories, 20261205)
+        self.assertEqual(regime.label, "BULL")
+        self.assertAlmostEqual(regime.advance_ratio, 5 / 6)
 
     def test_daily_history_breadth_requires_minimum_cross_section(self):
         histories = {

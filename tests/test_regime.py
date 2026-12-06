@@ -36,6 +36,26 @@ class MarketRegimeTests(unittest.TestCase):
         regime = classify_market_context(self.context(advance_ratio=0.52))
         self.assertEqual(regime.label, "NEUTRAL")
 
+    def test_unchanged_universe_is_not_misclassified_as_bearish(self):
+        regime = classify_market_context(self.context(
+            advance_ratio=0.0,
+            advancers=0,
+            decliners=0,
+            unchanged=300,
+        ))
+        self.assertEqual(regime.label, "UNKNOWN")
+        self.assertEqual(regime.reason, "INSUFFICIENT_MOVING_SYMBOLS")
+
+    def test_directional_ratio_excludes_unchanged_symbols(self):
+        regime = classify_market_context(self.context(
+            advance_ratio=0.23,
+            advancers=70,
+            decliners=30,
+            unchanged=200,
+        ))
+        self.assertEqual(regime.label, "BULL")
+        self.assertAlmostEqual(regime.advance_ratio, 0.70)
+
     def test_missing_context_fails_closed(self):
         self.assertEqual(classify_market_context(None).label, "UNKNOWN")
 
