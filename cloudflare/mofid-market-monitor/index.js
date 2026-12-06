@@ -44,7 +44,7 @@ function tehranClock(date) {
   const minutes = Number(values.hour) * 60 + Number(values.minute);
   const weekday = values.weekday;
   const dayAllowed = ["Sat", "Sun", "Mon", "Tue", "Wed"].includes(weekday);
-  const sessionAllowed = minutes >= 9 * 60 && minutes <= 12 * 60 + 35;
+  const sessionAllowed = minutes >= 8 * 60 + 45 && minutes <= 12 * 60 + 35;
   return { date: values.year + "-" + values.month + "-" + values.day, tradeDate, time, seconds, weekday, dayAllowed, sessionAllowed };
 }
 
