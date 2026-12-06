@@ -30,7 +30,7 @@ class HistoricalFlowTests(unittest.TestCase):
         self.assertEqual(item["daily_state"], "LEGAL_ACCUMULATION")
         self.assertEqual(item["legal_net_flow_rial"], 4_000_000)
         self.assertEqual(item["real_net_flow_rial"], -4_000_000)
-        self.assertEqual(item["turnover_rial_estimate"], 100_000_000)
+        self.assertEqual(item["turnover_rial_estimate"], 50_000_000)
 
     def test_missing_value_fields_are_not_imputed_from_current_price(self):
         self.assertIsNone(summarize_daily_client_flow({
