@@ -19,9 +19,11 @@ from .backtest import BacktestConfig, BacktestResult, run_backtest
 from .daily_history import fetch_daily_history
 from .market_data import fetch_market_watch
 from .paper_session_report import fetch_json, fetch_tick_bars
+from .strategy import STRATEGY_NAMES
 
 TEHRAN = ZoneInfo("Asia/Tehran")
-MAX_SYMBOLS = 8
+MAX_SYMBOLS = 30
+MAX_TICK_SYMBOLS = 8
 INTRADAY_CALENDAR_DAYS = 28
 MIN_BARS_PER_SYMBOL_DAY = 90
 MIN_SYMBOLS_PER_SESSION = 5
@@ -130,25 +132,29 @@ def make_config(
     signal_every: int,
     signal_lookback: int,
     entry_start_timestamp_ms: int | None = None,
+    entry_end_timestamp_ms: int | None = None,
+    signal_strategy: str = "trend_confluence",
 ) -> BacktestConfig:
     return BacktestConfig(
         starting_cash_rial=float(starting_cash),
-        risk_per_trade_pct=0.01,
+        risk_per_trade_pct=0.005,
         max_daily_loss_pct=0.015,
         max_total_drawdown_pct=0.20,
-        max_single_position_pct=0.52,
-        max_gross_exposure_pct=0.52,
-        max_open_positions=1,
-        max_orders_per_day=1,
+        max_single_position_pct=0.35,
+        max_gross_exposure_pct=0.70,
+        max_open_positions=2,
+        max_orders_per_day=2,
         max_holding_bars=max_holding_bars,
         signal_every_n_bars=signal_every,
         signal_lookback_bars=signal_lookback,
+        signal_strategy=signal_strategy,
         max_entry_gap_atr=0.5,
         min_net_edge_pct=0.005,
         min_online_buy_order_value_rial=5_000_000,
         flatten_at_session_end=flatten_at_session_end,
         carry_signal_lookback_across_sessions=carry_lookback,
         entry_start_timestamp_ms=entry_start_timestamp_ms,
+        entry_end_timestamp_ms=entry_end_timestamp_ms,
     )
 
 
@@ -260,7 +266,8 @@ def main() -> int:
 
     # Recent one-minute research: hourly and same-session holding windows.
     trade_dates = last_market_dates(latest_date, INTRADAY_CALENDAR_DAYS)
-    tick_tasks = [(item, day) for item in selected for day in trade_dates]
+    tick_selected = selected[:MAX_TICK_SYMBOLS]
+    tick_tasks = [(item, day) for item in tick_selected for day in trade_dates]
     tick_histories: dict[str, list] = {}
     session_symbols: dict[int, set[str]] = {}
     tick_failures = 0
@@ -300,6 +307,8 @@ def main() -> int:
     }
     lines.extend([
         "## Intraday tick-history tests",
+        f"- Daily research universe: {len(selected)} instruments",
+        f"- Intraday research subset: {len(tick_selected)} liquid instruments",
         f"- Requested tick histories: {len(tick_tasks)}",
         f"- Failed requests: {tick_failures}",
         f"- Empty/thin histories: {tick_empty_or_thin}",
@@ -414,56 +423,137 @@ def main() -> int:
     ])
 
     if len(daily_histories) >= MIN_SYMBOLS_PER_SESSION and len(daily_dates) >= DAILY_MIN_HISTORY_BARS:
-        split_index = int(len(daily_dates) * 0.70)
-        oos_start_date = daily_dates[split_index]
-        oos_start_ms = min(
+        train_end_index = int(len(daily_dates) * 0.60)
+        validation_end_index = int(len(daily_dates) * 0.80)
+        validation_start_date = daily_dates[train_end_index]
+        final_test_start_date = daily_dates[validation_end_index]
+        validation_start_ms = min(
             bar.timestamp_ms
             for bars in daily_histories.values()
             for bar in bars
-            if bar.trade_date == oos_start_date
+            if bar.trade_date == validation_start_date
         )
-        oos_sessions = len(daily_dates) - split_index
-        lines.append(f"- Chronological hold-out starts: **{oos_start_date}**")
-        lines.append(f"- Hold-out sessions: **{oos_sessions}**")
+        final_test_start_ms = min(
+            bar.timestamp_ms
+            for bars in daily_histories.values()
+            for bar in bars
+            if bar.trade_date == final_test_start_date
+        )
+        train_end_ms = validation_start_ms - 1
+        validation_end_ms = final_test_start_ms - 1
+        train_sessions = train_end_index
+        validation_sessions = validation_end_index - train_end_index
+        final_test_sessions = len(daily_dates) - validation_end_index
+        lines.append(f"- Development sample: **{train_sessions} sessions**")
+        lines.append(f"- Validation sample: **{validation_start_date}–before {final_test_start_date} ({validation_sessions} sessions)**")
+        lines.append(f"- Sealed final hold-out starts: **{final_test_start_date} ({final_test_sessions} sessions)**")
+        lines.append("- Position policy: **2 concurrent positions maximum, 0.5% risk per position, 1.5% daily loss stop**")
 
-        for label, holding, minimum_oos_sessions in (
-            ("Daily / 1 session", 1, 20),
-            ("Weekly / 5 sessions", 5, 30),
-            ("Monthly / 20 sessions", 20, MIN_OOS_SESSIONS_FOR_MONTH),
-        ):
-            config = make_config(
+        validation_candidates: list[tuple[float, str, str, int, BacktestResult, BacktestResult]] = []
+        research_matrix = []
+        for strategy_name in STRATEGY_NAMES:
+            for label, holding, minimum_oos_sessions in (
+                ("Daily / 1 session", 1, 20),
+                ("Weekly / 5 sessions", 5, 30),
+                ("Monthly / 20 sessions", 20, MIN_OOS_SESSIONS_FOR_MONTH),
+            ):
+                config = make_config(
+                    starting_cash,
+                    max_holding_bars=holding,
+                    flatten_at_session_end=False,
+                    carry_lookback=True,
+                    signal_every=1,
+                    signal_lookback=120,
+                    signal_strategy=strategy_name,
+                )
+                train_result = run_backtest(
+                    daily_histories,
+                    replace(config, entry_end_timestamp_ms=train_end_ms),
+                )
+                validation_result = run_backtest(
+                    daily_histories,
+                    replace(
+                        config,
+                        entry_start_timestamp_ms=validation_start_ms,
+                        entry_end_timestamp_ms=validation_end_ms,
+                    ),
+                )
+                research_matrix.append(
+                    (strategy_name, label, train_result, validation_result, minimum_oos_sessions)
+                )
+                lines.append(
+                    "- " + metrics_line(f"Validation {strategy_name} / {label}", validation_result)
+                )
+                if (
+                    train_result.trade_count >= MIN_OOS_TRADES_FOR_CLAIM
+                    and validation_result.trade_count >= MIN_OOS_TRADES_FOR_CLAIM
+                    and train_result.net_pnl_rial > 0
+                    and validation_result.net_pnl_rial > 0
+                    and train_result.profit_factor is not None
+                    and train_result.profit_factor >= 1.0
+                    and validation_result.profit_factor is not None
+                    and validation_result.profit_factor >= 1.15
+                    and validation_result.max_drawdown_pct < 8.0
+                    and validation_sessions >= minimum_oos_sessions
+                ):
+                    validation_score = (
+                        validation_result.total_return_pct
+                        / max(0.5, validation_result.max_drawdown_pct)
+                    )
+                    validation_candidates.append((
+                        validation_score,
+                        strategy_name,
+                        label,
+                        holding,
+                        train_result,
+                        validation_result,
+                    ))
+
+        if validation_candidates:
+            validation_candidates.sort(key=lambda item: item[0], reverse=True)
+            selected_candidate = validation_candidates[0]
+            _, chosen_strategy, chosen_label, chosen_holding, _, chosen_validation = selected_candidate
+            chosen_config = make_config(
                 starting_cash,
-                max_holding_bars=holding,
+                max_holding_bars=chosen_holding,
                 flatten_at_session_end=False,
                 carry_lookback=True,
                 signal_every=1,
                 signal_lookback=120,
+                signal_strategy=chosen_strategy,
             )
-            full_result = run_backtest(daily_histories, config)
-            holdout_result = run_backtest(
+            final_result = run_backtest(
                 daily_histories,
-                replace(config, entry_start_timestamp_ms=oos_start_ms),
+                replace(chosen_config, entry_start_timestamp_ms=final_test_start_ms),
             )
-            lines.append("- " + metrics_line(label + " full sample", full_result))
-            lines.append("- " + metrics_line(label + " hold-out", holdout_result))
-
-            # A chronological split with too few sessions or closed trades is
-            # shown diagnostically but is not accepted as proof of an edge.
-            if oos_sessions < minimum_oos_sessions:
+            lines.append("")
+            lines.append("## Frozen strategy on sealed final hold-out")
+            lines.append(f"- Selected using development + validation only: **{chosen_strategy} / {chosen_label}**")
+            lines.append("- " + metrics_line("Final hold-out", final_result))
+            if final_test_sessions < 20 or final_result.trade_count < MIN_OOS_TRADES_FOR_CLAIM:
                 lines.append(
-                    f"- {label} validation: **hold-out too short "
-                    f"({oos_sessions}/{minimum_oos_sessions} sessions)**"
+                    f"- Final status: **insufficient evidence "
+                    f"({final_result.trade_count} trades / {final_test_sessions} sessions)**"
                 )
-            elif len(holdout_result.trades) < MIN_OOS_TRADES_FOR_CLAIM:
-                lines.append(
-                    f"- {label} validation: **insufficient closed hold-out trades "
-                    f"({len(holdout_result.trades)}/{MIN_OOS_TRADES_FOR_CLAIM})**"
-                )
+            elif (
+                final_result.net_pnl_rial > 0
+                and final_result.profit_factor is not None
+                and final_result.profit_factor >= 1.20
+                and final_result.max_drawdown_pct < 8.0
+            ):
+                lines.append("- Final status: **research candidate passed minimum hold-out gates; paper trading only**")
             else:
-                lines.append(
-                    f"- {label} validation: **minimum hold-out sample available; "
-                    "positive net expectancy and stable drawdown still required**"
-                )
+                lines.append("- Final status: **failed final hold-out gates; do not promote**")
+        else:
+            lines.append("")
+            lines.append("## Frozen strategy on sealed final hold-out")
+            lines.append("- No strategy/horizon passed development and validation gates.")
+            lines.append("- Final hold-out remains sealed to avoid choosing a strategy by repeatedly inspecting the test data.")
+            lines.append("- Status: **NO_VALIDATED_STRATEGY; paper-only**")
+    else:
+        lines.append(
+            "- Strategy matrix: **insufficient adjusted daily history or cross-section; no performance claim generated**"
+        )
     else:
         lines.append(
             "- Daily/week/month result: **insufficient adjusted daily history or "
@@ -478,7 +568,8 @@ def main() -> int:
         "- Overnight stop/target gaps are filled at the observed session open.",
         "- The daily history is adjusted using TSETMC's previous-close reference where available; issuer-level corporate-action checks are still required.",
         "- Current liquid-symbol selection can create survivorship bias; results are not a full-market portfolio backtest.",
-        "- No threshold tuning or live order execution is performed by this research workflow.",
+        "- Strategy selection is made on the development/validation windows only; the final chronological hold-out is evaluated once for the single frozen candidate.",
+        "- No live order execution is performed by this research workflow.",
         "",
         "PRIVATE_ACCOUNT_DATA_USED=false",
         "LIVE_ORDERS_ENABLED=false",

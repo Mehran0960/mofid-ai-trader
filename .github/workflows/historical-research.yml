@@ -11,6 +11,8 @@ on:
       - main
     paths:
       - "mofid/backtest.py"
+      - "mofid/paper_portfolio.py"
+      - "mofid/daily_signal_scan.py"
       - "mofid/market_data.py"
       - "mofid/daily_history.py"
       - "mofid/historical_research.py"

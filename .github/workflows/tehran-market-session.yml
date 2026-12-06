@@ -12,6 +12,7 @@ on:
       - ".github/workflows/tehran-market-session.yml"
       - "mofid/session_supervisor.py"
       - "mofid/order_form_probe.py"
+      - "mofid/paper_portfolio.py"
 
 permissions:
   contents: read

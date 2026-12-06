@@ -130,6 +130,13 @@ class BacktestTests(unittest.TestCase):
         ))
         self.assertEqual(result.trade_count, 1)
 
+
+    def test_unknown_strategy_configuration_is_rejected(self):
+        bars = build_bars(count=120)
+        config = BacktestConfig(signal_strategy="not-a-real-strategy")
+        with self.assertRaises(ValueError):
+            run_backtest({"TEST": bars}, config)
+
     def test_invalid_starting_cash_is_rejected(self):
         with self.assertRaises(ValueError):
             run_backtest({"TEST": []}, BacktestConfig(starting_cash_rial=0))

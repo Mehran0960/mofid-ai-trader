@@ -1,0 +1,73 @@
+name: Mofid daily opportunity scan (paper only)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "50 12 * * SAT,SUN,MON,TUE,WED"
+      timezone: "Asia/Tehran"
+  push:
+    branches:
+      - main
+    paths:
+      - "mofid/daily_signal_scan.py"
+      - "mofid/paper_portfolio.py"
+      - "mofid/backtest.py"
+      - "mofid/costs.py"
+      - "mofid/observations.py"
+      - "mofid/tick_history.py"
+      - "mofid/historical_research.py"
+      - "mofid/daily_history.py"
+      - "mofid/market_data.py"
+      - "mofid/strategy.py"
+      - "mofid/regime.py"
+      - "mofid/paper_session_report.py"
+      - "tests/test_daily_signal_scan.py"
+      - "tests/test_paper_portfolio.py"
+      - ".github/workflows/daily-opportunity-scan.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: mofid-daily-opportunity-scan
+  cancel-in-progress: true
+
+jobs:
+  opportunity-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout trusted repository code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install research dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run unit and safety tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Scan next-session opportunities
+        env:
+          PAPER_STARTING_CASH_RIAL: "100000000"
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m mofid.daily_signal_scan
+
+      - name: Publish machine-readable scan report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mofid-daily-opportunity-scan
+          path: reports/*
+          if-no-files-found: warn
+          retention-days: 90

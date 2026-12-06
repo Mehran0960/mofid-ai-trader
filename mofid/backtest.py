@@ -15,7 +15,7 @@ from typing import Mapping, Sequence
 from .costs import EquityExecutionCosts
 from .observations import SampledBar
 from .regime import classify_market_context
-from .strategy import Signal, analyze_long_entry
+from .strategy import STRATEGY_NAMES, Signal, analyze_long_entry
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,7 @@ class BacktestConfig:
     max_holding_bars: int = 60
     signal_every_n_bars: int = 3
     signal_lookback_bars: int = 120
+    signal_strategy: str = "trend_confluence"
     max_entry_gap_atr: float = 0.5
     min_net_edge_pct: float = 0.005
     min_online_buy_order_value_rial: int = 5_000_000
@@ -149,6 +150,8 @@ def _validate_config(config: BacktestConfig) -> None:
         or config.min_online_buy_order_value_rial < 0
     ):
         raise ValueError("invalid holding, signal cadence, lookback, or minimum order limits")
+    if config.signal_strategy not in STRATEGY_NAMES:
+        raise ValueError("unknown signal strategy")
     if config.max_entry_gap_atr <= 0 or config.max_snapshot_gap_seconds <= 0:
         raise ValueError("gap limits must be positive")
     for value in (config.entry_start_timestamp_ms, config.entry_end_timestamp_ms):
@@ -315,6 +318,7 @@ def run_backtest(
                 signal_window,
                 costs=config.costs,
                 min_net_edge_pct=config.min_net_edge_pct,
+                strategy_name=config.signal_strategy,
             )
             if signal.action != "BUY_CANDIDATE":
                 continue
