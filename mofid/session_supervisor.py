@@ -1,8 +1,9 @@
 """Continuous Tehran-session supervisor.
 
-Logs only non-sensitive status. Keeps one disposable browser session open while
-the Iranian equity market is open and checks the public market monitor's health.
-It does not request market snapshots itself, read balances or place any order.
+Keeps one disposable browser session open and monitors market-wide capital
+rotation using fresh TSETMC market-watch data plus current-day per-instrument
+real/legal flow snapshots. It reads private broker state only for preflight
+diagnostics and never submits a broker order.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from datetime import datetime, time as dt_time
 from zoneinfo import ZoneInfo
 
@@ -23,8 +25,18 @@ from playwright.sync_api import sync_playwright
 from .order_form_probe import get_top_market_symbol, probe_order_forms
 from .market_sessions import classify_instrument, in_runner_window, market_state, runner_window
 from .live_opportunities import LiveOpportunityEngine
-from .market_data import MarketDataUnavailable, fetch_client_type_all, fetch_market_watch
-from .smart_money import SmartMoneyTracker, build_market_flow_report, market_watch_freshness
+from .market_data import (
+    MarketDataUnavailable,
+    fetch_client_type_snapshots,
+    fetch_market_watch,
+)
+from .smart_money import (
+    CapitalRotationTracker,
+    SmartMoneyTracker,
+    build_market_flow_report,
+    market_watch_freshness,
+    select_flow_universe,
+)
 from .market_routing import map_smart_money_observations
 from .account_snapshot import collect_portfolio_structure
 
@@ -45,6 +57,45 @@ def emit(result: str, **fields: object) -> None:
     for key, value in fields.items():
         print(f"{key}={value}")
 
+
+
+def save_capital_flow_snapshot(
+    *,
+    observed_at: datetime,
+    freshness: dict,
+    flow_report: dict,
+    rotation: dict,
+    sample: dict,
+) -> bool:
+    """Append only market-wide/class aggregates; never write private account data."""
+    path = Path(os.environ.get(
+        "CAPITAL_FLOW_REPORT_PATH",
+        "reports/capital-flow-session.jsonl",
+    ))
+    payload = {
+        "observed_at_tehran": observed_at.isoformat(timespec="seconds"),
+        "freshness": {
+            "status": freshness.get("status"),
+            "latest_event_time": freshness.get("latest_event_time"),
+            "age_seconds": freshness.get("age_seconds"),
+        },
+        "sample": sample,
+        "flow_join_coverage_pct": flow_report.get("flow_join_coverage_pct"),
+        "eligible_instruments": flow_report.get("eligible_instruments"),
+        "accumulation_watch": flow_report.get("accumulation_count"),
+        "distribution_warning": flow_report.get("distribution_count"),
+        "market_flow_state": rotation.get("market_flow_state"),
+        "leading_sustained_inflow_class": rotation.get("leading_sustained_inflow_class"),
+        "leading_sustained_outflow_class": rotation.get("leading_sustained_outflow_class"),
+        "asset_rotation": rotation.get("asset_rotation", []),
+    }
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\\n")
+        return True
+    except OSError:
+        return False
 
 def now_tehran() -> datetime:
     return datetime.now(TEHRAN)
@@ -441,6 +492,7 @@ def main() -> int:
     api_symbol_cursor = 0
     opportunity_engine = LiveOpportunityEngine()
     smart_money_tracker = SmartMoneyTracker(history_size=3, min_confirmations=2)
+    capital_rotation_tracker = CapitalRotationTracker(history_size=3, min_confirmations=2)
     last_smart_money_status = "NOT_STARTED"
     api_token_warning_emitted = False
     order_form_probe_done = False
@@ -580,15 +632,14 @@ MARKET_CLASSES_JSON=json.dumps({
                         return 6
 
                     last_monitor_status = read_public_market_monitor_status()
-                    # Bulk public TSETMC flow scan every three minutes. The
-                    # market-watch and ClientTypeAll feeds are joined by insCode;
-                    # values inferred as Rial from net volume x VWAP remain
-                    # explicitly labelled estimates. No raw symbol/price rows
-                    # or private account data are written to public logs.
+                    # Market-wide flow pass every three minutes. The full fresh
+                    # market-watch is first stratified by asset class and turnover;
+                    # current-day ClientType is then fetched only for this sample.
+                    # The bulk ClientTypeAll endpoint is deliberately not used for
+                    # live decisions because it may represent the last trading day.
                     if polls % 3 == 0:
                         try:
                             smart_watch = fetch_market_watch(timeout=25, with_best_limits=True)
-                            client_types = fetch_client_type_all(timeout=25)
                             freshness = market_watch_freshness(
                                 smart_watch.get("rows", []),
                                 now=local_now,
@@ -599,100 +650,215 @@ MARKET_CLASSES_JSON=json.dumps({
                                     history_size=3,
                                     min_confirmations=2,
                                 )
+                                capital_rotation_tracker.reset()
                                 last_smart_money_status = "STALE_" + str(freshness.get("status"))
                                 emit(
-                                    "SMART_MONEY_FLOW_UNAVAILABLE",
+                                    "CAPITAL_FLOW_UNAVAILABLE",
                                     STATUS=last_smart_money_status,
                                     MARKET_ROWS=smart_watch.get("row_count", 0),
-                                    FLOW_ROWS=client_types.get("row_count", 0),
                                     LATEST_EVENT_TIME=freshness.get("latest_event_time"),
                                     EVENT_AGE_SECONDS=freshness.get("age_seconds"),
                                     LIVE_ORDERS_ENABLED="false",
                                 )
                             else:
-                                flow_report = build_market_flow_report(
+                                flow_universe = select_flow_universe(
                                     smart_watch.get("rows", []),
-                                    client_types.get("rows", []),
-                                    freshness=freshness,
+                                    now=local_now,
+                                    max_age_seconds=240,
                                 )
-                                routed_observations = map_smart_money_observations(
-                                    flow_report.get("observations", []),
-                                    api_symbol_universe,
-                                )
-                                flow_report["observations"] = routed_observations
-                                sustained = smart_money_tracker.observe(
-                                    routed_observations,
-                                    complete_snapshot_codes=[
-                                        str(row.get("insCode") or row.get("ins_code") or "").strip()
-                                        for row in smart_watch.get("rows", [])
-                                        if str(row.get("insCode") or row.get("ins_code") or "").strip()
-                                    ],
-                                )
-                                asset_summary = {
-                                    asset_class: {
-                                        "instruments": values.get("instruments", 0),
-                                        "turnover_rial": values.get("turnover_rial", 0),
-                                        "real_net_value_rial_estimate": values.get("real_net_value_rial_estimate", 0),
-                                        "legal_net_value_rial_estimate": values.get("legal_net_value_rial_estimate", 0),
-                                        "accumulation_watch": values.get("accumulation_watch", 0),
-                                        "distribution_warning": values.get("distribution_warning", 0),
-                                    }
-                                    for asset_class, values in flow_report.get("asset_flows", {}).items()
-                                }
-                                last_smart_money_status = "OK"
-                                emit(
-                                    "SMART_MONEY_FLOW_SCAN",
-                                    STATUS="OK",
-                                    MARKET_ROWS=flow_report.get("market_rows", 0),
-                                    FLOW_ROWS=flow_report.get("flow_rows", 0),
-                                    MATCHED_ROWS=flow_report.get("matched_rows", 0),
-                                    ELIGIBLE_INSTRUMENTS=flow_report.get("eligible_instruments", 0),
-                                    ACCUMULATION_WATCH=flow_report.get("accumulation_count", 0),
-                                    DISTRIBUTION_WARNING=flow_report.get("distribution_count", 0),
-                                    SUSTAINED_ACCUMULATIONS=sum(
-                                        1 for item in sustained
-                                        if item.get("sustained_state") == "SUSTAINED_ACCUMULATION"
-                                    ),
-                                    SUSTAINED_DISTRIBUTIONS=sum(
-                                        1 for item in sustained
-                                        if item.get("sustained_state") == "SUSTAINED_DISTRIBUTION"
-                                    ),
-                                    BROKER_EXACT_MAPPINGS=sum(
-                                        1 for item in routed_observations
-                                        if item.get("broker_mapping_status") == "EXACT_ACTIVE_MATCH"
-                                    ),
-                                    BROKER_UNMAPPED_OR_AMBIGUOUS=sum(
-                                        1 for item in routed_observations
-                                        if item.get("broker_mapping_status") != "EXACT_ACTIVE_MATCH"
-                                    ),
-                                    SUSTAINED_ROUTABLE_ACCUMULATIONS=sum(
-                                        1 for item in sustained
-                                        if item.get("sustained_state") == "SUSTAINED_ACCUMULATION"
-                                        and item.get("broker_mapping_status") == "EXACT_ACTIVE_MATCH"
-                                        and item.get("broker_isin")
-                                    ),
-                                    SUSTAINED_ROUTABLE_DISTRIBUTIONS=sum(
-                                        1 for item in sustained
-                                        if item.get("sustained_state") == "SUSTAINED_DISTRIBUTION"
-                                        and item.get("broker_mapping_status") == "EXACT_ACTIVE_MATCH"
-                                        and item.get("broker_isin")
-                                    ),
-                                    FLOW_VALUE_METHOD=flow_report.get("flow_value_method", "UNKNOWN"),
-                                    ASSET_FLOW_SUMMARY_JSON=json.dumps(
-                                        asset_summary,
-                                        ensure_ascii=False,
-                                        separators=(",", ":"),
-                                    ),
-                                    LIVE_ORDERS_ENABLED="false",
-                                )
+                                selected_rows = flow_universe.get("rows", [])
+                                selected_codes = [
+                                    str(row.get("insCode") or row.get("ins_code") or "").strip()
+                                    for row in selected_rows
+                                    if str(row.get("insCode") or row.get("ins_code") or "").strip()
+                                ]
+                                if len(selected_codes) < 15:
+                                    smart_money_tracker = SmartMoneyTracker(
+                                        history_size=3,
+                                        min_confirmations=2,
+                                    )
+                                    capital_rotation_tracker.reset()
+                                    last_smart_money_status = "INSUFFICIENT_FRESH_FLOW_SAMPLE"
+                                    emit(
+                                        "CAPITAL_FLOW_UNAVAILABLE",
+                                        STATUS=last_smart_money_status,
+                                        MARKET_ROWS=smart_watch.get("row_count", 0),
+                                        ELIGIBLE_FRESH_INSTRUMENTS=flow_universe.get("eligible_count", 0),
+                                        SELECTED_FLOW_INSTRUMENTS=len(selected_codes),
+                                        LIVE_ORDERS_ENABLED="false",
+                                    )
+                                else:
+                                    client_types = fetch_client_type_snapshots(
+                                        selected_codes,
+                                        timeout=8,
+                                        max_workers=8,
+                                    )
+                                    flow_success_pct = (
+                                        client_types.get("row_count", 0) / len(selected_codes) * 100.0
+                                    )
+                                    if (
+                                        client_types.get("row_count", 0) < 15
+                                        or flow_success_pct < 60.0
+                                    ):
+                                        smart_money_tracker = SmartMoneyTracker(
+                                            history_size=3,
+                                            min_confirmations=2,
+                                        )
+                                        capital_rotation_tracker.reset()
+                                        last_smart_money_status = "INSUFFICIENT_CURRENT_DAY_CLIENT_TYPE_COVERAGE"
+                                        emit(
+                                            "CAPITAL_FLOW_UNAVAILABLE",
+                                            STATUS=last_smart_money_status,
+                                            MARKET_ROWS=smart_watch.get("row_count", 0),
+                                            SELECTED_FLOW_INSTRUMENTS=len(selected_codes),
+                                            CURRENT_DAY_FLOW_ROWS=client_types.get("row_count", 0),
+                                            CURRENT_DAY_FLOW_FAILURES=client_types.get("failed_count", 0),
+                                            FLOW_REQUEST_SUCCESS_PCT=round(flow_success_pct, 1),
+                                            LIVE_ORDERS_ENABLED="false",
+                                        )
+                                    else:
+                                        flow_report = build_market_flow_report(
+                                            selected_rows,
+                                            client_types.get("rows", []),
+                                            freshness=freshness,
+                                            market_coverage=flow_universe.get("coverage", {}),
+                                        )
+                                        if (
+                                            flow_report.get("eligible_instruments", 0) < 15
+                                            or flow_report.get("flow_join_coverage_pct", 0) < 60.0
+                                        ):
+                                            smart_money_tracker = SmartMoneyTracker(
+                                                history_size=3,
+                                                min_confirmations=2,
+                                            )
+                                            capital_rotation_tracker.reset()
+                                            last_smart_money_status = "INSUFFICIENT_JOINED_FLOW_COVERAGE"
+                                            emit(
+                                                "CAPITAL_FLOW_UNAVAILABLE",
+                                                STATUS=last_smart_money_status,
+                                                SELECTED_FLOW_INSTRUMENTS=len(selected_codes),
+                                                MATCHED_ROWS=flow_report.get("matched_rows", 0),
+                                                ELIGIBLE_INSTRUMENTS=flow_report.get("eligible_instruments", 0),
+                                                FLOW_JOIN_COVERAGE_PCT=flow_report.get("flow_join_coverage_pct", 0),
+                                                LIVE_ORDERS_ENABLED="false",
+                                            )
+                                        else:
+                                            routed_observations = map_smart_money_observations(
+                                                flow_report.get("observations", []),
+                                                api_symbol_universe,
+                                            )
+                                            flow_report["observations"] = routed_observations
+                                            sustained = smart_money_tracker.observe(
+                                                routed_observations,
+                                                complete_snapshot_codes=selected_codes,
+                                            )
+                                            rotation = capital_rotation_tracker.observe(flow_report)
+                                            asset_summary = {
+                                                asset_class: {
+                                                    "instruments": values.get("instruments", 0),
+                                                    "eligible_instruments": values.get("eligible_instruments", 0),
+                                                    "turnover_rial": values.get("turnover_rial", 0),
+                                                    "market_turnover_coverage_pct": values.get("market_turnover_coverage_pct", 0),
+                                                    "real_net_value_rial_estimate": values.get("real_net_value_rial_estimate", 0),
+                                                    "legal_net_value_rial_estimate": values.get("legal_net_value_rial_estimate", 0),
+                                                    "combined_net_flow_rial_estimate": values.get("combined_net_flow_rial_estimate", 0),
+                                                    "real_net_flow_turnover_pct": values.get("real_net_flow_turnover_pct", 0),
+                                                    "legal_net_flow_turnover_pct": values.get("legal_net_flow_turnover_pct", 0),
+                                                    "combined_net_flow_turnover_pct": values.get("combined_net_flow_turnover_pct", 0),
+                                                    "positive_legal_flow_share_pct": values.get("positive_legal_flow_share_pct", 0),
+                                                    "flow_direction": values.get("flow_direction"),
+                                                    "accumulation_watch": values.get("accumulation_watch", 0),
+                                                    "distribution_warning": values.get("distribution_warning", 0),
+                                                }
+                                                for asset_class, values in flow_report.get("asset_flows", {}).items()
+                                            }
+                                            sample_summary = {
+                                                "market_universe_rows": smart_watch.get("row_count", 0),
+                                                "fresh_eligible_rows": flow_universe.get("eligible_count", 0),
+                                                "selected_rows": len(selected_codes),
+                                                "current_day_flow_rows": client_types.get("row_count", 0),
+                                                "current_day_flow_failures": client_types.get("failed_count", 0),
+                                                "flow_request_success_pct": round(flow_success_pct, 1),
+                                                "class_coverage": flow_universe.get("coverage", {}),
+                                            }
+                                            last_smart_money_status = "OK"
+                                            saved = save_capital_flow_snapshot(
+                                                observed_at=local_now,
+                                                freshness=freshness,
+                                                flow_report=flow_report,
+                                                rotation=rotation,
+                                                sample=sample_summary,
+                                            )
+                                            emit(
+                                                "MARKET_WIDE_CAPITAL_FLOW",
+                                                STATUS="OK",
+                                                MARKET_ROWS=smart_watch.get("row_count", 0),
+                                                FRESH_ELIGIBLE_ROWS=flow_universe.get("eligible_count", 0),
+                                                SELECTED_FLOW_ROWS=len(selected_codes),
+                                                CURRENT_DAY_CLIENT_TYPE_ROWS=client_types.get("row_count", 0),
+                                                FLOW_REQUEST_SUCCESS_PCT=round(flow_success_pct, 1),
+                                                FLOW_JOIN_COVERAGE_PCT=flow_report.get("flow_join_coverage_pct", 0),
+                                                ELIGIBLE_INSTRUMENTS=flow_report.get("eligible_instruments", 0),
+                                                ACCUMULATION_WATCH=flow_report.get("accumulation_count", 0),
+                                                DISTRIBUTION_WARNING=flow_report.get("distribution_count", 0),
+                                                SUSTAINED_ACCUMULATIONS=sum(
+                                                    1 for item in sustained
+                                                    if item.get("sustained_state") == "SUSTAINED_ACCUMULATION"
+                                                ),
+                                                SUSTAINED_DISTRIBUTIONS=sum(
+                                                    1 for item in sustained
+                                                    if item.get("sustained_state") == "SUSTAINED_DISTRIBUTION"
+                                                ),
+                                                BROKER_EXACT_MAPPINGS=sum(
+                                                    1 for item in routed_observations
+                                                    if item.get("broker_mapping_status") == "EXACT_ACTIVE_MATCH"
+                                                ),
+                                                BROKER_UNMAPPED_OR_AMBIGUOUS=sum(
+                                                    1 for item in routed_observations
+                                                    if item.get("broker_mapping_status") != "EXACT_ACTIVE_MATCH"
+                                                ),
+                                                SUSTAINED_ROUTABLE_ACCUMULATIONS=sum(
+                                                    1 for item in sustained
+                                                    if item.get("sustained_state") == "SUSTAINED_ACCUMULATION"
+                                                    and item.get("broker_mapping_status") == "EXACT_ACTIVE_MATCH"
+                                                    and item.get("broker_isin")
+                                                ),
+                                                SUSTAINED_ROUTABLE_DISTRIBUTIONS=sum(
+                                                    1 for item in sustained
+                                                    if item.get("sustained_state") == "SUSTAINED_DISTRIBUTION"
+                                                    and item.get("broker_mapping_status") == "EXACT_ACTIVE_MATCH"
+                                                    and item.get("broker_isin")
+                                                ),
+                                                MARKET_FLOW_STATE=rotation.get("market_flow_state"),
+                                                LEADING_SUSTAINED_INFLOW_CLASS=rotation.get("leading_sustained_inflow_class"),
+                                                LEADING_SUSTAINED_OUTFLOW_CLASS=rotation.get("leading_sustained_outflow_class"),
+                                                LEADING_CURRENT_INFLOW_CLASS=rotation.get("leading_current_inflow_class"),
+                                                LEADING_CURRENT_OUTFLOW_CLASS=rotation.get("leading_current_outflow_class"),
+                                                SUSTAINED_INFLOW_CLASSES=rotation.get("sustained_inflow_classes", 0),
+                                                SUSTAINED_OUTFLOW_CLASSES=rotation.get("sustained_outflow_classes", 0),
+                                                ASSET_CLASS_FLOWS_JSON=json.dumps(
+                                                    asset_summary,
+                                                    ensure_ascii=False,
+                                                    separators=(",", ":"),
+                                                ),
+                                                ASSET_ROTATION_JSON=json.dumps(
+                                                    rotation.get("asset_rotation", []),
+                                                    ensure_ascii=False,
+                                                    separators=(",", ":"),
+                                                ),
+                                                SESSION_REPORT_SAVED=str(saved).lower(),
+                                                FLOW_VALUE_METHOD=flow_report.get("flow_value_method", "UNKNOWN"),
+                                                LIVE_ORDERS_ENABLED="false",
+                                            )
                         except (MarketDataUnavailable, TimeoutError, OSError) as exc:
                             smart_money_tracker = SmartMoneyTracker(
                                 history_size=3,
                                 min_confirmations=2,
                             )
+                            capital_rotation_tracker.reset()
                             last_smart_money_status = "SOURCE_ERROR_" + type(exc).__name__
                             emit(
-                                "SMART_MONEY_FLOW_UNAVAILABLE",
+                                "CAPITAL_FLOW_UNAVAILABLE",
                                 STATUS=last_smart_money_status,
                                 LIVE_ORDERS_ENABLED="false",
                             )
@@ -701,9 +867,10 @@ MARKET_CLASSES_JSON=json.dumps({
                                 history_size=3,
                                 min_confirmations=2,
                             )
+                            capital_rotation_tracker.reset()
                             last_smart_money_status = "PROCESSING_ERROR_" + type(exc).__name__
                             emit(
-                                "SMART_MONEY_FLOW_UNAVAILABLE",
+                                "CAPITAL_FLOW_UNAVAILABLE",
                                 STATUS=last_smart_money_status,
                                 LIVE_ORDERS_ENABLED="false",
                             )
