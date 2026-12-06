@@ -24,7 +24,7 @@ COMMODITY_TYPES = frozenset({308, 701})
 ENERGY_TYPES = frozenset({200, 201})
 ELIGIBLE_TYPES = EQUITY_TYPES | FUND_TYPES | FIXED_INCOME_TYPES | COMMODITY_TYPES | ENERGY_TYPES
 
-GOLD_WORDS = ("طلا", "سکه", "شمش", "نقره", "زر", "عیار", "گنج", "مثقال")
+GOLD_WORDS = ("طلا", "سکه", "شمش", "نقره", "زر", "عیار", "مثقال", "گوهر", "کهربا", "زرفام")
 FIXED_INCOME_WORDS = ("درآمد ثابت", "خزانه", "اخزا", "اراد", "مرابحه", "اوراق", "گنجینه")
 MIN_TURNOVER_RIAL = 1_000_000_000
 
@@ -408,7 +408,13 @@ class SmartMoneyTracker:
         self.min_confirmations = min_confirmations
         self._states: dict[str, deque[str]] = defaultdict(lambda: deque(maxlen=history_size))
 
-    def observe(self, observations: Sequence[Mapping[str, object]]) -> list[dict]:
+    def observe(
+        self,
+        observations: Sequence[Mapping[str, object]],
+        *,
+        complete_snapshot_codes: Sequence[str] | None = None,
+    ) -> list[dict]:
+        """Record one complete, fresh observation and invalidate missing/ineligible codes."""
         confirmed: list[dict] = []
         seen: set[str] = set()
         for source in observations:
@@ -432,9 +438,16 @@ class SmartMoneyTracker:
                 row["sustained_state"] = "SUSTAINED_DISTRIBUTION"
                 confirmed.append(row)
 
-        # A symbol absent from a complete, fresh market snapshot is not counted
-        # as another accumulation observation. Existing history is retained;
-        # the caller must discard the tracker on any stale/failed snapshot.
+        # If the market snapshot is complete, remove histories for codes that
+        # have disappeared or failed the liquidity/quality gates. This prevents
+        # a stale earlier accumulation from becoming a false sustained signal.
+        if complete_snapshot_codes is not None:
+            present = {str(code).strip() for code in complete_snapshot_codes if str(code).strip()}
+            eligible = seen
+            for code in list(self._states):
+                if code not in present or code not in eligible:
+                    self._states.pop(code, None)
+
         confirmed.sort(
             key=lambda item: (
                 item["sustained_state"] != "SUSTAINED_ACCUMULATION",
