@@ -92,7 +92,7 @@ def save_capital_flow_snapshot(
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\\n")
+            handle.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         return True
     except OSError:
         return False
