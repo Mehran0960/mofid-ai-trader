@@ -554,11 +554,6 @@ def main() -> int:
         lines.append(
             "- Strategy matrix: **insufficient adjusted daily history or cross-section; no performance claim generated**"
         )
-    else:
-        lines.append(
-            "- Daily/week/month result: **insufficient adjusted daily history or "
-            "cross-section; no performance claim generated**"
-        )
 
     lines.extend([
         "",
