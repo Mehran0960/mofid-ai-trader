@@ -14,6 +14,7 @@ class Candle:
     low: float
     close: float
     volume: float
+    open: float | None = None
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,7 @@ class Signal:
     entry_price: float | None = None
     stop_price: float | None = None
     target_price: float | None = None
+    expected_net_edge_pct: float | None = None
 
 
 def _validate(candles: Sequence[Candle]) -> bool:
@@ -123,8 +125,8 @@ def analyze_long_entry(
         "RELATIVE_VOLUME": relative_volume >= 1.2,
         "ATR_VALID": current_atr > 0,
     }
-    score = round(100 * sum(checks.values()) / len(checks))
     failed = [name for name, passed in checks.items() if not passed]
+    score = round(100 * sum(checks.values()) / len(checks))
     if failed:
         return Signal(
             "WAIT",
@@ -147,6 +149,27 @@ def analyze_long_entry(
     if not isfinite(net_target_edge) or net_target_edge < min_net_edge_pct:
         return Signal("WAIT", score, "NET_EDGE_BELOW_COST_THRESHOLD")
 
+    # A relative conviction score ranks already-qualified opportunities; it is
+    # not a calibrated probability of profit. The six hard filters above remain
+    # mandatory, while these continuous features break ties between candidates.
+    trend_strength = max(0.0, (fast[-1] - slow[-1]) / current_atr)
+    momentum_strength = max(0.0, (medium[-1] - medium[-3]) / current_atr)
+    trend_score = min(100.0, 50.0 + 25.0 * trend_strength)
+    momentum_score = min(100.0, 50.0 + 150.0 * momentum_strength)
+    volume_score = min(100.0, 50.0 + 25.0 * (relative_volume - 1.0))
+    rsi_score = max(60.0, 100.0 - 5.0 * abs(current_rsi - 60.0))
+    edge_score = min(
+        100.0,
+        50.0 + 50.0 * net_target_edge / max(min_net_edge_pct, 0.005),
+    )
+    score = round(
+        0.25 * trend_score
+        + 0.20 * momentum_score
+        + 0.20 * volume_score
+        + 0.15 * rsi_score
+        + 0.20 * edge_score
+    )
+
     return Signal(
         "BUY_CANDIDATE",
         score,
@@ -154,4 +177,5 @@ def analyze_long_entry(
         entry_price=entry,
         stop_price=stop,
         target_price=target,
+        expected_net_edge_pct=net_target_edge * 100.0,
     )

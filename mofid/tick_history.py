@@ -139,7 +139,7 @@ def build_tick_minute_bars(
             symbol=symbol,
             timestamp_ms=timestamp_ms,
             trade_date=int(trade_date),
-            candle=Candle(high=high, low=low, close=close, volume=volume),
+            candle=Candle(open=minute_ticks[0][2] if minute_ticks else last_close, high=high, low=low, close=close, volume=volume),
             volume_delta=volume,
             value_delta=value,
             freshness_seconds=0.0,

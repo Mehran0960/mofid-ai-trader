@@ -53,6 +53,31 @@ class BacktestTests(unittest.TestCase):
         self.assertLess(trade.net_pnl_rial, 0)
         self.assertEqual(result.data_quality, "SAMPLED_POINT_TO_POINT_NOT_NATIVE_OHLC")
 
+
+    def test_stop_first_rule_applies_to_the_entry_bar_itself(self):
+        bars = build_bars(count=61)
+        bars[60] = SampledBar(
+            symbol="TEST",
+            timestamp_ms=bars[60].timestamp_ms,
+            trade_date=bars[60].trade_date,
+            candle=Candle(
+                open=10_000,
+                high=10_003,
+                low=9_998,
+                close=10_000,
+                volume=1_000,
+            ),
+            volume_delta=1_000,
+            value_delta=10_000_000,
+            freshness_seconds=0,
+        )
+        with patch("mofid.backtest.analyze_long_entry", side_effect=candidate_for):
+            result = run_backtest({"TEST": bars})
+
+        self.assertEqual(result.trade_count, 1)
+        self.assertEqual(result.trades[0].exit_reason, "STOP_FIRST_BOTH_TOUCHED")
+        self.assertEqual(result.trades[0].entry_at_ms, result.trades[0].exit_at_ms)
+
     def test_stop_wins_if_sampled_bar_touches_stop_and_target(self):
         bars = build_bars(count=62)
         bars[61] = SampledBar(

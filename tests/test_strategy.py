@@ -44,7 +44,9 @@ class StrategyTests(unittest.TestCase):
             candles.append(Candle(close + 0.8, close - 0.8, close, volume))
         result = analyze_long_entry(candles)
         self.assertEqual(result.action, "BUY_CANDIDATE")
-        self.assertEqual(result.score, 100)
+        self.assertGreaterEqual(result.score, 50)
+        self.assertLessEqual(result.score, 100)
+        self.assertGreater(result.expected_net_edge_pct, 0)
         self.assertGreater(result.entry_price, result.stop_price)
         self.assertGreater(result.target_price, result.entry_price)
 
