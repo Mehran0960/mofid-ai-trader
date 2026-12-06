@@ -25,6 +25,7 @@ from .market_sessions import classify_instrument, in_runner_window, market_state
 from .live_opportunities import LiveOpportunityEngine
 from .market_data import MarketDataUnavailable, fetch_client_type_all, fetch_market_watch
 from .smart_money import SmartMoneyTracker, build_market_flow_report, market_watch_freshness
+from .market_routing import map_smart_money_observations
 from .account_snapshot import collect_portfolio_structure
 
 TEHRAN = ZoneInfo("Asia/Tehran")
@@ -162,6 +163,7 @@ def load_easytrader_symbol_universe(context, bearer_token: str) -> tuple[list[di
                 "name": name,
                 "market_metadata": metadata,
                 "market_class": classify_instrument(name, metadata),
+                "is_active": row.get("isActive") is True,
             })
         return symbols, "OK"
     except Exception as exc:
@@ -613,8 +615,13 @@ MARKET_CLASSES_JSON=json.dumps({
                                     client_types.get("rows", []),
                                     freshness=freshness,
                                 )
-                                sustained = smart_money_tracker.observe(
+                                routed_observations = map_smart_money_observations(
                                     flow_report.get("observations", []),
+                                    api_symbol_universe,
+                                )
+                                flow_report["observations"] = routed_observations
+                                sustained = smart_money_tracker.observe(
+                                    routed_observations,
                                     complete_snapshot_codes=[
                                         str(row.get("insCode") or row.get("ins_code") or "").strip()
                                         for row in smart_watch.get("rows", [])
@@ -649,6 +656,26 @@ MARKET_CLASSES_JSON=json.dumps({
                                     SUSTAINED_DISTRIBUTIONS=sum(
                                         1 for item in sustained
                                         if item.get("sustained_state") == "SUSTAINED_DISTRIBUTION"
+                                    ),
+                                    BROKER_EXACT_MAPPINGS=sum(
+                                        1 for item in routed_observations
+                                        if item.get("broker_mapping_status") == "EXACT_ACTIVE_MATCH"
+                                    ),
+                                    BROKER_UNMAPPED_OR_AMBIGUOUS=sum(
+                                        1 for item in routed_observations
+                                        if item.get("broker_mapping_status") != "EXACT_ACTIVE_MATCH"
+                                    ),
+                                    SUSTAINED_ROUTABLE_ACCUMULATIONS=sum(
+                                        1 for item in sustained
+                                        if item.get("sustained_state") == "SUSTAINED_ACCUMULATION"
+                                        and item.get("broker_mapping_status") == "EXACT_ACTIVE_MATCH"
+                                        and item.get("broker_isin")
+                                    ),
+                                    SUSTAINED_ROUTABLE_DISTRIBUTIONS=sum(
+                                        1 for item in sustained
+                                        if item.get("sustained_state") == "SUSTAINED_DISTRIBUTION"
+                                        and item.get("broker_mapping_status") == "EXACT_ACTIVE_MATCH"
+                                        and item.get("broker_isin")
                                     ),
                                     FLOW_VALUE_METHOD=flow_report.get("flow_value_method", "UNKNOWN"),
                                     ASSET_FLOW_SUMMARY_JSON=json.dumps(
