@@ -64,10 +64,17 @@ jobs:
           restore-keys: |
             mofid-paper-state-
 
+      - name: Restore one-time paper seed lock
+        id: paper-seed-lock
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/mofid-paper-seed-consumed.txt
+          key: mofid-paper-seed-consumed-v1
+
       - name: Scan next-session opportunities
         env:
           PAPER_STARTING_CASH_RIAL: "100000000"
-          PAPER_STATE_ALLOW_SEED: "true"
+          PAPER_STATE_ALLOW_SEED: ${{ steps.paper-seed-lock.outputs.cache-hit != 'true' }}
           PYTHONUNBUFFERED: "1"
         run: python -m mofid.daily_signal_scan
 
@@ -77,6 +84,19 @@ jobs:
         with:
           path: reports/paper-portfolio-state.json
           key: mofid-paper-state-${{ github.run_id }}
+
+      - name: Mark one-time paper seed as consumed
+        if: success() && steps.paper-seed-lock.outputs.cache-hit != 'true' && hashFiles('reports/paper-portfolio-state.json') != ''
+        run: |
+          mkdir -p .cache
+          printf 'consumed\\n' > .cache/mofid-paper-seed-consumed.txt
+
+      - name: Save one-time paper seed lock
+        if: success() && hashFiles('.cache/mofid-paper-seed-consumed.txt') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/mofid-paper-seed-consumed.txt
+          key: mofid-paper-seed-consumed-v1
 
       - name: Publish machine-readable scan report
         if: always()
