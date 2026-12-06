@@ -27,6 +27,14 @@ class MarketRoutingTests(unittest.TestCase):
         self.assertEqual(mapped[0]["broker_mapping_status"], "NO_EXACT_MATCH")
         self.assertIsNone(mapped[0]["broker_isin"])
 
+    def test_session_catalogue_shape_is_active_is_supported(self):
+        mapped = map_smart_money_observations(
+            [{"symbol": "فولاد"}],
+            [{"name": "فولاد", "isin": "IRO1FOLD0001", "is_active": True}],
+        )
+        self.assertEqual(mapped[0]["broker_mapping_status"], "EXACT_ACTIVE_MATCH")
+        self.assertEqual(mapped[0]["broker_isin"], "IRO1FOLD0001")
+
     def test_inactive_catalogue_symbol_is_not_order_routable(self):
         mapped = map_smart_money_observations(
             [{"symbol": "فولاد"}],
