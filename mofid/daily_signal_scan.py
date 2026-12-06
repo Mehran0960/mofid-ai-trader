@@ -30,7 +30,7 @@ from .strategy import STRATEGY_NAMES, Signal, atr, analyze_long_entry
 from .historical_research import select_liquid_universe
 
 TEHRAN = ZoneInfo("Asia/Tehran")
-MAX_UNIVERSE = 30
+MAX_UNIVERSE = 50
 MIN_HISTORY_BARS = 120
 MIN_SYMBOLS = 5
 WORKERS = 6
@@ -323,9 +323,19 @@ def summarize_strategy_diagnostics(
             if signal.action == "BUY_CANDIDATE":
                 item["candidates"] += 1
             else:
-                reason = (signal.reason or signal.action or "UNKNOWN_REJECTION").split(":", 1)[0]
+                reason = signal.reason or signal.action or "UNKNOWN_REJECTION"
+                if reason.startswith("FILTERS_NOT_ALIGNED:"):
+                    failed_checks = [
+                        part.strip()
+                        for part in reason.split(":", 1)[1].split(",")
+                        if part.strip()
+                    ]
+                    reasons = failed_checks or ["FILTERS_NOT_ALIGNED"]
+                else:
+                    reasons = [reason.split(":", 1)[0]]
                 rejections = item["rejections"]
-                rejections[reason] = rejections.get(reason, 0) + 1
+                for rejection in reasons:
+                    rejections[rejection] = rejections.get(rejection, 0) + 1
     return diagnostics
 
 
@@ -505,6 +515,7 @@ def main() -> int:
             market_date, selected = select_liquid_universe(
                 snapshot.get("rows"),
                 fallback_date=int(datetime.now(TEHRAN).strftime("%Y%m%d")),
+                max_symbols=MAX_UNIVERSE,
             )
             universe_source = "TSETMC_MARKET_WATCH_UNIVERSE_ONLY"
         except Exception as exc:
@@ -514,7 +525,10 @@ def main() -> int:
                 type(exc).__name__,
             )
     else:
-        market_date, selected = select_liquid_universe(latest_rows)
+        market_date, selected = select_liquid_universe(
+            latest_rows,
+            max_symbols=MAX_UNIVERSE,
+        )
 
     if market_date is None or len(selected) < MIN_SYMBOLS:
         return _write_failure_report(

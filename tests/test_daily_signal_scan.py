@@ -17,7 +17,7 @@ from mofid.daily_signal_scan import (
 )
 from mofid.observations import SampledBar
 from mofid.regime import MarketRegime
-from mofid.strategy import Candle, STRATEGY_NAMES
+from mofid.strategy import Candle, STRATEGY_NAMES, Signal
 
 
 def breakout_history(symbol="TEST", latest_date=20261206):
@@ -92,9 +92,9 @@ class DailySignalScanTests(unittest.TestCase):
     def test_daily_scanner_queries_the_full_30_symbol_universe(self):
         selected = [{"symbol": f"S{i}"} for i in range(35)]
         requested = select_history_universe(selected)
-        self.assertEqual(MAX_UNIVERSE, 30)
-        self.assertEqual(len(requested), 30)
-        self.assertEqual(requested[-1]["symbol"], "S29")
+        self.assertEqual(MAX_UNIVERSE, 50)
+        self.assertEqual(len(requested), 35)
+        self.assertEqual(requested[-1]["symbol"], "S34")
 
     def test_strategy_diagnostics_count_candidates_without_changing_gates(self):
         diagnostics = summarize_strategy_diagnostics(
@@ -105,6 +105,23 @@ class DailySignalScanTests(unittest.TestCase):
         self.assertEqual(diagnostics["breakout_20"]["evaluated_symbols"], 1)
         self.assertEqual(diagnostics["breakout_20"]["candidates"], 1)
         self.assertFalse(diagnostics["breakout_20"]["blocked_by_regime"])
+
+    def test_strategy_diagnostics_split_individual_failed_filters(self):
+        with patch(
+            "mofid.daily_signal_scan.analyze_long_entry",
+            return_value=Signal(
+                "WAIT", 20, "FILTERS_NOT_ALIGNED:EMA_TREND,RSI_RANGE"
+            ),
+        ):
+            diagnostics = summarize_strategy_diagnostics(
+                {"TEST": breakout_history()},
+                market_date=20261206,
+                regime_label="BULL",
+            )
+        self.assertEqual(
+            diagnostics["trend_confluence"]["rejections"],
+            {"EMA_TREND": 1, "RSI_RANGE": 1},
+        )
 
     def test_strategy_diagnostics_explain_market_regime_blocks(self):
         diagnostics = summarize_strategy_diagnostics(

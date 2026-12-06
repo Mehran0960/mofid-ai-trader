@@ -58,6 +58,7 @@ def select_liquid_universe(
     rows: object,
     *,
     fallback_date: int | None = None,
+    max_symbols: int = MAX_SYMBOLS,
 ) -> tuple[int | None, list[dict]]:
     """Normalise Worker snapshots or raw TSETMC market-watch rows.
 
@@ -116,10 +117,12 @@ def select_liquid_universe(
         if previous is None or _number(row.get("traded_value")) > _number(previous.get("traded_value")):
             by_code[code] = row
 
+    if max_symbols < 1:
+        raise ValueError("max_symbols must be positive")
     selected = sorted(
         by_code.values(),
         key=lambda row: (-_number(row.get("traded_value")), str(row.get("symbol") or "")),
-    )[:MAX_SYMBOLS]
+    )[:max_symbols]
     return latest_date, selected
 
 
