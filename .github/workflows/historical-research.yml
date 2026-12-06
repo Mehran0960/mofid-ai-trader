@@ -4,23 +4,9 @@ on:
   workflow_dispatch:
   schedule:
     # Run after the Tehran equity session, when the public monitor has saved the final snapshot.
-    - cron: "45 12 * * SAT,SUN,MON,TUE,WED"
+    # Full tick and multi-strategy research is weekly; the lighter scanner runs daily.
+    - cron: "45 12 * * WED"
       timezone: "Asia/Tehran"
-  push:
-    branches:
-      - main
-    paths:
-      - "mofid/backtest.py"
-      - "mofid/paper_portfolio.py"
-      - "mofid/daily_signal_scan.py"
-      - "mofid/market_data.py"
-      - "mofid/daily_history.py"
-      - "mofid/historical_research.py"
-      - "mofid/paper_session_report.py"
-      - "mofid/tick_history.py"
-      - "mofid/strategy.py"
-      - "tests/**"
-      - ".github/workflows/historical-research.yml"
 
 permissions:
   contents: read

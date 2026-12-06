@@ -172,7 +172,7 @@ def fetch_daily_history(item: Mapping[str, object]) -> tuple[str, list[SampledBa
     payload = None
     for attempt in range(2):
         try:
-            with urllib.request.urlopen(request, timeout=18) as response:
+            with urllib.request.urlopen(request, timeout=12) as response:
                 if response.status != 200:
                     raise RuntimeError(f"HTTP_{response.status}")
                 payload = json.loads(response.read(12_000_000).decode("utf-8-sig"))

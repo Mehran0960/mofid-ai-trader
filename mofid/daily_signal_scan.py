@@ -33,10 +33,10 @@ from .strategy import STRATEGY_NAMES, Signal, atr, analyze_long_entry
 from .historical_research import select_liquid_universe
 
 TEHRAN = ZoneInfo("Asia/Tehran")
-MAX_UNIVERSE = 20
+MAX_UNIVERSE = 12
 MIN_HISTORY_BARS = 120
 MIN_SYMBOLS = 5
-WORKERS = 5
+WORKERS = 6
 OUTPUT_DIR = Path("reports")
 
 
