@@ -145,7 +145,7 @@ def fetch_client_type_all(timeout: float = 20.0) -> dict:
 def fetch_client_type_snapshot(ins_code: str, timeout: float = 8.0) -> dict:
     """Fetch the current-day real/legal buyer-seller snapshot for one instrument."""
     code = str(ins_code or "").strip()
-    if not re.fullmatch(r"\\d{5,24}", code):
+    if not re.fullmatch(r"\d{5,24}", code):
         raise ValueError("ins_code must be a 5-24 digit TSETMC instrument code")
     if timeout <= 0 or timeout > 30:
         raise ValueError("timeout must be between 0 and 30 seconds")
@@ -206,7 +206,7 @@ def fetch_client_type_snapshots(
         raise ValueError("max_workers must be between 1 and 16")
 
     codes = list(dict.fromkeys(str(code or "").strip() for code in ins_codes))
-    codes = [code for code in codes if re.fullmatch(r"\\d{5,24}", code)]
+    codes = [code for code in codes if re.fullmatch(r"\d{5,24}", code)]
     if len(codes) > 200:
         raise ValueError("current client-type sample is capped at 200 instruments")
 
