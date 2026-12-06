@@ -8,6 +8,8 @@ from mofid.market_data import (
     fetch_client_type_all,
     fetch_client_type_snapshot,
     fetch_client_type_snapshots,
+    fetch_client_type_history_day,
+    fetch_client_type_history_days,
     fetch_market_watch,
 )
 
@@ -138,6 +140,69 @@ class MarketDataSourceTests(unittest.TestCase):
     def test_current_day_client_type_batch_caps_requests(self):
         with self.assertRaises(ValueError):
             fetch_client_type_snapshots([str(i + 100000) for i in range(201)])
+
+
+
+class HistoricalClientTypeSourceTests(unittest.TestCase):
+    @patch("mofid.market_data.urlopen")
+    def test_history_day_parses_completed_session_after_market_close(self, urlopen):
+        payload = {"clientType": {
+            "insCode": "123456789",
+            "recDate": 20261206,
+            "buy_I_Value": 40_000,
+            "sell_I_Value": 50_000,
+            "buy_N_Value": 60_000,
+            "sell_N_Value": 50_000,
+        }}
+        urlopen.return_value = FakeResponse(json.dumps(payload).encode())
+        result = fetch_client_type_history_day("123456789", "2026-12-06")
+        self.assertEqual(result["recDate"], 20261206)
+        self.assertEqual(result["buy_N_Value"], 60_000)
+        request = urlopen.call_args.args[0]
+        self.assertIn("/api/ClientType/GetClientTypeHistory/123456789/20261206", request.full_url)
+
+    @patch("mofid.market_data.urlopen")
+    def test_history_day_rejects_instrument_or_date_mismatch(self, urlopen):
+        payload = {"clientType": {
+            "insCode": "999999999",
+            "recDate": 20261206,
+            "buy_I_Value": 1, "sell_I_Value": 1,
+            "buy_N_Value": 1, "sell_N_Value": 1,
+        }}
+        urlopen.return_value = FakeResponse(json.dumps(payload).encode())
+        with self.assertRaises(MarketDataUnavailable):
+            fetch_client_type_history_day("123456789", 20261206)
+
+    def test_history_day_validates_date_and_instrument(self):
+        for code, date in [("123", 20261206), ("123456789", 20260230), ("123456789", "yesterday")]:
+            with self.subTest(code=code, date=date):
+                with self.assertRaises(ValueError):
+                    fetch_client_type_history_day(code, date)
+
+    @patch("mofid.market_data.urlopen")
+    def test_history_batch_returns_success_and_failure_counts(self, urlopen):
+        def response_for(request, timeout):
+            if "222222222" in request.full_url:
+                raise TimeoutError("simulated timeout")
+            body = json.dumps({"clientType": {
+                "insCode": "111111111", "recDate": 20261206,
+                "buy_I_Value": 100, "sell_I_Value": 80,
+                "buy_N_Value": 90, "sell_N_Value": 110,
+            }}).encode()
+            return FakeResponse(body)
+        urlopen.side_effect = response_for
+        result = fetch_client_type_history_days(
+            ["111111111", "222222222", "111111111"], 20261206, max_workers=2
+        )
+        self.assertEqual(result["requested_count"], 2)
+        self.assertEqual(result["row_count"], 1)
+        self.assertEqual(result["failed_count"], 1)
+
+    def test_history_batch_caps_sample(self):
+        with self.assertRaises(ValueError):
+            fetch_client_type_history_days(
+                [str(i + 100000) for i in range(201)], 20261206
+            )
 
 
 
