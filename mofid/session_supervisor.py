@@ -22,6 +22,7 @@ from playwright.sync_api import sync_playwright
 
 from .order_form_probe import get_top_market_symbol, probe_order_forms
 from .market_sessions import classify_instrument, in_runner_window, market_state, runner_window
+from .live_opportunities import LiveOpportunityEngine
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 APP_URL = "https://d.easytrader.ir/"
@@ -171,7 +172,7 @@ def fetch_easytrader_quote_batch(
 ) -> dict:
     """Read one rotating quote batch; never calls money, portfolio or order APIs."""
     if not symbols:
-        return {"status": "NO_SYMBOLS", "quote_rows": 0, "top_movers": []}
+        return {"status": "NO_SYMBOLS", "quote_rows": 0, "top_movers": [], "observations": []}
     try:
         response = context.request.post(
             "https://api-mts.orbis.easytrader.ir/symbols/api/marketdata/v2",
@@ -180,16 +181,17 @@ def fetch_easytrader_quote_batch(
             timeout=10_000,
         )
         if response.status != 200:
-            return {"status": "QUOTES_HTTP_" + str(response.status), "quote_rows": 0, "top_movers": []}
+            return {"status": "QUOTES_HTTP_" + str(response.status), "quote_rows": 0, "top_movers": [], "observations": []}
         payload = response.json()
         rows = payload if isinstance(payload, list) else (
             payload.get("marketData") if isinstance(payload, dict) else []
         )
         if not isinstance(rows, list):
-            return {"status": "QUOTES_SCHEMA_INVALID", "quote_rows": 0, "top_movers": []}
+            return {"status": "QUOTES_SCHEMA_INVALID", "quote_rows": 0, "top_movers": [], "observations": []}
         names = {item["isin"]: item["name"] for item in symbols}
         classes = {item["isin"]: item.get("market_class", "instrument_specific") for item in symbols}
         movers = []
+        observations = []
         traded_rows = 0
         for row in rows:
             if not isinstance(row, dict):
@@ -203,11 +205,31 @@ def fetch_easytrader_quote_batch(
                 continue
             change_pct = (last / close - 1.0) * 100.0
             isin = str(row.get("symbolIsin") or "")
+            symbol_name = names.get(isin, "UNKNOWN")
+            market_class = classes.get(isin, "instrument_specific")
+            best_bid = float(row.get("bestBuyPrice") or row.get("bestBidPrice") or 0)
+            best_ask = float(row.get("bestSellPrice") or row.get("bestAskPrice") or 0)
+            traded_shares = float(
+                row.get("totalNumberOfSharesTraded")
+                or row.get("totalTradeVolume")
+                or 0
+            )
             movers.append({
-                "symbol": names.get(isin, "UNKNOWN"),
-                "market_class": classes.get(isin, "instrument_specific"),
+                "symbol": symbol_name,
+                "market_class": market_class,
                 "change_pct": round(change_pct, 2),
                 "traded_value_rial": int(traded_value),
+            })
+            observations.append({
+                "isin": isin,
+                "symbol": symbol_name,
+                "market_class": market_class,
+                "last_price": last,
+                "close_price": close,
+                "traded_value_rial": traded_value,
+                "traded_shares": traded_shares,
+                "best_buy_price": best_bid,
+                "best_sell_price": best_ask,
             })
         movers.sort(key=lambda item: (-item["change_pct"], -item["traded_value_rial"]))
         return {
@@ -216,9 +238,10 @@ def fetch_easytrader_quote_batch(
             "traded_rows": traded_rows,
             "positive_movers": sum(1 for item in movers if item["change_pct"] > 0),
             "top_movers": movers[:5],
+            "observations": observations,
         }
     except Exception as exc:
-        return {"status": "QUOTES_" + type(exc).__name__, "quote_rows": 0, "top_movers": []}
+        return {"status": "QUOTES_" + type(exc).__name__, "quote_rows": 0, "top_movers": [], "observations": []}
 
 
 def inspect_public_market_surface(page, network_paths: set[str]) -> dict:
@@ -329,6 +352,7 @@ def main() -> int:
     market_auth_state: dict = {}
     api_symbol_universe: list[dict] = []
     api_symbol_cursor = 0
+    opportunity_engine = LiveOpportunityEngine()
     api_token_warning_emitted = False
     order_form_probe_done = False
     order_form_probe_attempts = 0
@@ -453,6 +477,16 @@ MARKET_CLASSES_JSON=json.dumps({
                             market_auth_state["bearer_token"],
                             batch,
                         )
+                        sampled_at = time.time()
+                        opportunity_engine.observe(
+                            quote_summary.get("observations", []),
+                            observed_at=sampled_at,
+                        )
+                        top_opportunities = opportunity_engine.rank(now=sampled_at, limit=10)
+                        short_term_setups = sum(
+                            1 for item in top_opportunities
+                            if item.get("watch_state") == "SHORT_TERM_WATCH"
+                        )
                         emit(
                             "MOFID_READONLY_MARKET_SCAN",
                             POLL=polls + 1,
@@ -469,6 +503,8 @@ MARKET_CLASSES_JSON=json.dumps({
                                 for key in ("equity", "fixed_income", "gold_silver", "agriculture")
                             }, ensure_ascii=False, separators=(",", ":")),
                             TOP_MOVERS_JSON=json.dumps(quote_summary.get("top_movers", []), ensure_ascii=False, separators=(",", ":")),
+                            SHORT_TERM_WATCH_COUNT=short_term_setups,
+                            TOP_OPPORTUNITIES_JSON=json.dumps(top_opportunities, ensure_ascii=False, separators=(",", ":")),
                         )
                         api_symbol_cursor = (api_symbol_cursor + batch_size) % len(api_symbol_universe)
                     elif not api_token_warning_emitted:
