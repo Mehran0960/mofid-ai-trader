@@ -25,6 +25,7 @@ from playwright.sync_api import sync_playwright
 from .order_form_probe import get_catalogue_probe_symbol, get_top_market_symbol, probe_order_forms
 from .ui_order_reconciliation import OrderBookInspectionError, inspect_visible_order_book
 from .broker_market_feed import BrokerMarketFeedError, ingest_quote_batch
+from .schema_diagnostics import summarise_field_names
 from .market_sessions import classify_instrument, in_runner_window, market_state, runner_window
 from .live_opportunities import LiveOpportunityEngine
 from .native_quote_signals import DEFAULT_NATIVE_POLICIES, qualify_native_quote_candidates
@@ -204,6 +205,7 @@ def load_easytrader_symbol_universe(context, bearer_token: str) -> tuple[list[di
             return [], "SYMBOLS_SCHEMA_INVALID"
         symbols = []
         seen = set()
+        source_field_names = summarise_field_names(rows)
         for row in rows:
             if not isinstance(row, dict):
                 continue
@@ -221,13 +223,16 @@ def load_easytrader_symbol_universe(context, bearer_token: str) -> tuple[list[di
                 if isinstance(value, (str, int, float)) and str(value).strip():
                     metadata_parts.append(str(value).strip()[:80])
             metadata = " ".join(metadata_parts)[:500]
-            symbols.append({
+            symbol_item = {
                 "isin": isin,
                 "name": name,
                 "market_metadata": metadata,
                 "market_class": classify_instrument(name, metadata),
                 "is_active": row.get("isActive") is True,
-            })
+            }
+            if not symbols:
+                symbol_item["_catalogue_field_names"] = source_field_names
+            symbols.append(symbol_item)
         return symbols, "OK"
     except Exception as exc:
         return [], "SYMBOLS_" + type(exc).__name__
@@ -255,7 +260,8 @@ def fetch_easytrader_quote_batch(
             payload.get("marketData") if isinstance(payload, dict) else []
         )
         if not isinstance(rows, list):
-            return {"status": "QUOTES_SCHEMA_INVALID", "quote_rows": 0, "top_movers": [], "observations": []}
+            return {"status": "QUOTES_SCHEMA_INVALID", "quote_rows": 0, "top_movers": [], "observations": [], "quote_field_names": []}
+        quote_field_names = summarise_field_names(rows)
         names = {item["isin"]: item["name"] for item in symbols}
         classes = {item["isin"]: item.get("market_class", "instrument_specific") for item in symbols}
         tsetmc_codes = {item["isin"]: item.get("tsetmc_ins_code") for item in symbols}
@@ -319,6 +325,7 @@ def fetch_easytrader_quote_batch(
             "positive_movers": sum(1 for item in movers if item["change_pct"] > 0),
             "top_movers": movers[:5],
             "observations": observations,
+            "quote_field_names": quote_field_names,
         }
     except Exception as exc:
         return {"status": "QUOTES_" + type(exc).__name__, "quote_rows": 0, "top_movers": [], "observations": []}
@@ -517,6 +524,7 @@ def main() -> int:
     broker_quote_cursor = 0
     broker_quote_universe_updated_at = 0.0
     broker_quote_universe_source = "NONE"
+    broker_quote_schema_logged = False
     opportunity_engine = LiveOpportunityEngine(max_quote_age_seconds=240)
     # This engine consumes Mofid quotes independently of TSETMC identity.
     native_quote_engine = LiveOpportunityEngine(max_quote_age_seconds=240)
@@ -588,6 +596,11 @@ MARKET_CLASSES_JSON=json.dumps({
                             key: sum(1 for item in api_symbol_universe if item.get("market_class") == key)
                             for key in sorted({item.get("market_class", "instrument_specific") for item in api_symbol_universe})
                         }, ensure_ascii=False, separators=(",", ":")),
+                        CATALOGUE_FIELD_NAMES_JSON=json.dumps(
+                            api_symbol_universe[0].get("_catalogue_field_names", []) if api_symbol_universe else [],
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        ),
 
                         AUTH_TOKEN_PERSISTED="false",
                     )
@@ -1172,6 +1185,14 @@ MARKET_CLASSES_JSON=json.dumps({
                             1 for item in top_opportunities
                             if item.get("watch_state") == "SHORT_TERM_WATCH"
                         )
+                        quote_field_names_json = "[]"
+                        if not broker_quote_schema_logged and quote_summary.get("quote_field_names"):
+                            quote_field_names_json = json.dumps(
+                                quote_summary.get("quote_field_names", []),
+                                ensure_ascii=False,
+                                separators=(",", ":"),
+                            )
+                            broker_quote_schema_logged = True
                         emit(
                             "MOFID_READONLY_MARKET_SCAN",
                             POLL=polls + 1,
@@ -1181,6 +1202,7 @@ MARKET_CLASSES_JSON=json.dumps({
                             FULL_BROKER_CATALOGUE=len(api_symbol_universe),
                             STATUS=quote_summary.get("status", "UNKNOWN"),
                             QUOTES=quote_summary.get("quote_rows", 0),
+                            QUOTE_FIELD_NAMES_JSON=quote_field_names_json,
                             FRESH_QUOTES=len(fresh_observations),
                             TSETMC_SIGNAL_QUOTES=len(signal_observations),
                             MOFID_NATIVE_QUOTES=native_quote_count,

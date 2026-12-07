@@ -62,6 +62,30 @@ def find_offline_related_controls(
     return tuple(matches)
 
 
+TICKET_CONTROL_FIELDS = (
+    "tag", "type", "data_cy", "name", "placeholder", "aria_label",
+    "label_text", "button_text", "disabled",
+    "min_attribute", "max_attribute", "step_attribute",
+)
+
+
+def sanitise_visible_ticket_control(
+    row: object,
+    *,
+    side: str,
+) -> dict[str, str] | None:
+    """Keep control labels and static HTML constraints; never keep live values."""
+    if not isinstance(row, dict) or side not in {"BUY", "SELL"}:
+        return None
+    clean = {
+        key: str(row.get(key) or "")[:80]
+        for key in TICKET_CONTROL_FIELDS
+        if key in row and isinstance(row.get(key), (str, int, float, bool))
+    }
+    clean["side"] = side
+    return clean
+
+
 def inspect_visible_ticket_controls(page, side: str) -> list[dict[str, str]]:
     """Capture labels and attributes of visible draft-ticket controls only."""
     try:
@@ -89,7 +113,10 @@ def inspect_visible_ticket_controls(page, side: str) -> list[dict[str, str]]:
                 label_text: label,
                 button_text: String(element.innerText || element.textContent || "")
                   .replace(/\\s+/g," ").trim().slice(0,80),
-                disabled: String(Boolean(element.disabled))
+                disabled: String(Boolean(element.disabled)),
+                min_attribute: String(element.getAttribute("min") || "").slice(0,40),
+                max_attribute: String(element.getAttribute("max") || "").slice(0,40),
+                step_attribute: String(element.getAttribute("step") || "").slice(0,40)
               };
             })"""
         )
@@ -97,15 +124,9 @@ def inspect_visible_ticket_controls(page, side: str) -> list[dict[str, str]]:
         return []
     clean = []
     for row in rows if isinstance(rows, list) else []:
-        if not isinstance(row, dict):
-            continue
-        item = {
-            str(key): str(value)[:80]
-            for key, value in row.items()
-            if isinstance(key, str) and isinstance(value, (str, int, float, bool))
-        }
-        item["side"] = side
-        clean.append(item)
+        item = sanitise_visible_ticket_control(row, side=side)
+        if item is not None:
+            clean.append(item)
     return clean
 
 
