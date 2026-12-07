@@ -109,6 +109,29 @@ def inspect_visible_ticket_controls(page, side: str) -> list[dict[str, str]]:
     return clean
 
 
+def get_catalogue_probe_symbol(
+    symbols: list[dict],
+    rank: int = 0,
+) -> str | None:
+    """Choose an active cash-market symbol from the broker catalogue for UI inspection."""
+    if rank < 0:
+        return None
+    eligible = []
+    for market_class in ("equity", "gold_silver", "fixed_income"):
+        for item in symbols:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            if (
+                item.get("is_active") is True
+                and item.get("market_class") == market_class
+                and name
+            ):
+                eligible.append(name)
+    unique = list(dict.fromkeys(eligible))
+    return unique[rank] if rank < len(unique) else None
+
+
 def get_top_market_symbol(rank: int = 0) -> str | None:
     request = urllib.request.Request(
         MARKET_URL,
