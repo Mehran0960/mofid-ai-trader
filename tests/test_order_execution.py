@@ -150,130 +150,21 @@ class OrderExecutionTests(unittest.TestCase):
         dry = gateway.submit(draft(), dec, now=NOW, dry_run=True)
         self.assertEqual(dry["status"], "DRY_RUN")
 
-    def test_gateway_submits_once_and_verifies_order_id(self):
-        class Resp:
-            def __init__(self, payload, status=200):
-                self.status = status
-                self.payload = payload
-
-            def json(self):
-                return self.payload
-
+    def test_mts_http_gateway_is_locked_even_if_live_flag_is_true(self):
         class FakeContext:
-            def __init__(self):
-                self.posts = 0
-                self.gets = 0
+            def post(self, *args, **kwargs):
+                raise AssertionError("MTS HTTP live submission must stay locked")
 
-            def get(self, url, **kwargs):
-                self.gets += 1
-                return Resp({"orders": [] if self.gets == 1 else [{"id": "ORDER1"}]})
-
-            def post(self, url, **kwargs):
-                self.posts += 1
-                return Resp({"isSuccessful": True, "id": "ORDER1"})
+            def get(self, *args, **kwargs):
+                raise AssertionError("MTS HTTP order reads are not part of UI execution")
 
         dec = evaluate_order(draft(), portfolio(), now=NOW)
-        context = FakeContext()
-        gateway = EasyTraderOrderGateway(context, "t" * 100, live_enabled=True)
-        result = gateway.submit(draft(), dec, now=NOW, dry_run=False)
-        self.assertEqual(result["status"], "BROKER_ORDER_CONFIRMED")
-        self.assertEqual(context.posts, 1)
-        self.assertEqual(context.gets, 2)
-
-    def test_gateway_blocks_duplicate_or_unknown_open_order_before_post(self):
-        class Resp:
-            status = 200
-
-            def __init__(self, payload):
-                self.payload = payload
-
-            def json(self):
-                return self.payload
-
-        class ExistingOrderContext:
-            def __init__(self, state):
-                self.state = state
-                self.posts = 0
-
-            def get(self, url, **kwargs):
-                return Resp({
-                    "orders": [{
-                        "id": "OLD",
-                        "symbolIsin": "IR0TEST00001",
-                        "side": 0,
-                        "orderState": self.state,
-                    }]
-                })
-
-            def post(self, url, **kwargs):
-                self.posts += 1
-                return Resp({"isSuccessful": True, "id": "NEW"})
-
-        dec = evaluate_order(draft(), portfolio(), now=NOW)
-        for state in (6, 8, None):
-            ctx = ExistingOrderContext(state)
-            gateway = EasyTraderOrderGateway(ctx, "t" * 100, live_enabled=True)
-            with self.assertRaises(OrderSubmissionRejected):
-                gateway.submit(draft(), dec, now=NOW, dry_run=False)
-            self.assertEqual(ctx.posts, 0)
-
-        # A clearly cancelled order must not block a new one.
-        ctx = ExistingOrderContext(3)
-        gateway = EasyTraderOrderGateway(ctx, "t" * 100, live_enabled=True)
-        reads = {"count": 0}
-        def cancelled_then_new(*args, **kwargs):
-            reads["count"] += 1
-            old = {"id":"OLD","symbolIsin":"IR0TEST00001","side":0,"orderState":3}
-            if reads["count"] == 1:
-                return Resp({"orders": [old]})
-            return Resp({"orders": [old, {"id":"NEW","symbolIsin":"IR0TEST00001","side":0,"orderState":6}]})
-        ctx.get = cancelled_then_new
-        result = gateway.submit(draft(), dec, now=NOW, dry_run=False)
-        self.assertEqual(result["status"], "BROKER_ORDER_CONFIRMED")
-        self.assertEqual(ctx.posts, 1)
-
-
-    def test_gateway_does_not_retry_rejected_or_unconfirmed_orders(self):
-        class Resp:
-            status = 200
-
-            def __init__(self, payload):
-                self.payload = payload
-
-            def json(self):
-                return self.payload
-
-        class RejectContext:
-            def __init__(self):
-                self.posts = 0
-
-            def get(self, url, **kwargs):
-                return Resp({"orders": []})
-
-            def post(self, url, **kwargs):
-                self.posts += 1
-                return Resp({"isSuccessful": False, "omsError": [{"code": 8006}]})
-
-        dec = evaluate_order(draft(), portfolio(), now=NOW)
-        reject = RejectContext()
-        gateway = EasyTraderOrderGateway(reject, "t" * 100, live_enabled=True)
-        with self.assertRaises(OrderSubmissionRejected):
+        gateway = EasyTraderOrderGateway(FakeContext(), "t" * 100, live_enabled=True)
+        with self.assertRaises(LiveTradingDisabled):
             gateway.submit(draft(), dec, now=NOW, dry_run=False)
-        self.assertEqual(reject.posts, 1)
-
-        class UncertainContext(RejectContext):
-            def post(self, url, **kwargs):
-                self.posts += 1
-                return Resp({"isSuccessful": True, "id": "ORDER2"})
-
-            def get(self, url, **kwargs):
-                return Resp({"orders": []})
-
-        uncertain = UncertainContext()
-        gateway = EasyTraderOrderGateway(uncertain, "t" * 100, live_enabled=True)
-        with self.assertRaises(OrderSubmissionUncertain):
-            gateway.submit(draft(), dec, now=NOW, dry_run=False)
-        self.assertEqual(uncertain.posts, 1)
+        dry = gateway.submit(draft(), dec, now=NOW, dry_run=True)
+        self.assertEqual(dry["status"], "DRY_RUN")
+        self.assertFalse(dry["broker_order_verified"])
 
 
 if __name__ == "__main__":
