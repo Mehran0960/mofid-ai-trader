@@ -90,41 +90,63 @@ def sanitise_visible_ticket_control(
 
 
 def inspect_visible_ticket_controls(page, side: str) -> list[dict[str, str]]:
-    """Capture labels and attributes of visible draft-ticket controls only."""
+    """Capture only the visible order-ticket controls; never capture live values."""
+    if side not in {"BUY", "SELL"}:
+        return []
     try:
-        rows = page.locator(
-            "input, select, textarea, button, [role='radio'], [role='checkbox']"
-        ).evaluate_all(
-            """elements => elements.filter(element => {
-              const rect = element.getBoundingClientRect();
-              const style = getComputedStyle(element);
-              return rect.width > 0 && rect.height > 0 &&
-                style.display !== "none" && style.visibility !== "hidden";
-            }).slice(0, 60).map(element => {
-              const label = element.labels && element.labels.length
-                ? [...element.labels].map(node =>
-                    (node.innerText || node.textContent || "").replace(/\\s+/g," ").trim()
-                  ).join(" ").slice(0,80)
-                : "";
-              return {
-                tag: String(element.tagName || "").toLowerCase().slice(0,12),
-                type: String(element.getAttribute("type") || "").slice(0,24),
-                data_cy: String(element.getAttribute("data-cy") || "").slice(0,80),
-                name: String(element.getAttribute("name") || "").slice(0,80),
-                placeholder: String(element.getAttribute("placeholder") || "").slice(0,80),
-                aria_label: String(element.getAttribute("aria-label") || "").slice(0,80),
-                label_text: label,
-                button_text: String(element.innerText || element.textContent || "")
-                  .replace(/\\s+/g," ").trim().slice(0,80),
-                disabled: String(Boolean(element.disabled)),
-                min_attribute: String(element.getAttribute("min") || "").slice(0,40),
-                max_attribute: String(element.getAttribute("max") || "").slice(0,40),
-                step_attribute: String(element.getAttribute("step") || "").slice(0,40),
-                class_name: String(typeof element.className === "string" ? element.className : "").slice(0,100),
-                aria_pressed: String(element.getAttribute("aria-pressed") || "").slice(0,24),
-                aria_selected: String(element.getAttribute("aria-selected") || "").slice(0,24)
+        rows = page.evaluate(
+            """side => {
+              const submitSelector = side === "BUY"
+                ? '[data-cy="oms-order-form-submit-button-buy"]'
+                : '[data-cy="oms-order-form-submit-button-sell"]';
+              const submit = document.querySelector(submitSelector);
+              if (!submit) return [];
+              let root = submit;
+              for (let depth = 0; root && depth < 12; depth++) {
+                const hasPrice = root.querySelector('[data-cy="order-form-input-price"]');
+                const hasQuantity = root.querySelector('[data-cy="order-form-input-quantity"]');
+                const hasOffline = [...root.querySelectorAll("button")].some(
+                  button => (button.innerText || button.textContent || "").replace(/\\s+/g," ").trim() === "آفلاین"
+                );
+                if (hasPrice && hasQuantity && hasOffline) break;
+                root = root.parentElement;
+              }
+              if (!root || root === document.body) return [];
+              const visible = element => {
+                const rect = element.getBoundingClientRect();
+                const style = getComputedStyle(element);
+                return rect.width > 0 && rect.height > 0 &&
+                  style.display !== "none" && style.visibility !== "hidden";
               };
-            })"""
+              return [...root.querySelectorAll(
+                'input, select, textarea, button, [role="radio"], [role="checkbox"]'
+              )].filter(visible).slice(0,80).map(element => {
+                const label = element.labels && element.labels.length
+                  ? [...element.labels].map(node =>
+                      (node.innerText || node.textContent || "").replace(/\\s+/g," ").trim()
+                    ).join(" ").slice(0,80)
+                  : "";
+                return {
+                  tag: String(element.tagName || "").toLowerCase().slice(0,12),
+                  type: String(element.getAttribute("type") || "").slice(0,24),
+                  data_cy: String(element.getAttribute("data-cy") || "").slice(0,80),
+                  name: String(element.getAttribute("name") || "").slice(0,80),
+                  placeholder: String(element.getAttribute("placeholder") || "").slice(0,80),
+                  aria_label: String(element.getAttribute("aria-label") || "").slice(0,80),
+                  label_text: label,
+                  button_text: String(element.innerText || element.textContent || "")
+                    .replace(/\\s+/g," ").trim().slice(0,80),
+                  disabled: String(Boolean(element.disabled)),
+                  min_attribute: String(element.getAttribute("min") || "").slice(0,40),
+                  max_attribute: String(element.getAttribute("max") || "").slice(0,40),
+                  step_attribute: String(element.getAttribute("step") || "").slice(0,40),
+                  class_name: String(typeof element.className === "string" ? element.className : "").slice(0,100),
+                  aria_pressed: String(element.getAttribute("aria-pressed") || "").slice(0,24),
+                  aria_selected: String(element.getAttribute("aria-selected") || "").slice(0,24)
+                };
+              });
+            }""",
+            side,
         )
     except Exception:
         return []
@@ -218,14 +240,13 @@ def _probe_offline_mode_button(page, side: str) -> dict[str, str]:
     triggered during this isolated click is aborted and recorded by path only.
     No price/quantity is entered and no final order-submit control is clicked.
     """
-    buttons = page.locator("button")
+    selector = f"button.order-form-{side.lower()}-tab"
+    buttons = page.locator(selector)
     candidate = None
     try:
         for index in range(buttons.count()):
             button = buttons.nth(index)
-            if not button.is_visible():
-                continue
-            if (button.inner_text(timeout=1_000) or "").strip() == "آفلاین":
+            if button.is_visible() and (button.inner_text(timeout=1_000) or "").strip() == "آفلاین":
                 candidate = button
                 break
     except Exception:
