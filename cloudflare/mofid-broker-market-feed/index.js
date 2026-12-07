@@ -94,7 +94,7 @@ function finiteNonNegative(value) {
   return Number.isFinite(number) && number >= 0 ? number : null;
 }
 
-function sanitizeQuote(row) {
+function sanitizeQuote(row, tradeDate) {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
   const isin = cleanString(row.isin,40);
   const symbol = cleanString(row.symbol,80);
@@ -114,12 +114,12 @@ function sanitizeQuote(row) {
   const eventDate = row.tsetmc_event_date == null ? null : finiteNonNegative(row.tsetmc_event_date);
   const eventTime = row.tsetmc_event_time == null ? null : finiteNonNegative(row.tsetmc_event_time);
   const eventAge = row.market_watch_age_seconds == null ? null : Number(row.market_watch_age_seconds);
-  if (eventAge !== null && (
-    !Number.isFinite(eventAge) || eventAge < -60 || eventAge > 240 ||
-    eventDate === null || eventTime === null ||
-    Math.trunc(eventDate) !== Number(row.tsetmc_event_date) ||
-    Math.trunc(eventTime) !== Number(row.tsetmc_event_time)
-  )) return null;
+  if (
+    !code || eventDate === null || eventTime === null || eventAge === null ||
+    !Number.isInteger(eventDate) || !Number.isInteger(eventTime) ||
+    eventDate !== tradeDate || eventTime < 1 || eventTime > 235959 ||
+    !Number.isFinite(eventAge) || eventAge < -60 || eventAge > 240
+  ) return null;
   return {
     isin, symbol, market_class, tsetmc_ins_code: code || null,
     tsetmc_event_date: eventDate === null ? null : Math.trunc(eventDate),
@@ -167,7 +167,7 @@ async function ingest(request, env) {
   if (!Number.isInteger(tradeDate) || tradeDate < 20100101 || tradeDate > 29991231) {
     return json({error:"TRADE_DATE_INVALID"},400);
   }
-  const quotes = payload.quotes.map(sanitizeQuote).filter(Boolean);
+  const quotes = payload.quotes.map(row => sanitizeQuote(row, tradeDate)).filter(Boolean);
   if (!quotes.length || quotes.length !== payload.quotes.length) {
     return json({error:"QUOTE_SCHEMA_INVALID",valid_quotes:quotes.length},400);
   }
@@ -232,8 +232,8 @@ export default {
       // not a real-time price endpoint. It intentionally includes the day's
       // last observed quote even after the exchange closes.
       const rows = await env.DB.prepare(
-        "SELECT b.trade_date,b.isin,b.symbol,b.tsetmc_ins_code,b.market_class,b.last_price,b.traded_value_rial,b.traded_shares,b.captured_at_ms FROM broker_market_snapshots b JOIN (SELECT isin,MAX(captured_at_ms) AS latest_ms FROM broker_market_snapshots WHERE trade_date=? AND tsetmc_ins_code IS NOT NULL GROUP BY isin) x ON x.isin=b.isin AND x.latest_ms=b.captured_at_ms WHERE b.tsetmc_ins_code IS NOT NULL ORDER BY b.traded_value_rial DESC LIMIT ?"
-      ).bind(Number(rawDate),limit).all();
+        "SELECT b.trade_date,b.isin,b.symbol,b.tsetmc_ins_code,b.market_class,b.last_price,b.traded_value_rial,b.traded_shares,b.captured_at_ms,b.tsetmc_event_date,b.tsetmc_event_time,b.market_watch_age_seconds FROM broker_market_snapshots b JOIN (SELECT isin,MAX(captured_at_ms) AS latest_ms FROM broker_market_snapshots WHERE trade_date=? AND tsetmc_ins_code IS NOT NULL AND tsetmc_event_date=? AND market_watch_age_seconds BETWEEN -60 AND 240 GROUP BY isin) x ON x.isin=b.isin AND x.latest_ms=b.captured_at_ms WHERE b.tsetmc_ins_code IS NOT NULL ORDER BY b.traded_value_rial DESC LIMIT ?"
+      ).bind(Number(rawDate),Number(rawDate),limit).all();
       return json({rows:rows.results||[],purpose:"HISTORICAL_UNIVERSE_DISCOVERY_ONLY",live_orders_enabled:false});
     }
     if (url.pathname === "/history") {
@@ -241,7 +241,7 @@ export default {
       if (!isin) return json({error:"ISIN_REQUIRED"},400);
       const limit=Math.max(1,Math.min(500,Number(url.searchParams.get("limit"))||120));
       const rows=await env.DB.prepare(
-        "SELECT snapshot_slot_ms,captured_at_ms,trade_date,isin,symbol,tsetmc_ins_code,market_class,last_price,close_price,traded_value_rial,traded_shares,best_bid,best_ask,spread_pct FROM broker_market_snapshots WHERE isin=? ORDER BY captured_at_ms DESC LIMIT ?"
+        "SELECT snapshot_slot_ms,captured_at_ms,trade_date,isin,symbol,tsetmc_ins_code,market_class,last_price,close_price,traded_value_rial,traded_shares,best_bid,best_ask,spread_pct,tsetmc_event_date,tsetmc_event_time,market_watch_age_seconds FROM broker_market_snapshots WHERE isin=? ORDER BY captured_at_ms DESC LIMIT ?"
       ).bind(isin,limit).all();
       return json({rows:rows.results||[],live_orders_enabled:false});
     }
