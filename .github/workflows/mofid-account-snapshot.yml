@@ -1,3 +1,4 @@
+# Trusted, read-only refresh triggered by an explicit main-branch push.
 name: Mofid read-only private account snapshot
 
 on:
