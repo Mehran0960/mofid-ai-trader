@@ -253,6 +253,9 @@ def fetch_easytrader_quote_batch(
         names = {item["isin"]: item["name"] for item in symbols}
         classes = {item["isin"]: item.get("market_class", "instrument_specific") for item in symbols}
         tsetmc_codes = {item["isin"]: item.get("tsetmc_ins_code") for item in symbols}
+        tsetmc_dates = {item["isin"]: item.get("tsetmc_event_date") for item in symbols}
+        tsetmc_times = {item["isin"]: item.get("tsetmc_event_time") for item in symbols}
+        market_watch_ages = {item["isin"]: item.get("market_watch_age_seconds") for item in symbols}
         movers = []
         observations = []
         traded_rows = 0
@@ -288,6 +291,9 @@ def fetch_easytrader_quote_batch(
                 "symbol": symbol_name,
                 "market_class": market_class,
                 "tsetmc_ins_code": tsetmc_codes.get(isin),
+                "tsetmc_event_date": tsetmc_dates.get(isin),
+                "tsetmc_event_time": tsetmc_times.get(isin),
+                "market_watch_age_seconds": market_watch_ages.get(isin),
                 "last_price": last,
                 "close_price": close,
                 "traded_value_rial": traded_value,
@@ -677,6 +683,8 @@ MARKET_CLASSES_JSON=json.dumps({
                                         smart_watch.get("rows", []),
                                         api_symbol_universe,
                                         limit=300,
+                                        now=local_now,
+                                        max_age_seconds=240,
                                     )
                                     if len(routed_universe) >= 50:
                                         broker_quote_universe = routed_universe
