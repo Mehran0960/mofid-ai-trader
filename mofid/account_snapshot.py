@@ -561,3 +561,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+# Manual, read-only snapshot refresh trigger (2026-12-08).
