@@ -18,6 +18,9 @@ def quote(**overrides):
         "symbol": "نمونه",
         "market_class": "equity",
         "tsetmc_ins_code": "123456",
+        "tsetmc_event_date": 20261207,
+        "tsetmc_event_time": 95930,
+        "market_watch_age_seconds": 30,
         "last_price": 10500,
         "close_price": 10000,
         "traded_value_rial": 5000000000,
@@ -113,6 +116,8 @@ class BrokerMarketFeedTests(unittest.TestCase):
                     {
                         "isin":"IRO1TEST0001","symbol":"نمونه",
                         "tsetmc_ins_code":"123456","trade_date":20261207,
+                        "tsetmc_event_date":20261207,"tsetmc_event_time":95930,
+                        "market_watch_age_seconds":30,
                         "traded_value_rial":1000,"traded_shares":50,
                         "last_price":1200,"market_class":"equity"
                     },
