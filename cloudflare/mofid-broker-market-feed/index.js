@@ -213,7 +213,7 @@ export default {
     }
     if (url.pathname === "/universe") {
       const rawDate = url.searchParams.get("trade_date") || "";
-      if (!/^\\d{8}$/.test(rawDate)) return json({error:"TRADE_DATE_REQUIRED"},400);
+      if (!/^[0-9]{8}$/.test(rawDate)) return json({error:"TRADE_DATE_REQUIRED"},400);
       const limit = Math.max(1,Math.min(1000,Number(url.searchParams.get("limit"))||500));
       // This is a same-session identifier crosswalk for daily-history discovery,
       // not a real-time price endpoint. It intentionally includes the day's
