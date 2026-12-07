@@ -2,6 +2,8 @@ name: Mofid Tehran market session monitor (paper only)
 
 on:
   schedule:
+    # Runner starts in pre-open (08:20 Tehran); the equity market itself opens at 09:00.
+    # Per-asset order gates use market_sessions.market_state and cannot trade equities pre-09:00.
     - cron: "20 8 * * SAT,SUN,MON,TUE,WED"
       timezone: "Asia/Tehran"
     - cron: "15 13 * * SAT,SUN,MON,TUE,WED"

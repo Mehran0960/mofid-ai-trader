@@ -1,6 +1,7 @@
 import unittest
 
 from mofid.live_opportunities import LiveOpportunityEngine
+from mofid.native_quote_signals import NativeSignalPolicy, qualify_native_quote_candidates
 
 
 def quote(price, *, isin="ISIN1", value=5_000_000_000, bid=None, ask=None):
@@ -35,7 +36,7 @@ class LiveOpportunityTests(unittest.TestCase):
         self.assertEqual(result[0]["watch_state"], "SHORT_TERM_WATCH")
         self.assertGreater(result[0]["change_1h_pct"], 0)
         self.assertGreater(result[0]["priority_score"], 0)
-        self.assertEqual(result[0]["evidence"], "LIVE_HEURISTIC_NOT_BACKTEST_VALIDATED")
+        self.assertEqual(result[0]["evidence"], "MOFID_NATIVE_QUOTES_NOT_BACKTEST_VALIDATED")
 
     def test_stale_latest_quote_is_excluded(self):
         engine = LiveOpportunityEngine(max_quote_age_seconds=300)
@@ -49,6 +50,85 @@ class LiveOpportunityTests(unittest.TestCase):
         result = engine.rank(now=13_610)
         self.assertEqual(result[0]["watch_state"], "OBSERVE_ONLY")
         self.assertGreater(result[0]["spread_pct"], 2.5)
+
+    def test_mofid_native_quotes_produce_independent_candidate_without_tsetmc(self):
+        engine = LiveOpportunityEngine()
+        symbols = [f"ISIN{i:03d}" for i in range(20)]
+        samples = [
+            (10_000, 100.0, 1_000_000_000),
+            (10_900, 100.8, 2_000_000_000),
+            (11_800, 101.4, 3_000_000_000),
+            (12_700, 102.0, 4_000_000_000),
+            (13_600, 102.8, 5_000_000_000),
+            (14_500, 103.2, 6_000_000_000),
+            (15_400, 103.8, 8_000_000_000),
+            (16_300, 104.5, 10_000_000_000),
+            (17_200, 105.5, 15_000_000_000),
+        ]
+        for timestamp, price, value in samples:
+            rows = [
+                quote(
+                    price,
+                    isin=isin,
+                    value=value,
+                    bid=price * 0.999,
+                    ask=price * 1.001,
+                )
+                for isin in symbols
+            ]
+            engine.observe(rows, observed_at=timestamp)
+
+        ranked = engine.rank(now=17_220, limit=300)
+        self.assertEqual(len(ranked), 20)
+        self.assertEqual(ranked[0]["sample_count"], 9)
+        self.assertGreater(ranked[0]["change_2h_pct"], 1.0)
+        result = qualify_native_quote_candidates(
+            ranked,
+            market_class="equity",
+            policy=NativeSignalPolicy(min_universe=20),
+        )
+        self.assertEqual(result["status"], "NATIVE_EVIDENCE_READY")
+        self.assertGreaterEqual(len(result["candidates"]), 1)
+        self.assertEqual(result["source"], "MOFID_NATIVE_QUOTES_NO_TSETMC")
+        self.assertFalse(result["execution_authorized"])
+
+    def test_native_mofid_signal_fails_closed_on_thin_or_weak_breadth(self):
+        rows = [
+            {
+                "isin": f"ISIN{i}",
+                "symbol": f"SYMBOL{i}",
+                "market_class": "equity",
+                "watch_state": "SHORT_TERM_WATCH",
+                "priority_score": 90,
+                "change_1h_pct": 2.0,
+                "change_2h_pct": 3.0,
+                "change_day_pct": 4.0,
+                "turnover_1h_change_rial": 10_000_000_000,
+                "spread_pct": 0.2,
+                "sample_count": 8,
+                "quote_age_seconds": 30,
+            }
+            for i in range(8)
+        ]
+        result = qualify_native_quote_candidates(
+            rows,
+            market_class="equity",
+            policy=NativeSignalPolicy(min_universe=20),
+        )
+        self.assertEqual(result["status"], "BLOCKED_INSUFFICIENT_NATIVE_UNIVERSE")
+        self.assertFalse(result["candidates"])
+
+        broad_but_negative = [
+            dict(rows[i % len(rows)], isin=f"NEG{i}", change_1h_pct=-0.2)
+            for i in range(20)
+        ]
+        result = qualify_native_quote_candidates(
+            broad_but_negative,
+            market_class="equity",
+            policy=NativeSignalPolicy(min_universe=20),
+        )
+        self.assertEqual(result["status"], "BLOCKED_WEAK_NATIVE_MARKET_BREADTH")
+        self.assertFalse(result["candidates"])
 
     def test_older_observations_do_not_rewind_history(self):
         engine = LiveOpportunityEngine()

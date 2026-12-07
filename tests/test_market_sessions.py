@@ -15,6 +15,11 @@ class MarketSessionTests(unittest.TestCase):
         from datetime import timezone, timedelta
         return datetime(2026, 12, 6 + (weekday - 6), hour, minute, tzinfo=timezone(timedelta(hours=3, minutes=30)))
 
+    def test_tehran_equity_market_opens_at_exactly_0900(self):
+        self.assertEqual(market_state("equity", self.tehran(8, 59)), "PREOPEN")
+        self.assertEqual(market_state("equity", self.tehran(9, 0)), "OPEN")
+        self.assertEqual(market_state("equity", self.tehran(9, 1)), "OPEN")
+
     def test_equity_session_is_shorter_than_fixed_income(self):
         self.assertEqual(market_state("equity", self.tehran(13, 0)), "CLOSED")
         self.assertEqual(market_state("fixed_income", self.tehran(13, 0)), "OPEN")

@@ -27,6 +27,7 @@ from .ui_order_reconciliation import OrderBookInspectionError, inspect_visible_o
 from .broker_market_feed import BrokerMarketFeedError, ingest_quote_batch
 from .market_sessions import classify_instrument, in_runner_window, market_state, runner_window
 from .live_opportunities import LiveOpportunityEngine
+from .native_quote_signals import DEFAULT_NATIVE_POLICIES, qualify_native_quote_candidates
 from .market_data import (
     MarketDataUnavailable,
     fetch_client_type_snapshots,
@@ -517,6 +518,8 @@ def main() -> int:
     broker_quote_universe_updated_at = 0.0
     broker_quote_universe_source = "NONE"
     opportunity_engine = LiveOpportunityEngine(max_quote_age_seconds=240)
+    # This engine consumes Mofid quotes independently of TSETMC identity.
+    native_quote_engine = LiveOpportunityEngine(max_quote_age_seconds=240)
     smart_money_tracker = SmartMoneyTracker(history_size=3, min_confirmations=2)
     capital_rotation_tracker = CapitalRotationTracker(history_size=3, min_confirmations=2)
     last_smart_money_status = "NOT_STARTED"
@@ -1095,6 +1098,11 @@ MARKET_CLASSES_JSON=json.dumps({
                             fresh_observations.append(observation)
                         if signal_observations:
                             opportunity_engine.observe(signal_observations, observed_at=sampled_at)
+                        # Native Mofid quote history remains usable when TSETMC
+                        # is unavailable. It is intentionally kept in a separate
+                        # engine from TSETMC-crosswalk evidence.
+                        if fresh_observations:
+                            native_quote_engine.observe(fresh_observations, observed_at=sampled_at)
                         if fresh_observations:
                             try:
                                 ingest_result = ingest_quote_batch(
@@ -1111,6 +1119,28 @@ MARKET_CLASSES_JSON=json.dumps({
                             ingest_status = "NO_FRESH_QUOTES"
                             stored_quotes = 0
                         top_opportunities = opportunity_engine.rank(now=sampled_at, limit=10)
+                        native_ranked = native_quote_engine.rank(now=sampled_at, limit=300)
+                        native_diagnostics = {}
+                        native_candidates = []
+                        for asset_class, policy in DEFAULT_NATIVE_POLICIES.items():
+                            if market_state(asset_class, local_now) != "OPEN":
+                                continue
+                            diagnostic = qualify_native_quote_candidates(
+                                native_ranked,
+                                market_class=asset_class,
+                                policy=policy,
+                            )
+                            native_diagnostics[asset_class] = {
+                                "status": diagnostic["status"],
+                                "universe_count": diagnostic["universe_count"],
+                                "positive_breadth": diagnostic["positive_breadth"],
+                                "candidate_count": len(diagnostic["candidates"]),
+                            }
+                            native_candidates.extend(diagnostic["candidates"])
+                        native_candidates = sorted(
+                            native_candidates,
+                            key=lambda item: (-item["priority_score"], -item["change_1h_pct"]),
+                        )[:5]
                         short_term_setups = sum(
                             1 for item in top_opportunities
                             if item.get("watch_state") == "SHORT_TERM_WATCH"
@@ -1140,7 +1170,11 @@ MARKET_CLASSES_JSON=json.dumps({
                             TOP_MOVERS_JSON=json.dumps(quote_summary.get("top_movers", []), ensure_ascii=False, separators=(",", ":")),
                             SHORT_TERM_WATCH_COUNT=short_term_setups,
                             TOP_OPPORTUNITIES_JSON=json.dumps(top_opportunities, ensure_ascii=False, separators=(",", ":")),
-                            EVIDENCE="LIVE_HEURISTIC_NOT_BACKTEST_VALIDATED",
+                            NATIVE_SIGNAL_DIAGNOSTICS_JSON=json.dumps(native_diagnostics, ensure_ascii=False, separators=(",", ":")),
+                            NATIVE_CANDIDATE_COUNT=len(native_candidates),
+                            NATIVE_CANDIDATES_JSON=json.dumps(native_candidates, ensure_ascii=False, separators=(",", ":")),
+                            NATIVE_EXECUTION_GATE="SIGNAL_ONLY_ACCOUNT_AND_ORDER_GATES_NOT_RELEASED",
+                            EVIDENCE="MOFID_NATIVE_QUOTES_NOT_BACKTEST_VALIDATED",
                         )
                         broker_quote_cursor = (
                             broker_quote_cursor + batch_size
