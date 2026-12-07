@@ -97,9 +97,9 @@ def extract_offline_code_hints(source: str, *, asset_path: str = "") -> list[dic
         methods = [
             method for method in _METHODS
             if any(re.search(pattern, context, re.IGNORECASE) for pattern in (
-                rf"method\\s*:\\s*['\"\\x60]{method}['\"\\x60]",
-                rf"\\.{method.lower()}\\s*\\(",
-                rf"\\b{method.lower()}\\s*\\(",
+                rf"method\s*:\s*['\"\\x60]{method}['\"\\x60]",
+                rf"\.{method.lower()}\s*\(",
+                rf"\b{method.lower()}\s*\(",
             ))
         ]
         for literal in literals[:8]:
