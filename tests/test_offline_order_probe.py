@@ -31,7 +31,7 @@ class OfflineOrderProbeTests(unittest.TestCase):
         self.assertEqual(summary["list_fields"], ["orders"])
         self.assertEqual(
             summary["row_field_names"],
-            ["id", "quantity", "status", "symbolName"],
+            ["id", "order", "quantity", "status", "symbolName"],
         )
         rendered = repr(summary)
         self.assertNotIn("PRIVATE-ID", rendered)
