@@ -23,7 +23,7 @@ from playwright.sync_api import sync_playwright
 
 from .offline_order_probe import probe_offline_order_endpoints
 from .order_form_probe import get_catalogue_probe_symbol, probe_order_forms
-from .market_sessions import classify_instrument
+from .order_catalogue import load_active_probe_symbols, safe_ticket_diagnostics
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 APP_URL = "https://d.easytrader.ir/"
@@ -100,78 +100,6 @@ def sanitise_money(payload: object) -> dict[str, int | float]:
     return safe
 
 
-def load_active_probe_symbols(context, bearer_token: str) -> tuple[list[dict[str, object]], str]:
-    """Read active cash-market symbol names from Mofid's authenticated catalogue."""
-    headers = {
-        "Authorization": "Bearer " + bearer_token,
-        "Accept": "application/json",
-        "Accept-Language": "fa",
-        "Origin": "https://d.easytrader.ir",
-        "Referer": APP_URL,
-        "Content-Type": "application/json",
-    }
-    try:
-        response = context.request.post(
-            API_BASE + "/symbols/api/symbols/all",
-            data=json.dumps({"hash": "null"}),
-            headers=headers,
-            timeout=10_000,
-        )
-        if response.status != 200:
-            return [], "CATALOGUE_HTTP_" + str(response.status)
-        payload = response.json()
-        rows = payload.get("symbols") if isinstance(payload, dict) else None
-        if not isinstance(rows, list):
-            return [], "CATALOGUE_SCHEMA_INVALID"
-        symbols: list[dict[str, object]] = []
-        seen: set[str] = set()
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            isin = str(row.get("symbolIsin") or "").strip()
-            if not isin or isin in seen:
-                continue
-            seen.add(isin)
-            name = str(row.get("symbolName") or row.get("symbolTitle") or "").strip()
-            if not name:
-                continue
-            metadata = " ".join(
-                str(row.get(key)).strip()
-                for key in (
-                    "marketName", "marketType", "boardName", "symbolType",
-                    "instrumentType", "groupName", "category", "industryName",
-                )
-                if isinstance(row.get(key), (str, int, float)) and str(row.get(key)).strip()
-            )
-            symbols.append({
-                "name": name[:80],
-                "market_class": classify_instrument(name, metadata),
-                "is_active": row.get("isActive") is True,
-            })
-        return symbols, "OK"
-    except Exception as exc:
-        return [], "CATALOGUE_" + type(exc).__name__
-
-
-def _safe_ticket_diagnostics(controls: object) -> list[dict[str, str]]:
-    """Retain static labels/HTML constraints only; never retain live form values."""
-    if not isinstance(controls, (list, tuple)):
-        return []
-    allowed = {
-        "tag", "type", "data_cy", "name", "placeholder", "aria_label",
-        "label_text", "button_text", "disabled",
-        "min_attribute", "max_attribute", "step_attribute", "side",
-    }
-    cleaned = []
-    for item in controls[:80]:
-        if not isinstance(item, dict):
-            continue
-        cleaned.append({
-            key: str(item.get(key) or "")[:80]
-            for key in allowed
-            if key in item
-        })
-    return cleaned
 
 def collect_ui_navigation_hints(page) -> list[dict[str, str]]:
     """Collect only non-sensitive navigation labels and locator metadata."""
@@ -558,11 +486,11 @@ def main() -> int:
                         "none",
                     ),
                     OFFLINE_CONTROLS_JSON=json.dumps(
-                        _safe_ticket_diagnostics(order_form_probe.offline_related_controls),
+                        safe_ticket_diagnostics(order_form_probe.offline_related_controls),
                         ensure_ascii=False, sort_keys=True,
                     ),
                     TICKET_CONTROLS_JSON=json.dumps(
-                        _safe_ticket_diagnostics(order_form_probe.visible_ticket_controls),
+                        safe_ticket_diagnostics(order_form_probe.visible_ticket_controls),
                         ensure_ascii=False, sort_keys=True,
                     ),
                     OFFLINE_ENDPOINTS_JSON=json.dumps(offline_order_diagnostics, ensure_ascii=False, sort_keys=True),
