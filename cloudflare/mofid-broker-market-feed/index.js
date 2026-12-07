@@ -211,6 +211,18 @@ export default {
       ).bind(cutoff,limit).all();
       return json({rows:rows.results||[],freshness_seconds:freshness,live_orders_enabled:false});
     }
+    if (url.pathname === "/universe") {
+      const rawDate = url.searchParams.get("trade_date") || "";
+      if (!/^\\d{8}$/.test(rawDate)) return json({error:"TRADE_DATE_REQUIRED"},400);
+      const limit = Math.max(1,Math.min(1000,Number(url.searchParams.get("limit"))||500));
+      // This is a same-session identifier crosswalk for daily-history discovery,
+      // not a real-time price endpoint. It intentionally includes the day's
+      // last observed quote even after the exchange closes.
+      const rows = await env.DB.prepare(
+        "SELECT b.trade_date,b.isin,b.symbol,b.tsetmc_ins_code,b.market_class,b.last_price,b.traded_value_rial,b.traded_shares,b.captured_at_ms FROM broker_market_snapshots b JOIN (SELECT isin,MAX(captured_at_ms) AS latest_ms FROM broker_market_snapshots WHERE trade_date=? AND tsetmc_ins_code IS NOT NULL GROUP BY isin) x ON x.isin=b.isin AND x.latest_ms=b.captured_at_ms WHERE b.tsetmc_ins_code IS NOT NULL ORDER BY b.traded_value_rial DESC LIMIT ?"
+      ).bind(Number(rawDate),limit).all();
+      return json({rows:rows.results||[],purpose:"HISTORICAL_UNIVERSE_DISCOVERY_ONLY",live_orders_enabled:false});
+    }
     if (url.pathname === "/history") {
       const isin=cleanString(url.searchParams.get("isin")||"",40);
       if (!isin) return json({error:"ISIN_REQUIRED"},400);
