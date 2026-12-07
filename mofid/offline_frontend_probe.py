@@ -1,22 +1,35 @@
 """Static inspection of EasyTrader frontend bundles for offline order routes.
 
-Only script resources are inspected. The scanner records sanitized host/path
-hints and fetches JavaScript only from EasyTrader-owned hosts with GET.
-It never executes downloaded code, submits orders, or logs request/account values.
+Only observed script resources on EasyTrader-owned hosts are fetched with GET.
+The scanner extracts literal route fragments and counts relevant keywords.
+It never executes downloaded code or submits, edits or cancels an order.
 """
 from __future__ import annotations
 
 import re
 from typing import Any
-from urllib.parse import urlsplit
 
 APP_HOST = "d.easytrader.ir"
 ALLOWED_SCRIPT_SUFFIX = ".easytrader.ir"
-MAX_SCRIPT_ASSETS = 24
+MAX_SCRIPT_ASSETS = 80
 MAX_SCRIPT_BYTES = 2_000_000
 
 _LITERAL_RE = re.compile(r"""["'`]([^"'`]{1,240})["'`]""")
 _METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
+_ROUTE_WORDS = re.compile(r"offline|order|algo|validity|conditional", re.IGNORECASE)
+
+
+def _literal_route_candidates(source: str) -> list[str]:
+    candidates = []
+    for match in _LITERAL_RE.finditer(source):
+        value = match.group(1).strip()
+        if not value or len(value) > 180 or not _ROUTE_WORDS.search(value):
+            continue
+        if "/" in value or "api" in value.lower() or value.lower() in {
+            "offline", "order", "offlineorder", "offline-order"
+        }:
+            candidates.append(value.split("?", 1)[0].split("#", 1)[0])
+    return list(dict.fromkeys(candidates))[:120]
 
 
 def extract_frontend_order_routes(
@@ -24,21 +37,18 @@ def extract_frontend_order_routes(
     *,
     asset_path: str = "",
 ) -> list[dict[str, str]]:
-    """Extract route-like string literals and nearby method hints from JS text."""
+    """Extract route-like string literals and nearby HTTP-method hints from JS."""
     if not isinstance(source, str) or not source:
         return []
     found: dict[tuple[str, str], dict[str, str]] = {}
     for match in _LITERAL_RE.finditer(source):
         literal = match.group(1).strip()
-        if not literal or "/" not in literal:
+        if not literal or not literal.startswith("/"):
             continue
-        if not re.search(r"offline|order|algo", literal, re.IGNORECASE):
+        if not _ROUTE_WORDS.search(literal):
             continue
-        path = literal.split("?", 1)[0].split("#", 1)[0]
-        if not path.startswith("/"):
-            continue
-        path = path[:180]
-        context = source[max(0, match.start() - 240):min(len(source), match.end() + 240)]
+        path = literal.split("?", 1)[0].split("#", 1)[0][:180]
+        context = source[max(0, match.start() - 320):min(len(source), match.end() + 320)]
         methods = []
         for method in _METHODS:
             lower = method.lower()
@@ -49,8 +59,7 @@ def extract_frontend_order_routes(
             )
             if any(re.search(pattern, context, re.IGNORECASE) for pattern in patterns):
                 methods.append(method)
-        key = (path, ",".join(methods))
-        found[key] = {
+        found[(path, ",".join(methods))] = {
             "path": path,
             "method_hints": ",".join(methods),
             "asset_path": asset_path[:160],
@@ -59,7 +68,7 @@ def extract_frontend_order_routes(
 
 
 def _asset_hints(page: Any) -> list[dict[str, str]]:
-    """List script-like resources without query strings or other URL data."""
+    """List script resources using host/path/source only, never URL queries."""
     try:
         values = page.evaluate(
             """() => {
@@ -94,63 +103,72 @@ def _asset_hints(page: Any) -> list[dict[str, str]]:
                     same_origin: String(url.origin === location.origin)
                   };
                 } catch { return null; }
-              }).filter(Boolean).slice(0,100);
+              }).filter(Boolean).slice(0,200);
             }"""
         )
     except Exception:
         return []
-    return [
-        item for item in values if isinstance(item, dict)
-    ][:100]
+    return [item for item in values if isinstance(item, dict)][:200]
 
 
 def scan_offline_frontend_routes(page: Any, request_context: Any) -> dict[str, Any]:
-    """Inventory script resources and GET only EasyTrader-owned JS assets."""
+    """Fetch up to 80 observed JS resources via GET and inspect route literals."""
     hints = _asset_hints(page)
     candidates: list[tuple[str, str]] = []
     for hint in hints:
         host = str(hint.get("host") or "").lower()
         path = str(hint.get("path") or "")
-        source = str(hint.get("source") or "")
         if (
             host == APP_HOST or host.endswith(ALLOWED_SCRIPT_SUFFIX)
-        ) and (
-            path.lower().endswith((".js", ".mjs"))
-            or source in {"script-tag", "modulepreload", "performance"}
-        ):
+        ) and path.lower().endswith((".js", ".mjs")):
             candidates.append((host, path))
     candidates = list(dict.fromkeys(candidates))[:MAX_SCRIPT_ASSETS]
 
-    output: dict[tuple[str, str, str], dict[str, str]] = {}
-    fetched: list[dict[str, str]] = []
+    routes_by_key: dict[tuple[str, str, str], dict[str, str]] = {}
+    fetched: list[dict[str, Any]] = []
     for host, path in candidates:
+        info: dict[str, Any] = {
+            "host": host[:120],
+            "path": path[:160],
+            "http_status": "NOT_FETCHED",
+            "bytes_read": 0,
+            "offline_literal_count": 0,
+            "order_literal_count": 0,
+            "algo_literal_count": 0,
+            "route_string_samples": [],
+        }
         try:
-            # Fetch only an observed, already-loaded script path on an owned host.
             url = "https://" + host + path
-            response = request_context.get(url, timeout=7_000)
+            response = request_context.get(url, timeout=5_000)
             status = int(response.status)
-            fetched.append({"host": host[:120], "path": path[:160], "http_status": str(status)})
+            info["http_status"] = status
             if status != 200:
+                fetched.append(info)
                 continue
             body = response.body()
             if not isinstance(body, (bytes, bytearray)):
+                fetched.append(info)
                 continue
-            source = bytes(body[:MAX_SCRIPT_BYTES]).decode("utf-8", errors="ignore")
+            raw = bytes(body[:MAX_SCRIPT_BYTES])
+            info["bytes_read"] = len(raw)
+            source = raw.decode("utf-8", errors="ignore")
+            literals = _literal_route_candidates(source)
+            info["offline_literal_count"] = sum(1 for value in literals if "offline" in value.lower())
+            info["order_literal_count"] = sum(1 for value in literals if "order" in value.lower())
+            info["algo_literal_count"] = sum(1 for value in literals if "algo" in value.lower())
+            info["route_string_samples"] = literals[:20]
             for row in extract_frontend_order_routes(source, asset_path=path):
-                output[(row["path"], row["method_hints"], row["asset_path"])] = row
+                routes_by_key[(row["path"], row["method_hints"], row["asset_path"])] = row
         except Exception as exc:
-            fetched.append({
-                "host": host[:120],
-                "path": path[:160],
-                "http_status": "ERROR_" + type(exc).__name__[:40],
-            })
+            info["http_status"] = "ERROR_" + type(exc).__name__[:40]
+        fetched.append(info)
 
     routes = sorted(
-        output.values(),
+        routes_by_key.values(),
         key=lambda row: (row["path"], row["method_hints"], row["asset_path"]),
     )[:120]
     return {
-        "asset_hints": hints[:100],
+        "asset_hints": hints[:200],
         "fetched_assets": fetched[:MAX_SCRIPT_ASSETS],
         "routes": routes,
     }
