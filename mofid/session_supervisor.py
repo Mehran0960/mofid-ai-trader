@@ -271,7 +271,9 @@ def fetch_easytrader_quote_batch(
                 continue
             change_pct = (last / close - 1.0) * 100.0
             isin = str(row.get("symbolIsin") or "")
-            symbol_name = names.get(isin, "UNKNOWN")
+            if isin not in names:
+                continue
+            symbol_name = names[isin]
             market_class = classes.get(isin, "instrument_specific")
             best_bid = float(row.get("bestBuyPrice") or row.get("bestBidPrice") or 0)
             best_ask = float(row.get("bestSellPrice") or row.get("bestAskPrice") or 0)
@@ -506,8 +508,7 @@ def main() -> int:
     broker_quote_universe: list[dict] = []
     broker_quote_cursor = 0
     broker_quote_universe_updated_at = 0.0
-    pending_broker_quotes: dict[str, dict] = {}
-    opportunity_engine = LiveOpportunityEngine()
+    opportunity_engine = LiveOpportunityEngine(max_quote_age_seconds=240)
     smart_money_tracker = SmartMoneyTracker(history_size=3, min_confirmations=2)
     capital_rotation_tracker = CapitalRotationTracker(history_size=3, min_confirmations=2)
     last_smart_money_status = "NOT_STARTED"
@@ -964,11 +965,35 @@ MARKET_CLASSES_JSON=json.dumps({
                         )
                         sampled_at = time.time()
                         observations = quote_summary.get("observations", [])
-                        opportunity_engine.observe(observations, observed_at=sampled_at)
+                        fresh_observations = []
+                        source_delay = max(0.0, sampled_at - broker_quote_universe_updated_at)
                         for observation in observations:
-                            isin = str(observation.get("isin") or "")
-                            if isin:
-                                pending_broker_quotes[isin] = observation
+                            raw_age = observation.get("market_watch_age_seconds")
+                            try:
+                                effective_age = float(raw_age) + source_delay
+                            except (TypeError, ValueError, OverflowError):
+                                continue
+                            if not -60 <= effective_age <= 240:
+                                continue
+                            observation = dict(observation)
+                            observation["market_watch_age_seconds"] = round(effective_age)
+                            fresh_observations.append(observation)
+                        opportunity_engine.observe(fresh_observations, observed_at=sampled_at)
+                        if fresh_observations:
+                            try:
+                                ingest_result = ingest_quote_batch(
+                                    fresh_observations,
+                                    captured_at_ms=int(sampled_at * 1000),
+                                    trade_date=int(local_now.strftime("%Y%m%d")),
+                                )
+                                ingest_status = ingest_result.get("status", "UNKNOWN")
+                                stored_quotes = ingest_result.get("stored_quotes", 0)
+                            except (BrokerMarketFeedError, ValueError):
+                                ingest_status = "FAILED_OR_UNCERTAIN"
+                                stored_quotes = 0
+                        else:
+                            ingest_status = "NO_FRESH_QUOTES"
+                            stored_quotes = 0
                         top_opportunities = opportunity_engine.rank(now=sampled_at, limit=10)
                         short_term_setups = sum(
                             1 for item in top_opportunities
@@ -983,6 +1008,9 @@ MARKET_CLASSES_JSON=json.dumps({
                             FULL_BROKER_CATALOGUE=len(api_symbol_universe),
                             STATUS=quote_summary.get("status", "UNKNOWN"),
                             QUOTES=quote_summary.get("quote_rows", 0),
+                            FRESH_QUOTES=len(fresh_observations),
+                            INGEST_STATUS=ingest_status,
+                            INGESTED_QUOTES=stored_quotes,
                             TRADED_SYMBOLS=quote_summary.get("traded_rows", 0),
                             POSITIVE_MOVERS=quote_summary.get("positive_movers", 0),
                             MARKET_WINDOW=window_name,
@@ -1015,30 +1043,6 @@ MARKET_CLASSES_JSON=json.dumps({
                                 PATHS_JSON=json.dumps(market_surface["public_market_network_paths"], ensure_ascii=False),
                             )
                     polls += 1
-                    if polls % 3 == 0 and pending_broker_quotes:
-                        try:
-                            ingest_result = ingest_quote_batch(
-                                list(pending_broker_quotes.values()),
-                                captured_at_ms=int(time.time() * 1000),
-                                trade_date=int(local_now.strftime("%Y%m%d")),
-                            )
-                            emit(
-                                "BROKER_MARKET_DATA_INGEST",
-                                STATUS=ingest_result.get("status", "UNKNOWN"),
-                                STORED_QUOTES=ingest_result.get("stored_quotes", 0),
-                                LIVE_ORDERS_ENABLED="false",
-                                PRIVATE_ACCOUNT_DATA_SENT="false",
-                            )
-                            pending_broker_quotes.clear()
-                        except (BrokerMarketFeedError, ValueError):
-                            emit(
-                                "BROKER_MARKET_DATA_INGEST",
-                                STATUS="FAILED_OR_UNCERTAIN",
-                                PENDING_QUOTES=len(pending_broker_quotes),
-                                LIVE_ORDERS_ENABLED="false",
-                                PRIVATE_ACCOUNT_DATA_SENT="false",
-                            )
-
                     # Inspect order-ticket metadata independently of Cloudflare health.
                     # Prefer an active Mofid-catalogue symbol; use the public monitor
                     # only as a fallback. The probe never clicks the final submit control.
@@ -1094,30 +1098,6 @@ MARKET_CLASSES_JSON=json.dumps({
                     # The Cloudflare Cron owns data collection; this Runner
                     # only checks session health and never duplicates snapshots.
                     time.sleep(POLL_SECONDS)
-
-                if pending_broker_quotes:
-                    try:
-                        ingest_result = ingest_quote_batch(
-                            list(pending_broker_quotes.values()),
-                            captured_at_ms=int(time.time() * 1000),
-                            trade_date=int(now_tehran().strftime("%Y%m%d")),
-                        )
-                        emit(
-                            "BROKER_MARKET_DATA_INGEST_FINAL",
-                            STATUS=ingest_result.get("status", "UNKNOWN"),
-                            STORED_QUOTES=ingest_result.get("stored_quotes", 0),
-                            LIVE_ORDERS_ENABLED="false",
-                            PRIVATE_ACCOUNT_DATA_SENT="false",
-                        )
-                        pending_broker_quotes.clear()
-                    except (BrokerMarketFeedError, ValueError):
-                        emit(
-                            "BROKER_MARKET_DATA_INGEST_FINAL",
-                            STATUS="FAILED_OR_UNCERTAIN",
-                            PENDING_QUOTES=len(pending_broker_quotes),
-                            LIVE_ORDERS_ENABLED="false",
-                            PRIVATE_ACCOUNT_DATA_SENT="false",
-                        )
 
                 emit(
                     "SESSION_FINISHED",
