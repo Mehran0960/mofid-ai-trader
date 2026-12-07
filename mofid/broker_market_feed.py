@@ -76,6 +76,8 @@ def build_quote_payload(
         event_date = source.get("tsetmc_event_date")
         event_time = source.get("tsetmc_event_time")
         event_age = source.get("market_watch_age_seconds")
+        if code and event_age is None:
+            raise ValueError("mapped broker quote is missing TSETMC freshness metadata")
         if event_age is not None:
             try:
                 event_date = int(event_date)
@@ -250,6 +252,14 @@ def fetch_broker_universe(
             or day != int(trade_date) or price <= 0 or value < 0 or volume < 0
         ):
             continue
+        try:
+            event_date = int(source.get("tsetmc_event_date"))
+            event_time = int(source.get("tsetmc_event_time"))
+            event_age = float(source.get("market_watch_age_seconds"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if event_date != int(trade_date) or not 1 <= event_time <= 235959 or not -60 <= event_age <= 240:
+            continue
         rows.append({
             "ins_code": code,
             "symbol": symbol,
@@ -259,8 +269,9 @@ def fetch_broker_universe(
             "trade_date": day,
             "broker_isin": isin,
             "market_class": str(source.get("market_class") or "instrument_specific")[:40],
-            "market_watch_age_seconds": float(source.get("market_watch_age_seconds"))
-            if source.get("market_watch_age_seconds") is not None else None,
+            "tsetmc_event_date": event_date,
+            "tsetmc_event_time": event_time,
+            "market_watch_age_seconds": event_age,
         })
         seen.add(isin)
     return {
