@@ -568,3 +568,5 @@ if __name__ == "__main__":
     sys.exit(main())
 
 # Manual, read-only snapshot refresh after offline-order count diagnostics (2026-12-08).
+
+# Refresh after offline API contract context capture was added.
