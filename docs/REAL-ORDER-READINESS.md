@@ -58,7 +58,8 @@ Adapters are isolated:
 
 - Live trading OFF by default in code, workflow and deployment.
 - No blanket all-action authority: execution is limited to this written policy.
-- Default to long-only, cash-funded orders. Every non-cash or derivative class requires a dedicated adapter, settlement/risk model and separate approval; leverage, credit, short selling and withdrawals stay disabled by default.
+- Default to long-only, cash-funded orders. Every non-standard or derivative class requires a dedicated adapter, settlement/risk model and separate approval; leverage, credit, short selling and withdrawals stay disabled by default.
+- Enforce the published algorithmic-trading constraints applicable to the approved route: limit orders only; no high-frequency order flow; no hidden/two-part orders; at least one second between creating and amending/cancelling an order; no algorithmic order submission during pre-opening or market opening; algorithm identity/tagging and broker-side monitoring must be supported where the route is classified as algorithmic. Confirm current session windows per instrument and regulator notice.
 - Limit orders only in the pilot.
 - Per-order, daily notional, per-symbol concentration, total exposure, open-order count, daily loss and peak drawdown caps are mandatory.
 - Reserve a configurable minimum cash percentage; no order may consume reserved liquidity.
@@ -79,7 +80,20 @@ E. Gradual expansion: increase limits only after reconciled order lifecycle and 
 
 No stage automatically advances to the next.
 
-## 6. Required Mofid written answers
+## 6. Mofid rule reconciliation and execution-channel notes
+
+The project owner reports that Mofid permits users to operate custom trading robots without a separate special permit as long as exchange rules are respected. Use this as the current project assumption for the planned UI-first implementation, but preserve the distinctions below:
+
+- Mofid's native Smart Order feature requires a separate electronic agreement according to its public guide; it is not a generic external bot permission.
+- Mofid's May 20, 2026 learning page states algorithmic orders require permission. It also describes prohibited order patterns. If this statement covers the proposed custom robot, the applicable permission may be an account-level agreement or broker-side enablement rather than a bespoke written letter. Verify actual account status before live.
+- The regulatory algorithm requirements document (version 4.0, hosted copy of the official text) includes limit-only orders, no HFT, no hidden/two-part orders, at least one second between create/modify/delete, algorithm IDs and tags, no pre-opening/opening submission, and broker monitoring/contract controls. Do not implement any order behavior that violates these controls.
+
+Sources to keep under review:
+- Mofid Smart Order guide: https://learning.emofid.com/how-to-place-a-smart-order-in-easytrader/
+- Mofid trading violations guide (published 20 May 2026): https://learning.emofid.com/transaction-violations/
+- Algorithmic trading requirements v4.0 (text copy): https://fliphtml5.com/hthcw/zliw/
+
+## 7. Remaining Mofid technical checks
 
 Request a written response from Mofid support covering:
 1. Is there a documented API for retail customers to create, amend and cancel regular orders on TSE/Fara Bourse?
@@ -91,19 +105,22 @@ Request a written response from Mofid support covering:
 
 Keep the written response in a private location; do not commit account-specific correspondence or credentials to this public repository.
 
-## 7. Current repository assessment
+## 8. Current repository assessment
 
 - `mofid/order_execution.py` already contains order validation, payload construction, order-list reconciliation and a one-shot gateway. Its live flag defaults to false. This is not proof of broker approval.
-- The current gateway references the browser-observed `api-mts.orbis.easytrader.ir` MTS route. Treat it as undocumented/unapproved until Mofid confirms otherwise in writing.
+- The current gateway references browser-observed private MTS routes (`api-mts.orbis.easytrader.ir`). These are not documented official APIs and must not be used by the live path.
+- The current visible UI probe already identifies EasyTrader buy/sell ticket controls without clicking final submit. Extend this visible-control path into a separately tested UI adapter; do not convert the private MTS gateway into the production execution channel.
+- Mofid's public Smart Order feature is a separate native feature: its published instructions say the customer must accept the “Algorithmic Trading (Smart Orders)” agreement, with order size between 50 million and 20 billion toman, at most one simultaneous buy and one sell per symbol, and support for TSE/Fara shares and listed funds. This feature is not the same thing as our custom ordinary-order UI automation. A low-capital pilot cannot meet its published minimum order value. Source: https://learning.emofid.com/how-to-place-a-smart-order-in-easytrader/
+- Mofid's learning page on transaction violations, published 20 May 2026, says algorithmic orders require permission and warns against repeated order creation/deletion/modification. Treat this as a conflicting/current public rule that must be reconciled with the owner's reported support guidance before live release. Source: https://learning.emofid.com/transaction-violations/
 - `mofid/order_form_probe.py` inspects buy/sell ticket controls without clicking final submit.
 - `mofid/market_routing.py` deliberately blocks fuzzy/ambiguous symbol mappings.
 - Existing session workflows are read-only / paper-oriented. Do not add a live scheduled job to the current session supervisor.
 - Current public market-data and account snapshot workflows are not an order authorization channel.
 
-## 8. Acceptance criteria before any live release
+## 9. Acceptance criteria before any live release
 
-- Written Mofid authorization attached to private release record.
-- Approved integration contract and versioned adapter.
+- Reconcile the owner's reported Mofid permission with the account's actual agreements/feature flags and the current published Mofid rules.
+- Versioned visible-UI adapter using supported page controls only; no undocumented HTTP order submission.
 - Tests for every risk gate, tick/lot/price-band rule, all instrument classes in scope, and stale/unknown data.
 - Tests for duplicate prevention, timeout ambiguity, rejected order, delayed order visibility, partial fill, full fill, cancel, amend and reconciliation.
 - End-to-end test proving no order is submitted when any single gate is false.
