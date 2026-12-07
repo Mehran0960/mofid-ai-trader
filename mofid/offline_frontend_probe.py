@@ -12,7 +12,7 @@ from typing import Any
 APP_HOST = "d.easytrader.ir"
 ALLOWED_SCRIPT_SUFFIX = ".easytrader.ir"
 MAX_SCRIPT_ASSETS = 120
-MAX_SCRIPT_BYTES = 2_000_000
+MAX_SCRIPT_BYTES = 8_000_000
 
 _LITERAL_RE = re.compile(r"""["'`]([^"'`]{1,240})["'`]""")
 _METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
@@ -65,6 +65,57 @@ def extract_frontend_order_routes(
             "asset_path": asset_path[:160],
         }
     return sorted(found.values(), key=lambda row: (row["path"], row["method_hints"]))[:120]
+
+
+def extract_offline_code_hints(source: str, *, asset_path: str = "") -> list[dict[str, str]]:
+    """Extract bounded static code context around offline-order implementation clues.
+
+    This is source inspection only. It never evaluates JavaScript or invokes an
+    API. Context is capped and excludes query strings to avoid leaking values.
+    """
+    if not isinstance(source, str) or not source:
+        return []
+    terms = re.compile(
+        r"offline|draftId|orderItemDto|sentDatetime|validity|conditional|"
+        r"algo/api|order/active|submitOrder|createOrder",
+        re.IGNORECASE,
+    )
+    hits: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for match in terms.finditer(source):
+        start = max(0, match.start() - 260)
+        end = min(len(source), match.end() + 260)
+        context = source[start:end]
+        # Keep only static route-like string literals and method names from context.
+        literals = [
+            item.strip()[:180]
+            for item in _LITERAL_RE.findall(context)
+            if item.strip() and (
+                "/" in item or re.search(r"offline|order|draft|validity|submit|create", item, re.I)
+            )
+        ]
+        methods = [
+            method for method in _METHODS
+            if re.search(
+                rf"method\\s*:\\s*['\\x60]{method}['\\x60]|\\.{method.lower()}\\s*\\(",
+                context, re.IGNORECASE,
+            )
+        ]
+        for literal in literals[:8]:
+            safe_literal = literal.split("?", 1)[0].split("#", 1)[0]
+            key = (safe_literal, ",".join(methods))
+            if key in seen:
+                continue
+            seen.add(key)
+            hits.append({
+                "asset_path": asset_path[:160],
+                "literal": safe_literal[:180],
+                "method_hints": ",".join(methods),
+                "matched_term": match.group(0)[:40],
+            })
+            if len(hits) >= 80:
+                return hits
+    return hits
 
 
 def _asset_hints(page: Any) -> list[dict[str, str]]:
