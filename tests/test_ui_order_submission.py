@@ -41,6 +41,7 @@ class Locator:
         self.page, self.selector = page, selector
     @property
     def first(self): return self
+    def nth(self, index): return self
     def count(self): return 1
     def is_visible(self): return True
     def is_enabled(self): return True
