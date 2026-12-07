@@ -44,11 +44,11 @@ def normalise_label(value: object) -> str:
     text = (
         text.replace("ي", "ی")
         .replace("ك", "ک")
-        .replace("\\u200c", " ")
-        .replace("\\u200f", "")
+        .replace("\u200c", " ")
+        .replace("\u200f", "")
     )
-    text = re.sub(r"[\\u064b-\\u065f\\u0670]", "", text)
-    return re.sub(r"\\s+", " ", text).strip().casefold()
+    text = re.sub(r"[\u064b-\u065f\u0670]", "", text)
+    return re.sub(r"\s+", " ", text).strip().casefold()
 
 
 def parse_number(value: object) -> int | None:
