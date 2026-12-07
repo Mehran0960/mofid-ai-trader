@@ -9,7 +9,9 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import defaultdict
+from datetime import datetime
 from typing import Mapping, Sequence
+from zoneinfo import ZoneInfo
 
 
 _ZERO_WIDTH = re.compile(r"[\u200b-\u200f\u202a-\u202e\ufeff]")
@@ -83,6 +85,8 @@ def map_tsetmc_universe_to_broker(
     catalogue: Sequence[Mapping[str, object]],
     *,
     limit: int = 500,
+    now: datetime | None = None,
+    max_age_seconds: int = 240,
 ) -> list[dict]:
     """Crosswalk liquid TSETMC rows to unique active Mofid ISINs by exact ticker.
 
@@ -92,6 +96,14 @@ def map_tsetmc_universe_to_broker(
     """
     if limit < 1 or limit > 1000:
         raise ValueError("limit must be between 1 and 1000")
+    if max_age_seconds < 1 or max_age_seconds > 3600:
+        raise ValueError("max_age_seconds must be between 1 and 3600")
+    current = None
+    if now is not None:
+        if now.tzinfo is None:
+            current = now.replace(tzinfo=TEHRAN_TZ)
+        else:
+            current = now.astimezone(TEHRAN_TZ)
 
     broker_index = build_easytrader_symbol_index(catalogue)
     candidates: list[dict] = []
@@ -136,6 +148,9 @@ def map_tsetmc_universe_to_broker(
             "market_class": item.get("market_class") or "instrument_specific",
             "is_active": True,
             "traded_value_rial": int(turnover),
+            "tsetmc_event_date": int(event_date) if event_date.isdigit() else None,
+            "tsetmc_event_time": int(event_time) if event_time.isdigit() else None,
+            "market_watch_age_seconds": round(event_age) if event_age is not None else None,
         })
         seen_isin.add(isin)
         seen_codes.add(code)
