@@ -513,6 +513,14 @@ def main() -> int:
                         offline_frontend_routes.get("routes", [])
                         if isinstance(offline_frontend_routes, dict) else []
                     ),
+                    OFFLINE_FRONTEND_OFFLINE_LITERAL_ASSETS=sum(
+                        1 for item in offline_frontend_routes.get("fetched_assets", [])
+                        if isinstance(item, dict) and int(item.get("offline_literal_count", 0) or 0) > 0
+                    ) if isinstance(offline_frontend_routes, dict) else 0,
+                    OFFLINE_FRONTEND_ORDER_LITERAL_ASSETS=sum(
+                        1 for item in offline_frontend_routes.get("fetched_assets", [])
+                        if isinstance(item, dict) and int(item.get("order_literal_count", 0) or 0) > 0
+                    ) if isinstance(offline_frontend_routes, dict) else 0,
                     OFFLINE_FRONTEND_ROUTES_JSON=json.dumps(
                         offline_frontend_routes, ensure_ascii=False, sort_keys=True,
                     ),
