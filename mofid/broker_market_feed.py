@@ -1,0 +1,174 @@
+"""Authenticated, public-market-only ingestion for Mofid quote batches.
+
+GitHub Actions exchanges a short-lived OIDC token for permission to append
+sanitized exchange quotes to a Cloudflare D1 feed. No credentials, balances,
+holdings, orders or browser tokens are sent to this service.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime
+from typing import Callable, Mapping, Sequence
+
+INGEST_URL = "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev/ingest"
+OIDC_AUDIENCE = "mofid-broker-market-feed"
+MAX_QUOTES_PER_BATCH = 500
+
+
+class BrokerMarketFeedError(RuntimeError):
+    """The quote batch could not be uploaded with certainty."""
+
+
+def build_quote_payload(
+    quotes: Sequence[Mapping[str, object]],
+    *,
+    captured_at_ms: int,
+    trade_date: int,
+) -> dict:
+    """Return a strictly allowlisted, validated public market-data payload."""
+    if not isinstance(quotes, Sequence) or isinstance(quotes, (str, bytes)):
+        raise ValueError("quotes must be a sequence")
+    if not 1 <= len(quotes) <= MAX_QUOTES_PER_BATCH:
+        raise ValueError("quote batch size outside allowed bounds")
+    if isinstance(captured_at_ms, bool) or int(captured_at_ms) <= 0:
+        raise ValueError("captured_at_ms must be positive")
+    if isinstance(trade_date, bool) or not re.fullmatch(r"\\d{8}", str(trade_date)):
+        raise ValueError("trade_date must be YYYYMMDD")
+
+    cleaned: list[dict] = []
+    seen: set[str] = set()
+    for source in quotes:
+        if not isinstance(source, Mapping):
+            raise ValueError("quote row must be a mapping")
+        isin = str(source.get("isin") or "").strip()[:40]
+        symbol = str(source.get("symbol") or "").strip()[:80]
+        market_class = str(source.get("market_class") or "instrument_specific").strip()[:40]
+        code = str(source.get("tsetmc_ins_code") or "").strip()
+        if not isin or not symbol or isin in seen:
+            raise ValueError("missing or duplicate quote identity")
+        if code and not re.fullmatch(r"\\d{5,24}", code):
+            raise ValueError("invalid TSETMC code")
+        def number(name: str, *, optional: bool = False) -> float | None:
+            value = source.get(name)
+            if value is None and optional:
+                return None
+            try:
+                result = float(value)
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError("invalid numeric field") from None
+            if result < 0:
+                raise ValueError("negative numeric field")
+            return result
+        last = number("last_price")
+        close = number("close_price")
+        traded_value = number("traded_value_rial")
+        traded_shares = number("traded_shares")
+        if not last or not close:
+            raise ValueError("last and close prices must be positive")
+        bid = number("best_buy_price", optional=True)
+        ask = number("best_sell_price", optional=True)
+        cleaned.append({
+            "isin": isin,
+            "symbol": symbol,
+            "market_class": market_class,
+            "tsetmc_ins_code": code or None,
+            "last_price": last,
+            "close_price": close,
+            "traded_value_rial": traded_value,
+            "traded_shares": traded_shares,
+            "best_buy_price": bid,
+            "best_sell_price": ask,
+        })
+        seen.add(isin)
+
+    return {
+        "schema_version": 1,
+        "captured_at_ms": int(captured_at_ms),
+        "trade_date": int(trade_date),
+        "quotes": cleaned,
+    }
+
+
+def request_github_oidc_token(
+    audience: str = OIDC_AUDIENCE,
+    *,
+    environ: Mapping[str, str] | None = None,
+    opener: Callable = urllib.request.urlopen,
+) -> str:
+    """Obtain a fresh one-use GitHub Actions OIDC token for the ingest audience."""
+    env = os.environ if environ is None else environ
+    base_url = str(env.get("ACTIONS_ID_TOKEN_REQUEST_URL") or "").strip()
+    request_token = str(env.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN") or "").strip()
+    if not base_url or not request_token:
+        raise BrokerMarketFeedError("GITHUB_OIDC_ENVIRONMENT_UNAVAILABLE")
+    parts = urllib.parse.urlsplit(base_url)
+    query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    query = [(key, value) for key, value in query if key != "audience"]
+    query.append(("audience", audience))
+    url = urllib.parse.urlunsplit((
+        parts.scheme, parts.netloc, parts.path, urllib.parse.urlencode(query), parts.fragment
+    ))
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": "Bearer " + request_token,
+            "Accept": "application/json",
+        },
+        method="GET",
+    )
+    try:
+        with opener(request, timeout=10) as response:
+            payload = json.loads(response.read(32_000).decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        raise BrokerMarketFeedError("GITHUB_OIDC_TOKEN_REQUEST_FAILED") from None
+    token = payload.get("value") if isinstance(payload, dict) else None
+    if not isinstance(token, str) or len(token) < 100:
+        raise BrokerMarketFeedError("GITHUB_OIDC_TOKEN_RESPONSE_INVALID")
+    return token
+
+
+def ingest_quote_batch(
+    quotes: Sequence[Mapping[str, object]],
+    *,
+    captured_at_ms: int,
+    trade_date: int,
+    ingest_url: str = INGEST_URL,
+    environ: Mapping[str, str] | None = None,
+    opener: Callable = urllib.request.urlopen,
+) -> dict:
+    """Upload one quote batch using a fresh, one-time OIDC token."""
+    payload = build_quote_payload(
+        quotes, captured_at_ms=captured_at_ms, trade_date=trade_date
+    )
+    token = request_github_oidc_token(environ=environ, opener=opener)
+    request = urllib.request.Request(
+        ingest_url,
+        data=json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+        headers={
+            "Authorization": "Bearer " + token,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with opener(request, timeout=15) as response:
+            result = json.loads(response.read(32_000).decode("utf-8"))
+            status = getattr(response, "status", 200)
+    except urllib.error.HTTPError as exc:
+        # Never retry automatically: a timed-out/ambiguous ingest may have stored
+        # the batch, and replaying the same one-use token is intentionally blocked.
+        raise BrokerMarketFeedError("BROKER_FEED_HTTP_" + str(exc.code)) from None
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        raise BrokerMarketFeedError("BROKER_FEED_RESPONSE_UNCERTAIN") from None
+    if not 200 <= int(status) < 300 or not isinstance(result, dict) or result.get("accepted") is not True:
+        raise BrokerMarketFeedError("BROKER_FEED_REJECTED")
+    stored = int(result.get("stored_quotes") or 0)
+    if stored != len(payload["quotes"]):
+        raise BrokerMarketFeedError("BROKER_FEED_COUNT_MISMATCH")
+    return {"status": "STORED", "stored_quotes": stored}
