@@ -34,7 +34,13 @@ on:
       - "tests/test_market_data_sources.py"
       - "tests/test_market_sessions.py"
       - "mofid/order_form_probe.py"
+      - "mofid/ui_order_execution.py"
+      - "mofid/ui_order_reconciliation.py"
+      - "mofid/broker_market_feed.py"
       - "mofid/paper_portfolio.py"
+      - "tests/test_ui_order_execution.py"
+      - "tests/test_ui_order_reconciliation.py"
+      - "tests/test_broker_market_feed.py"
 
 permissions:
   contents: read
