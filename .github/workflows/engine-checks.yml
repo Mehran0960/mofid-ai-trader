@@ -37,6 +37,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Compile all Python modules
+        run: python -m compileall -q mofid tests
+
       - name: Run safety and native TSETMC tick tests
         run: python -m unittest discover -s tests -v
 
