@@ -41,14 +41,14 @@ class OrderBookInspectionError(RuntimeError):
 
 def normalise_label(value: object) -> str:
     text = unicodedata.normalize("NFKC", str(value or "")).translate(PERSIAN_DIGITS)
-    return (
+    text = (
         text.replace("ي", "ی")
         .replace("ك", "ک")
-        .replace("\u200c", " ")
-        .replace("\u200f", "")
-        .strip()
-        .casefold()
+        .replace("\\u200c", " ")
+        .replace("\\u200f", "")
     )
+    text = re.sub(r"[\\u064b-\\u065f\\u0670]", "", text)
+    return re.sub(r"\\s+", " ", text).strip().casefold()
 
 
 def parse_number(value: object) -> int | None:
