@@ -103,5 +103,18 @@ class OfflineOrderProbeTests(unittest.TestCase):
         self.assertEqual(offline_order_ids([{}, {"draft_id": ""}]), set())
 
 
+    def test_summary_exposes_only_side_and_state_enum_hints(self):
+        payload = {"orderItemDto": [{
+            "draftId": "PRIVATE-ID", "side": "1", "state": "PENDING",
+            "draftState": "ACTIVE", "descriptionCode": "OFFLINE",
+            "price": 123456, "volume": 4,
+        }]}
+        summary = summarise_order_response(OFFLINE_ORDER_READ_PATHS[0], 200, payload)
+        self.assertEqual(summary["row_enum_values"]["side"], ["1"])
+        self.assertEqual(summary["row_enum_values"]["state"], ["PENDING"])
+        self.assertNotIn("PRIVATE-ID", repr(summary))
+        self.assertNotIn("123456", repr(summary))
+
+
 if __name__ == "__main__":
     unittest.main()
