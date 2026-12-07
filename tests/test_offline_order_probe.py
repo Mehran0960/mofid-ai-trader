@@ -6,6 +6,7 @@ from mofid.offline_order_probe import (
     summarise_order_response,
     extract_offline_order_rows,
     offline_order_ids,
+    read_active_offline_order_rows,
 )
 
 
@@ -114,6 +115,35 @@ class OfflineOrderProbeTests(unittest.TestCase):
         self.assertEqual(summary["row_enum_values"]["state"], ["PENDING"])
         self.assertNotIn("PRIVATE-ID", repr(summary))
         self.assertNotIn("123456", repr(summary))
+
+
+    def test_active_offline_order_reader_uses_only_get_and_returns_allowlisted_rows(self):
+        class Response:
+            status = 200
+            def json(self):
+                return {"orderItemDto": [{
+                    "draftId": 99, "symbolIsin": "IRTEST00001", "side": 0,
+                    "price": 12000, "volume": 8, "volumeDone": 0,
+                    "private": "do-not-retain",
+                }]}
+        class Request:
+            def __init__(self): self.calls=[]
+            def get(self, url, **kwargs):
+                self.calls.append((url, kwargs))
+                return Response()
+        request = Request()
+        rows = read_active_offline_order_rows(request, "t" * 100)
+        self.assertEqual(len(request.calls), 1)
+        self.assertTrue(request.calls[0][0].endswith("/algo/api/offline/order/active"))
+        self.assertEqual(rows[0]["draft_id"], "99")
+        self.assertNotIn("private", rows[0])
+
+    def test_active_offline_order_reader_fails_closed_without_auth(self):
+        class Request:
+            def get(self, *args, **kwargs):
+                raise AssertionError("must not call network")
+        with self.assertRaisesRegex(RuntimeError, "AUTH_UNAVAILABLE"):
+            read_active_offline_order_rows(Request(), "")
 
 
 if __name__ == "__main__":
