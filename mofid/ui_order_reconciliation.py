@@ -167,7 +167,7 @@ def map_order_rows(
             open_count += 1
         elif state == "TERMINAL":
             terminal_count += 1
-        else:
+        if state == "UNKNOWN" or side == "UNKNOWN" or isin is None:
             unknown_count += 1
 
     overall = (
@@ -240,29 +240,50 @@ def inspect_visible_order_book(
     page.wait_for_timeout(500)
 
     tables = page.locator("table, [role='grid'], .ag-root").evaluate_all(
-        """roots => roots.filter(root => {
-          const rect = root.getBoundingClientRect();
-          const style = getComputedStyle(root);
-          return rect.width > 0 && rect.height > 0 &&
-            style.display !== "none" && style.visibility !== "hidden";
-        }).map(root => {
-          const headers = [
-            ...root.querySelectorAll("thead th"),
-            ...root.querySelectorAll('[role="columnheader"]'),
-            ...root.querySelectorAll(".ag-header-cell-text")
-          ].map(node => (node.innerText || node.textContent || "").replace(/\\s+/g," ").trim());
-          const rows = [
-            ...root.querySelectorAll("tbody tr"),
-            ...root.querySelectorAll('.ag-center-cols-container .ag-row'),
-            ...root.querySelectorAll('[role="row"]')
-          ].filter(row => !row.querySelector('[role="columnheader"]'))
-           .map(row => [
-             ...row.querySelectorAll("td"),
-             ...row.querySelectorAll('[role="gridcell"]'),
-             ...row.querySelectorAll(".ag-cell")
-           ].map(cell => (cell.innerText || cell.textContent || "").replace(/\\s+/g," ").trim()));
-          return {headers, rows};
-        });
+        """allRoots => {
+          const visible = root => {
+            const rect = root.getBoundingClientRect();
+            const style = getComputedStyle(root);
+            return rect.width > 0 && rect.height > 0 &&
+              style.display !== "none" && style.visibility !== "hidden";
+          };
+          const visibleTables = allRoots.filter(root =>
+            root.tagName.toLowerCase() === "table" && visible(root)
+          );
+          const visibleGrids = allRoots.filter(root =>
+            root.tagName.toLowerCase() !== "table" && visible(root)
+          );
+          const roots = visibleTables.length ? visibleTables : visibleGrids;
+          return roots.map(root => {
+            const headerNodes = root.querySelectorAll("thead th").length
+              ? [...root.querySelectorAll("thead th")]
+              : root.querySelectorAll('[role="columnheader"]').length
+                ? [...root.querySelectorAll('[role="columnheader"]')]
+                : [...root.querySelectorAll(".ag-header-cell-text")];
+            const headers = headerNodes.map(node =>
+              (node.innerText || node.textContent || "").replace(/\\s+/g," ").trim()
+            );
+            let rowNodes = [...root.querySelectorAll("tbody tr")];
+            if (!rowNodes.length) {
+              rowNodes = [...root.querySelectorAll(".ag-center-cols-container .ag-row")];
+            }
+            if (!rowNodes.length) {
+              rowNodes = [...root.querySelectorAll('[role="row"]')]
+                .filter(row => !row.querySelector('[role="columnheader"]'));
+            }
+            const rows = rowNodes.map(row => {
+              const cells = row.querySelectorAll("td").length
+                ? [...row.querySelectorAll("td")]
+                : row.querySelectorAll('[role="gridcell"]').length
+                  ? [...row.querySelectorAll('[role="gridcell"]')]
+                  : [...row.querySelectorAll(".ag-cell")];
+              return cells.map(cell =>
+                (cell.innerText || cell.textContent || "").replace(/\\s+/g," ").trim()
+              );
+            });
+            return {headers, rows};
+          });
+        }
         """
     )
     usable = [
