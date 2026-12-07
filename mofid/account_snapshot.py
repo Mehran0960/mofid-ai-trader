@@ -489,6 +489,10 @@ def main() -> int:
                         safe_ticket_diagnostics(order_form_probe.offline_related_controls),
                         ensure_ascii=False, sort_keys=True,
                     ),
+                    OFFLINE_TOGGLE_JSON=json.dumps(
+                        list(order_form_probe.offline_toggle_diagnostics),
+                        ensure_ascii=False, sort_keys=True,
+                    ),
                     TICKET_CONTROLS_JSON=json.dumps(
                         safe_ticket_diagnostics(order_form_probe.visible_ticket_controls),
                         ensure_ascii=False, sort_keys=True,
