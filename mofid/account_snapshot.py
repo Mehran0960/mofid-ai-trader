@@ -24,6 +24,7 @@ from playwright.sync_api import sync_playwright
 from .offline_order_probe import probe_offline_order_endpoints
 from .order_form_probe import get_catalogue_probe_symbol, probe_order_forms
 from .order_catalogue import load_active_probe_symbols, safe_ticket_diagnostics
+from .offline_frontend_probe import scan_offline_frontend_routes
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 APP_URL = "https://d.easytrader.ir/"
@@ -360,6 +361,8 @@ def main() -> int:
                 probe_symbol = get_catalogue_probe_symbol(probe_symbols)
                 # Open buy/sell draft tickets only; never click their final submit controls.
                 order_form_probe = probe_order_forms(page, symbol=probe_symbol)
+                # Read same-origin JavaScript assets by GET and extract static route literals only.
+                offline_frontend_routes = scan_offline_frontend_routes(page, context.request)
                 ui_navigation_hints = collect_ui_navigation_hints(page)
                 network_path_hints = collect_network_path_hints(page)
                 # Read only the active offline-order lists; no order mutation is possible here.
@@ -498,6 +501,9 @@ def main() -> int:
                         ensure_ascii=False, sort_keys=True,
                     ),
                     OFFLINE_ENDPOINTS_JSON=json.dumps(offline_order_diagnostics, ensure_ascii=False, sort_keys=True),
+                    OFFLINE_FRONTEND_ROUTES_JSON=json.dumps(
+                        offline_frontend_routes, ensure_ascii=False, sort_keys=True,
+                    ),
                 )
                 return 0
             except PlaywrightTimeoutError:
