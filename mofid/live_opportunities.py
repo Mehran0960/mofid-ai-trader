@@ -122,7 +122,7 @@ class LiveOpportunityEngine:
     def rank(self, *, now: float | None = None, limit: int = 10) -> list[dict]:
         current = time.time() if now is None else float(now)
         ranked: list[dict] = []
-        for history in self._history.values():
+        for isin, history in self._history.items():
             if not history:
                 continue
             symbol, market_class, latest = history[-1]
@@ -131,11 +131,16 @@ class LiveOpportunityEngine:
                 continue
 
             one_hour = self._reference_sample(history, current, 60 * 60)
+            two_hour = self._reference_sample(history, current, 2 * 60 * 60)
             four_hour = self._reference_sample(history, current, 4 * 60 * 60)
             day_change = (latest.price / latest.previous_close - 1.0) * 100.0
             one_hour_change = (
                 (latest.price / one_hour.price - 1.0) * 100.0
                 if one_hour and one_hour.price > 0 else None
+            )
+            two_hour_change = (
+                (latest.price / two_hour.price - 1.0) * 100.0
+                if two_hour and two_hour.price > 0 else None
             )
             four_hour_change = (
                 (latest.price / four_hour.price - 1.0) * 100.0
@@ -194,17 +199,20 @@ class LiveOpportunityEngine:
                 )
 
             ranked.append({
+                "isin": isin,
                 "symbol": symbol,
                 "market_class": market_class,
                 "watch_state": state,
                 "priority_score": score,
                 "change_1h_pct": round(one_hour_change, 2) if one_hour_change is not None else None,
+                "change_2h_pct": round(two_hour_change, 2) if two_hour_change is not None else None,
                 "change_4h_pct": round(four_hour_change, 2) if four_hour_change is not None else None,
                 "change_day_pct": round(day_change, 2),
                 "turnover_1h_change_rial": round(turnover_change, 0) if turnover_change is not None else None,
                 "spread_pct": round(spread_pct, 3) if spread_pct is not None else None,
                 "quote_age_seconds": round(quote_age),
-                "evidence": "LIVE_HEURISTIC_NOT_BACKTEST_VALIDATED",
+                "sample_count": len(history),
+                "evidence": "MOFID_NATIVE_QUOTES_NOT_BACKTEST_VALIDATED",
             })
 
         ranked.sort(

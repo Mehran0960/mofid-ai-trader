@@ -25,7 +25,7 @@ class MarketSchedule:
 
 
 SCHEDULES = {
-    # Equities, rights and equity/ mixed ETFs.
+    # TSE/IFB equities: pre-open from 08:45; continuous session starts 09:00.
     "equity": MarketSchedule(time(8, 45), time(9, 0), time(12, 30)),
     # Fixed-income, real-estate, project and fund-of-funds ETFs.
     "fixed_income": MarketSchedule(time(8, 25), time(8, 30), time(18, 0)),
