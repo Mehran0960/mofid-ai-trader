@@ -24,7 +24,9 @@ def summarise_order_response(path: str, status: int, payload: object) -> dict[st
         "body_type": "unknown",
         "top_level_keys": [],
         "list_fields": [],
+        "list_counts": {},
         "row_field_names": [],
+        "row_types": [],
     }
     if status != 200:
         result["body_type"] = "unavailable"
@@ -49,9 +51,16 @@ def summarise_order_response(path: str, status: int, payload: object) -> dict[st
         list_fields = []
 
     result["list_fields"] = sorted(name[:80] for name, _ in list_fields)[:40]
+    result["list_counts"] = {
+        name[:80]: len(rows)
+        for name, rows in list_fields
+        if isinstance(rows, list)
+    }
     field_names: set[str] = set()
+    row_types: set[str] = set()
     for _, rows in list_fields:
-        for row in rows[:5] if isinstance(rows, Sequence) else []:
+        for row in rows[:10] if isinstance(rows, Sequence) else []:
+            row_types.add(type(row).__name__[:40])
             if not isinstance(row, Mapping):
                 continue
             nested = row.get("order")
@@ -63,6 +72,7 @@ def summarise_order_response(path: str, status: int, payload: object) -> dict[st
                     if isinstance(key, str) and key and len(key) <= 80:
                         field_names.add(key)
     result["row_field_names"] = sorted(field_names)[:100]
+    result["row_types"] = sorted(row_types)[:20]
     return result
 
 
