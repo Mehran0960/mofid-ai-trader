@@ -9,6 +9,8 @@ on:
     - cron: "40 11 * * THU"
       timezone: "Asia/Tehran"
   workflow_dispatch:
+  # Trusted main-branch pushes can kick off an immediate read-only session;
+  # the runner-window check below prevents broker login outside allowed hours.
   push:
     branches:
       - main
