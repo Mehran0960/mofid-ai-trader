@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from .backtest import BacktestConfig, BacktestResult, run_backtest
 from .daily_history import fetch_daily_history
+from .broker_market_feed import BrokerMarketFeedError, fetch_broker_universe
 from .market_data import fetch_market_watch
 from .paper_session_report import fetch_json, fetch_tick_bars
 from .strategy import STRATEGY_NAMES
@@ -235,22 +236,38 @@ def main() -> int:
         ).days
 
     if latest_date is None or not selected or age is None or age > 10:
-        # The monitor intentionally stores only fresh in-session quotes, so its
-        # D1 table may be empty before the first session. Use public MarketWatch
-        # only to identify/rank instrument codes; the actual backtest uses
-        # historical tick and daily-history endpoints, never these quote values.
+        # First use the persisted Mofid-session crosswalk. Its prices are used
+        # only to discover current ISIN/TSETMC IDs; all backtest bars still come
+        # from dated TSETMC tick and daily-history sources.
+        broker_universe_used = False
         try:
-            raw_snapshot = fetch_market_watch()
-            latest_date, selected = select_liquid_universe(
-                raw_snapshot.get("rows"),
-                fallback_date=now_date,
+            broker_payload = fetch_broker_universe(now_date)
+            broker_date, broker_selected = select_liquid_universe(
+                broker_payload.get("rows"),
+                max_symbols=MAX_SYMBOLS,
             )
-            universe_source = "TSETMC_MARKET_WATCH_UNIVERSE_ONLY"
-        except Exception as exc:
-            print("RESULT=HISTORICAL_UNIVERSE_UNAVAILABLE")
-            print(f"ERROR_TYPE={type(exc).__name__}")
-            print("LIVE_ORDERS_ENABLED=false")
-            return 0
+            if broker_date == now_date and len(broker_selected) >= MIN_SYMBOLS_PER_SESSION:
+                latest_date, selected = broker_date, broker_selected
+                universe_source = "MOFID_BROKER_SESSION_QUOTES_EXACT_CROSSWALK"
+                broker_universe_used = True
+        except (BrokerMarketFeedError, ValueError):
+            broker_universe_used = False
+
+        if not broker_universe_used:
+            # Final fallback: raw public MarketWatch for symbol discovery only.
+            try:
+                raw_snapshot = fetch_market_watch()
+                latest_date, selected = select_liquid_universe(
+                    raw_snapshot.get("rows"),
+                    fallback_date=now_date,
+                    max_symbols=MAX_SYMBOLS,
+                )
+                universe_source = "TSETMC_MARKET_WATCH_UNIVERSE_ONLY"
+            except Exception as exc:
+                print("RESULT=HISTORICAL_UNIVERSE_UNAVAILABLE")
+                print(f"ERROR_TYPE={type(exc).__name__}")
+                print("LIVE_ORDERS_ENABLED=false")
+                return 0
 
     if latest_date is None or len(selected) < MIN_SYMBOLS_PER_SESSION:
         print("RESULT=INSUFFICIENT_HISTORICAL_UNIVERSE")
