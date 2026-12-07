@@ -1,6 +1,6 @@
 import unittest
 
-from mofid.offline_frontend_probe import extract_frontend_order_routes
+from mofid.offline_frontend_probe import extract_frontend_order_routes, extract_offline_code_hints
 
 
 class OfflineFrontendRouteTests(unittest.TestCase):
@@ -38,6 +38,25 @@ class OfflineFrontendRouteTests(unittest.TestCase):
     def test_empty_or_non_source_input_returns_empty(self):
         self.assertEqual(extract_frontend_order_routes(""), [])
         self.assertEqual(extract_frontend_order_routes(None), [])
+
+
+    def test_extracts_bounded_offline_submission_contract_context(self):
+        source = (
+            'const x={offlineUrl:this.mtsPath+this.apiUrls.offline,'
+            'offlineHistoryUrl:this.mtsPath+this.apiUrls.offlineHistory};'
+            'function submitOffline(){return client.post(offlineUrl, payload)}'
+        )
+        rows = extract_offline_code_hints(source, asset_path="/main.js")
+        terms = {row["term"] for row in rows}
+        self.assertIn("offlineUrl", terms)
+        self.assertIn("offlineHistoryUrl", terms)
+        self.assertLessEqual(len(rows), 30)
+        self.assertTrue(all(len(row["context"]) <= 1500 for row in rows))
+        self.assertTrue(all(row["asset_path"] == "/main.js" for row in rows))
+
+    def test_offline_context_empty_input(self):
+        self.assertEqual(extract_offline_code_hints(""), [])
+        self.assertEqual(extract_offline_code_hints(None), [])
 
 
 if __name__ == "__main__":
