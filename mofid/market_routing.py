@@ -76,3 +76,69 @@ def map_smart_money_observations(
             row["broker_mapping_status"] = "MATCH_NOT_ACTIVE"
         result.append(row)
     return result
+
+
+def map_tsetmc_universe_to_broker(
+    market_rows: Sequence[Mapping[str, object]],
+    catalogue: Sequence[Mapping[str, object]],
+    *,
+    limit: int = 500,
+) -> list[dict]:
+    """Crosswalk liquid TSETMC rows to unique active Mofid ISINs by exact ticker.
+
+    The TSETMC instrument code is retained only when the matching broker ticker
+    is unique. Fuzzy matches and duplicate/ambiguous names are discarded.
+    Results are ordered by current turnover, highest first.
+    """
+    if limit < 1 or limit > 1000:
+        raise ValueError("limit must be between 1 and 1000")
+
+    broker_index = build_easytrader_symbol_index(catalogue)
+    candidates: list[dict] = []
+    seen_isin: set[str] = set()
+    seen_codes: set[str] = set()
+
+    for source in market_rows:
+        if not isinstance(source, Mapping):
+            continue
+        ticker = str(
+            source.get("symbol") or source.get("lVal18AFC") or source.get("lva") or ""
+        ).strip()
+        code = str(source.get("ins_code") or source.get("insCode") or "").strip()
+        if not ticker or not re.fullmatch(r"\d{5,24}", code):
+            continue
+        key = normalise_ticker_name(ticker)
+        matches = broker_index.get(key, [])
+        active = [item for item in matches if item["is_active"]]
+        # Exactly one catalogue record must exist, and it must be active.
+        if len(matches) != 1 or len(active) != 1:
+            continue
+        item = active[0]
+        isin = item["isin"]
+        if isin in seen_isin or code in seen_codes:
+            continue
+        try:
+            turnover = float(
+                source.get("traded_value")
+                or source.get("qTotCap")
+                or source.get("qtc")
+                or 0
+            )
+        except (TypeError, ValueError, OverflowError):
+            turnover = 0.0
+        if turnover < 0:
+            continue
+        candidates.append({
+            "isin": isin,
+            "name": item["name"],
+            "symbol": ticker,
+            "tsetmc_ins_code": code,
+            "market_class": item.get("market_class") or "instrument_specific",
+            "is_active": True,
+            "traded_value_rial": int(turnover),
+        })
+        seen_isin.add(isin)
+        seen_codes.add(code)
+
+    candidates.sort(key=lambda row: (-row["traded_value_rial"], row["symbol"]))
+    return candidates[:limit]
