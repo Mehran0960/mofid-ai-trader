@@ -22,7 +22,8 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 from .offline_order_probe import probe_offline_order_endpoints
-from .order_form_probe import probe_order_forms
+from .order_form_probe import get_catalogue_probe_symbol, probe_order_forms
+from .market_sessions import classify_instrument
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 APP_URL = "https://d.easytrader.ir/"
@@ -98,6 +99,80 @@ def sanitise_money(payload: object) -> dict[str, int | float]:
     safe["currency"] = "IRR"
     return safe
 
+
+def load_active_probe_symbols(context, bearer_token: str) -> tuple[list[dict[str, object]], str]:
+    """Read active cash-market symbol names from Mofid's authenticated catalogue."""
+    headers = {
+        "Authorization": "Bearer " + bearer_token,
+        "Accept": "application/json",
+        "Accept-Language": "fa",
+        "Origin": "https://d.easytrader.ir",
+        "Referer": APP_URL,
+        "Content-Type": "application/json",
+    }
+    try:
+        response = context.request.post(
+            API_BASE + "/symbols/api/symbols/all",
+            data=json.dumps({"hash": "null"}),
+            headers=headers,
+            timeout=10_000,
+        )
+        if response.status != 200:
+            return [], "CATALOGUE_HTTP_" + str(response.status)
+        payload = response.json()
+        rows = payload.get("symbols") if isinstance(payload, dict) else None
+        if not isinstance(rows, list):
+            return [], "CATALOGUE_SCHEMA_INVALID"
+        symbols: list[dict[str, object]] = []
+        seen: set[str] = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            isin = str(row.get("symbolIsin") or "").strip()
+            if not isin or isin in seen:
+                continue
+            seen.add(isin)
+            name = str(row.get("symbolName") or row.get("symbolTitle") or "").strip()
+            if not name:
+                continue
+            metadata = " ".join(
+                str(row.get(key)).strip()
+                for key in (
+                    "marketName", "marketType", "boardName", "symbolType",
+                    "instrumentType", "groupName", "category", "industryName",
+                )
+                if isinstance(row.get(key), (str, int, float)) and str(row.get(key)).strip()
+            )
+            symbols.append({
+                "name": name[:80],
+                "market_class": classify_instrument(name, metadata),
+                "is_active": row.get("isActive") is True,
+            })
+        return symbols, "OK"
+    except Exception as exc:
+        return [], "CATALOGUE_" + type(exc).__name__
+
+
+def _safe_ticket_diagnostics(controls: object) -> list[dict[str, str]]:
+    """Retain static labels/HTML constraints only; never retain live form values."""
+    if not isinstance(controls, (list, tuple)):
+        return []
+    allowed = {
+        "tag", "type", "data_cy", "name", "placeholder", "aria_label",
+        "label_text", "button_text", "disabled",
+        "min_attribute", "max_attribute", "step_attribute", "side",
+    }
+    cleaned = []
+    for item in controls[:80]:
+        if not isinstance(item, dict):
+            continue
+        cleaned.append({
+            key: str(item.get(key) or "")[:80]
+            for key in allowed
+            if key in item
+        })
+    return cleaned
+
 def collect_ui_navigation_hints(page) -> list[dict[str, str]]:
     """Collect only non-sensitive navigation labels and locator metadata."""
     try:
@@ -117,9 +192,9 @@ def collect_ui_navigation_hints(page) -> list[dict[str, str]]:
                   element.getAttribute("data-cy"),
                   element.textContent
                 ].filter(Boolean).join(" ").replace(/\\s+/g, " ").trim();
-                return /دارایی|پرتفوی|پرتفو|سهام|موجودی|سفارش|account|portfolio|holding|position|asset|wealth|investment|stock/i.test(label);
+                return /دارایی|پرتفوی|پرتفو|سهام|موجودی|سفارش|آفلاین|آف\\s*لاین|شرطی|اعتبار|عرضه.?اولیه|account|portfolio|holding|position|asset|wealth|investment|stock|offline|conditional|expiry|validity/i.test(label);
               })
-              .slice(0, 60)
+              .slice(0, 100)
               .map(element => {
                 const rawLabel = [
                   element.getAttribute("aria-label"),
@@ -341,10 +416,6 @@ def main() -> int:
                 # Visit the portfolio tab before collecting resource-path hints,
                 # so any lazy API calls made by that tab are visible in Performance entries.
                 portfolio_structure = collect_portfolio_structure(page)
-                # Inspect ordinary buy/sell tickets without clicking their submit controls.
-                order_form_probe = probe_order_forms(page)
-                ui_navigation_hints = collect_ui_navigation_hints(page)
-                network_path_hints = collect_network_path_hints(page)
                 deadline = time.monotonic() + 15
                 while "value" not in token_holder and time.monotonic() < deadline:
                     page.wait_for_timeout(250)
@@ -355,6 +426,14 @@ def main() -> int:
                     return 3
 
                 token = token_holder.pop("value")
+                # Pick an exact active instrument from the broker's own catalogue,
+                # not an after-hours public quote feed that may be empty.
+                probe_symbols, catalogue_status = load_active_probe_symbols(context, token)
+                probe_symbol = get_catalogue_probe_symbol(probe_symbols)
+                # Open buy/sell draft tickets only; never click their final submit controls.
+                order_form_probe = probe_order_forms(page, symbol=probe_symbol)
+                ui_navigation_hints = collect_ui_navigation_hints(page)
+                network_path_hints = collect_network_path_hints(page)
                 # Read only the active offline-order lists; no order mutation is possible here.
                 offline_order_diagnostics = probe_offline_order_endpoints(context.request, token)
                 response = context.request.get(
@@ -467,6 +546,25 @@ def main() -> int:
                     SELL_FORM_READY=str(bool(order_form_probe.sell_form_ready)).lower(),
                     FORM_OFFLINE_MODE_DETECTED=str(bool(order_form_probe.offline_mode_detected)).lower(),
                     FORM_OFFLINE_CONTROL_COUNT=len(order_form_probe.offline_related_controls),
+                    CATALOGUE_STATUS=catalogue_status,
+                    CATALOGUE_ACTIVE_CASH_SYMBOLS=sum(
+                        1 for item in probe_symbols
+                        if item.get("is_active") is True
+                        and item.get("market_class") in {"equity", "gold_silver", "fixed_income"}
+                    ),
+                    PROBE_SYMBOL_AVAILABLE=str(bool(probe_symbol)).lower(),
+                    PROBE_SYMBOL_CLASS=next(
+                        (str(item.get("market_class")) for item in probe_symbols if item.get("name") == probe_symbol),
+                        "none",
+                    ),
+                    OFFLINE_CONTROLS_JSON=json.dumps(
+                        _safe_ticket_diagnostics(order_form_probe.offline_related_controls),
+                        ensure_ascii=False, sort_keys=True,
+                    ),
+                    TICKET_CONTROLS_JSON=json.dumps(
+                        _safe_ticket_diagnostics(order_form_probe.visible_ticket_controls),
+                        ensure_ascii=False, sort_keys=True,
+                    ),
                     OFFLINE_ENDPOINTS_JSON=json.dumps(offline_order_diagnostics, ensure_ascii=False, sort_keys=True),
                 )
                 return 0
