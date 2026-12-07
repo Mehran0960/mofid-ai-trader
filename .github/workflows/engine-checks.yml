@@ -16,7 +16,6 @@ on:
   push:
     branches:
       - main
-      - feat/real-order-readiness
     paths:
       - "mofid/**"
       - "tests/**"
@@ -27,7 +26,7 @@ permissions:
 
 concurrency:
   group: mofid-engine-checks
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   safety-and-market-data:

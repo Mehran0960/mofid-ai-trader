@@ -14,7 +14,6 @@ on:
   push:
     branches:
       - main
-      - feat/real-order-readiness
     paths:
       - ".github/workflows/tehran-market-session.yml"
       - "mofid/session_supervisor.py"
