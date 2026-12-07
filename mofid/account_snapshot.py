@@ -501,8 +501,12 @@ def main() -> int:
                         ensure_ascii=False, sort_keys=True,
                     ),
                     OFFLINE_ENDPOINTS_JSON=json.dumps(offline_order_diagnostics, ensure_ascii=False, sort_keys=True),
-                    OFFLINE_FRONTEND_ASSET_COUNT=len(
-                        offline_frontend_routes.get("assets", [])
+                    OFFLINE_FRONTEND_ASSET_HINT_COUNT=len(
+                        offline_frontend_routes.get("asset_hints", [])
+                        if isinstance(offline_frontend_routes, dict) else []
+                    ),
+                    OFFLINE_FRONTEND_FETCHED_ASSET_COUNT=len(
+                        offline_frontend_routes.get("fetched_assets", [])
                         if isinstance(offline_frontend_routes, dict) else []
                     ),
                     OFFLINE_FRONTEND_ROUTE_COUNT=len(

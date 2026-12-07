@@ -1,8 +1,8 @@
 """Static inspection of EasyTrader frontend bundles for offline order routes.
 
-Only same-origin JavaScript assets are fetched using GET. The scanner extracts
-literal endpoint paths and nearby HTTP-method hints; it never runs extracted
-code, sends broker mutations, or logs request/account values.
+Only script resources are inspected. The scanner records sanitized host/path
+hints and fetches JavaScript only from EasyTrader-owned hosts with GET.
+It never executes downloaded code, submits orders, or logs request/account values.
 """
 from __future__ import annotations
 
@@ -11,7 +11,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 APP_HOST = "d.easytrader.ir"
-MAX_SCRIPT_ASSETS = 12
+ALLOWED_SCRIPT_SUFFIX = ".easytrader.ir"
+MAX_SCRIPT_ASSETS = 24
 MAX_SCRIPT_BYTES = 2_000_000
 
 _LITERAL_RE = re.compile(r"""["'`]([^"'`]{1,240})["'`]""")
@@ -52,52 +53,104 @@ def extract_frontend_order_routes(
         found[key] = {
             "path": path,
             "method_hints": ",".join(methods),
-            "asset_path": asset_path[:120],
+            "asset_path": asset_path[:160],
         }
-    return sorted(found.values(), key=lambda row: (row["path"], row["method_hints"]))[:80]
+    return sorted(found.values(), key=lambda row: (row["path"], row["method_hints"]))[:120]
+
+
+def _asset_hints(page: Any) -> list[dict[str, str]]:
+    """List script-like resources without query strings or other URL data."""
+    try:
+        values = page.evaluate(
+            """() => {
+              const rows = [
+                ...[...document.querySelectorAll('script[src]')].map(node => ({
+                  url: node.src, source: "script-tag", type: node.type || ""
+                })),
+                ...[...document.querySelectorAll('link[rel="modulepreload"][href]')].map(node => ({
+                  url: node.href, source: "modulepreload", type: node.getAttribute("as") || ""
+                })),
+                ...performance.getEntriesByType("resource")
+                  .filter(entry =>
+                    ["script", "link"].includes(entry.initiatorType) ||
+                    /\\.(?:js|mjs)(?:$|\\?)/i.test(entry.name)
+                  )
+                  .map(entry => ({
+                    url: entry.name, source: "performance", type: entry.initiatorType || ""
+                  }))
+              ];
+              const seen = new Set();
+              return rows.map(row => {
+                try {
+                  const url = new URL(row.url, location.href);
+                  const key = url.origin + url.pathname;
+                  if (seen.has(key)) return null;
+                  seen.add(key);
+                  return {
+                    host: url.hostname.slice(0,120),
+                    path: url.pathname.slice(0,200),
+                    source: String(row.source || "").slice(0,24),
+                    type: String(row.type || "").slice(0,24),
+                    same_origin: String(url.origin === location.origin)
+                  };
+                } catch { return null; }
+              }).filter(Boolean).slice(0,100);
+            }"""
+        )
+    except Exception:
+        return []
+    return [
+        item for item in values if isinstance(item, dict)
+    ][:100]
 
 
 def scan_offline_frontend_routes(page: Any, request_context: Any) -> dict[str, Any]:
-    """GET same-origin script assets and extract literal order/offline API paths."""
-    try:
-        urls = page.evaluate(
-            """() => [...new Set([
-              ...[...document.scripts].map(script => script.src),
-              ...[...document.querySelectorAll('link[rel="modulepreload"][href]')].map(link => link.href),
-              ...performance.getEntriesByType("resource")
-                .filter(entry => entry.initiatorType === "script" || /\\.js(?:$|\\?)/i.test(entry.name))
-                .map(entry => entry.name)
-            ])].filter(value => {
-              try {
-                const url = new URL(value, location.href);
-                return url.origin === location.origin && /\\.js(?:$|\\?)/i.test(url.href);
-              } catch { return false; }
-            }).slice(0, 12)"""
-        )
-    except Exception:
-        return {"assets": [], "routes": []}
+    """Inventory script resources and GET only EasyTrader-owned JS assets."""
+    hints = _asset_hints(page)
+    candidates: list[tuple[str, str]] = []
+    for hint in hints:
+        host = str(hint.get("host") or "").lower()
+        path = str(hint.get("path") or "")
+        source = str(hint.get("source") or "")
+        if (
+            host == APP_HOST or host.endswith(ALLOWED_SCRIPT_SUFFIX)
+        ) and (
+            path.lower().endswith((".js", ".mjs"))
+            or source in {"script-tag", "modulepreload", "performance"}
+        ):
+            candidates.append((host, path))
+    candidates = list(dict.fromkeys(candidates))[:MAX_SCRIPT_ASSETS]
 
     output: dict[tuple[str, str, str], dict[str, str]] = {}
-    asset_paths: list[str] = []
-    for url in (urls if isinstance(urls, list) else [])[:MAX_SCRIPT_ASSETS]:
+    fetched: list[dict[str, str]] = []
+    for host, path in candidates:
         try:
-            parsed = urlsplit(str(url))
-            if parsed.hostname != APP_HOST or not re.search(r"\\.js(?:$|/)", parsed.path, re.IGNORECASE):
-                continue
-            asset_paths.append(parsed.path[:160])
-            response = request_context.get(str(url), timeout=7_000)
-            if int(response.status) != 200:
+            # Fetch only an observed, already-loaded script path on an owned host.
+            url = "https://" + host + path
+            response = request_context.get(url, timeout=7_000)
+            status = int(response.status)
+            fetched.append({"host": host[:120], "path": path[:160], "http_status": str(status)})
+            if status != 200:
                 continue
             body = response.body()
             if not isinstance(body, (bytes, bytearray)):
                 continue
             source = bytes(body[:MAX_SCRIPT_BYTES]).decode("utf-8", errors="ignore")
-            for row in extract_frontend_order_routes(source, asset_path=parsed.path):
+            for row in extract_frontend_order_routes(source, asset_path=path):
                 output[(row["path"], row["method_hints"], row["asset_path"])] = row
-        except Exception:
-            continue
+        except Exception as exc:
+            fetched.append({
+                "host": host[:120],
+                "path": path[:160],
+                "http_status": "ERROR_" + type(exc).__name__[:40],
+            })
+
     routes = sorted(
         output.values(),
         key=lambda row: (row["path"], row["method_hints"], row["asset_path"]),
     )[:120]
-    return {"assets": sorted(set(asset_paths))[:MAX_SCRIPT_ASSETS], "routes": routes}
+    return {
+        "asset_hints": hints[:100],
+        "fetched_assets": fetched[:MAX_SCRIPT_ASSETS],
+        "routes": routes,
+    }
