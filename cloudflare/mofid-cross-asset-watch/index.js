@@ -70,11 +70,11 @@ async function runNewsAI(env,ts){
  ].join(" ");
  const user="Analyze these inputs cautiously. Never turn this into an order or financial recommendation:\n"+JSON.stringify(input);
  try{
-  const result=await env.AI.run(AI_MODEL,{messages:[{role:"system",content:system},{role:"user",content:user}],max_tokens:1100,temperature:0.1});
-  const raw=String(result?.response??result?.output_text??result?.result?.response??"");
+  const result=await env.AI.run(AI_MODEL,{messages:[{role:"system",content:system},{role:"user",content:user}],max_tokens:1100,temperature:0.1,response_format:{type:"json_object"}});
+  let parsed=result?.response && typeof result.response==="object" ? result.response : null;
+  const raw=typeof result?.response==="string" ? result.response : (typeof result?.choices?.[0]?.message?.content==="string" ? result.choices[0].message.content : (parsed?JSON.stringify(parsed):String(result?.output_text??result?.result?.response??"")));
   const match=raw.match(/\{[\s\S]*\}/);
-  let parsed=null;
-  try{parsed=match?JSON.parse(match[0]):null;}catch{}
+  try{if(!parsed)parsed=match?JSON.parse(match[0]):null;}catch{}
   if(!parsed||typeof parsed!=="object"||!Array.isArray(parsed.events)){
    await env.DB.prepare("INSERT INTO global_ai_analysis(analyzed_at_ms,model_id,status,headline_count,raw_excerpt,error_code) VALUES(?,?,?,?,?,'INVALID_MODEL_JSON')").bind(ts,AI_MODEL,"INVALID_OUTPUT",headlines.length,raw.slice(0,6000)).run();
    return "INVALID_MODEL_JSON";
