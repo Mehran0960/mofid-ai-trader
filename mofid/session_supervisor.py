@@ -23,6 +23,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 from .order_form_probe import get_catalogue_probe_symbol, get_top_market_symbol, probe_order_forms
+from .ui_order_reconciliation import OrderBookInspectionError, inspect_visible_order_book
 from .broker_market_feed import BrokerMarketFeedError, ingest_quote_batch
 from .market_sessions import classify_instrument, in_runner_window, market_state, runner_window
 from .live_opportunities import LiveOpportunityEngine
@@ -587,6 +588,54 @@ MARKET_CLASSES_JSON=json.dumps({
                         portfolio_summary["home_surface_restore"] = False
                     else:
                         portfolio_summary["home_surface_restore"] = True
+
+                    # Inspect the visible order-book UI once per session. This
+                    # is strictly read-only; only aggregate diagnostics are logged.
+                    order_book_ui_result = None
+                    if api_symbol_universe and portfolio_summary.get("home_surface_restore"):
+                        try:
+                            order_book_ui_result = inspect_visible_order_book(
+                                page,
+                                api_symbol_universe,
+                            )
+                            emit(
+                                "ORDER_BOOK_UI_PROBE",
+                                STATUS=order_book_ui_result.get("status", "UNKNOWN"),
+                                ORDER_ROWS=order_book_ui_result.get("open_count", 0)
+                                + order_book_ui_result.get("terminal_count", 0)
+                                + order_book_ui_result.get("unknown_count", 0),
+                                OPEN_ORDERS=order_book_ui_result.get("open_count", 0),
+                                TERMINAL_ORDERS=order_book_ui_result.get("terminal_count", 0),
+                                UNKNOWN_ROWS=order_book_ui_result.get("unknown_count", 0),
+                                ORDER_VALUES_LOGGED="false",
+                                FINAL_SUBMIT_CLICKED="false",
+                                MODIFY_OR_CANCEL_CLICKED="false",
+                            )
+                        except OrderBookInspectionError as exc:
+                            emit(
+                                "ORDER_BOOK_UI_PROBE",
+                                STATUS=str(exc)[:80] or "UNVERIFIED",
+                                ORDER_VALUES_LOGGED="false",
+                                FINAL_SUBMIT_CLICKED="false",
+                                MODIFY_OR_CANCEL_CLICKED="false",
+                            )
+                        except Exception as exc:
+                            emit(
+                                "ORDER_BOOK_UI_PROBE",
+                                STATUS="UI_" + type(exc).__name__,
+                                ORDER_VALUES_LOGGED="false",
+                                FINAL_SUBMIT_CLICKED="false",
+                                MODIFY_OR_CANCEL_CLICKED="false",
+                            )
+                        finally:
+                            try:
+                                page.goto(APP_URL, wait_until="domcontentloaded", timeout=15_000)
+                                page.locator(SUCCESS_SELECTOR).first.wait_for(state="visible", timeout=10_000)
+                                page.locator(CLOCK_SELECTOR).first.wait_for(state="visible", timeout=5_000)
+                            except Exception:
+                                emit("ORDER_BOOK_UI_HOME_RESTORE", STATUS="FAILED")
+                            else:
+                                emit("ORDER_BOOK_UI_HOME_RESTORE", STATUS="OK")
 
                     private_account_state = fetch_private_account_state(context, bearer_token)
                     emit(
