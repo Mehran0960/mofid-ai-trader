@@ -21,6 +21,9 @@ from zoneinfo import ZoneInfo
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
+from .offline_order_probe import probe_offline_order_endpoints
+from .order_form_probe import probe_order_forms
+
 TEHRAN = ZoneInfo("Asia/Tehran")
 APP_URL = "https://d.easytrader.ir/"
 API_BASE = "https://api-mts.orbis.easytrader.ir"
@@ -338,6 +341,8 @@ def main() -> int:
                 # Visit the portfolio tab before collecting resource-path hints,
                 # so any lazy API calls made by that tab are visible in Performance entries.
                 portfolio_structure = collect_portfolio_structure(page)
+                # Inspect ordinary buy/sell tickets without clicking their submit controls.
+                order_form_probe = probe_order_forms(page)
                 ui_navigation_hints = collect_ui_navigation_hints(page)
                 network_path_hints = collect_network_path_hints(page)
                 deadline = time.monotonic() + 15
@@ -350,6 +355,8 @@ def main() -> int:
                     return 3
 
                 token = token_holder.pop("value")
+                # Read only the active offline-order lists; no order mutation is possible here.
+                offline_order_diagnostics = probe_offline_order_endpoints(context.request, token)
                 response = context.request.get(
                     ACCOUNT_MONEY_URL,
                     headers={
@@ -456,6 +463,11 @@ def main() -> int:
                     PRIVATE_VALUES_LOGGED="false",
                     BROKER_API_USED="read-only-money-endpoint-after-UI-login",
                     LIVE_ORDERS_ENABLED="false",
+                    BUY_FORM_READY=str(bool(order_form_probe.buy_form_ready)).lower(),
+                    SELL_FORM_READY=str(bool(order_form_probe.sell_form_ready)).lower(),
+                    FORM_OFFLINE_MODE_DETECTED=str(bool(order_form_probe.offline_mode_detected)).lower(),
+                    FORM_OFFLINE_CONTROL_COUNT=len(order_form_probe.offline_related_controls),
+                    OFFLINE_ENDPOINTS_JSON=json.dumps(offline_order_diagnostics, ensure_ascii=False, sort_keys=True),
                 )
                 return 0
             except PlaywrightTimeoutError:
