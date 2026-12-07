@@ -38,8 +38,57 @@ async function daily(item,ts){
 }
 async function fetchNews(ts){
  const out=[];
- for(const [id,url] of FEEDS){try{const body=await (await get(url)).text();const items=body.split("<item>").slice(1,26);for(const block of items){const x=block.split("</item>")[0],title=getTag(x,"title"),link=getTag(x,"link"),p=Date.parse(getTag(x,"pubDate")),source=getTag(x,"source");if(!title||!/^https?:\/\//i.test(link))continue;if(Number.isFinite(p)&&(p>ts+300000||ts-p>14*86400000))continue;out.push({id,link,title:title.slice(0,500),source:source.slice(0,100)||null,published:Number.isFinite(p)?p:null,captured:ts});}}catch{}}
+ for(const [id,url] of FEEDS){try{const body=await (await get(url)).text();const items=body.split("<item>").slice(1,26);for(const block of items){const x=block.split("</item>")[0],title=getTag(x,"title"),link=getTag(x,"link"),p=Date.parse(getTag(x,"pubDate")),source=getTag(x,"source"),snippet=dec(getTag(x,"description").replace(/<[^>]*>/g," ").replace(/\s+/g," ")).slice(0,1200);if(!title||!/^https?:\/\//i.test(link))continue;if(Number.isFinite(p)&&(p>ts+300000||ts-p>14*86400000))continue;out.push({id,link,title:title.slice(0,500),snippet,source:source.slice(0,100)||null,published:Number.isFinite(p)?p:null,captured:ts});}}catch{}}
  return out;
+}
+const AI_MODEL="@cf/meta/llama-3.1-8b-instruct-fp8-fast";
+async function runNewsAI(env,ts){
+ const latest=await env.DB.prepare("SELECT analyzed_at_ms FROM global_ai_analysis ORDER BY analyzed_at_ms DESC LIMIT 1").first();
+ if(latest?.analyzed_at_ms && ts-Number(latest.analyzed_at_ms)<60*60000)return "COOLDOWN";
+ const rows=await env.DB.prepare("SELECT title,snippet,source,url,published_at_ms FROM global_macro_news WHERE COALESCE(published_at_ms,captured_at_ms)>=? ORDER BY COALESCE(published_at_ms,captured_at_ms) DESC LIMIT 20").bind(ts-36*3600000).all();
+ const headlines=rows.results||[];
+ if(!headlines.length)return "NO_HEADLINES";
+ if(!env.AI || typeof env.AI.run!=="function"){
+  await env.DB.prepare("INSERT INTO global_ai_analysis(analyzed_at_ms,model_id,status,headline_count,error_code) VALUES(?,?,?,?,'AI_BINDING_MISSING')").bind(ts,AI_MODEL,"UNAVAILABLE",headlines.length).run();
+  return "AI_BINDING_MISSING";
+ }
+ const context=await getAnalysis(env).catch(()=>({status:"UNCONFIRMED",globalRegime:"UNCONFIRMED",assets:{}}));
+ const selectedAssets={};
+ for(const symbol of ["GC=F","SI=F","CL=F","BZ=F","HG=F","DX-Y.NYB","^GSPC","^NDX","^VIX","^TNX","EURUSD=X","USDJPY=X","USDCNY=X","^N225","BTC-USD"]){
+  const item=context.assets?.[symbol];
+  if(item)selectedAssets[symbol]={name:item.name,group:item.group,status:item.status,return1d:item.return1d,return5d:item.return5d,return20d:item.return20d,return60d:item.return60d,trend:item.trend};
+ }
+ const input={as_of:new Date(ts).toISOString(),market_data_status:context.status||"UNCONFIRMED",global_regime:context.globalRegime||"UNCONFIRMED",assets:selectedAssets,headlines:headlines.map((x,i)=>({id:i+1,title:x.title,snippet:x.snippet||"",publisher:x.source||"unknown",published_at:x.published_at_ms?new Date(Number(x.published_at_ms)).toISOString():null,source_url:x.url}))};
+ const system=[
+  "You are a cautious cross-asset news analyst. You receive only headline snippets and price-derived context. Never claim to have read the full article or report.",
+  "Do not invent facts, values, dates, probabilities, market prices, economic releases, or source details. Treat headlines as unverified until cross-checked.",
+  "When a headline alone is ambiguous, mark the impact UNCERTAIN. Separate explicit facts from conditional interpretation.",
+  "Return only one valid JSON object, no Markdown fences or prose outside JSON. Use Persian for summary, reasoning, caveats, and risks.",
+  "Every event must reference the exact source_url provided. Do not give buy/sell/hold recommendations or executable trading instructions. Always set action to NO_AUTOMATED_TRADE.",
+  "Required schema: {\"as_of\":\"ISO string\",\"evidence_scope\":\"HEADLINES_AND_SNIPPETS_ONLY\",\"market_regime\":\"RISK_ON|RISK_OFF|MIXED|UNCONFIRMED\",\"summary_fa\":\"...\",\"events\":[{\"headline\":\"exact supplied headline\",\"source_url\":\"exact supplied URL\",\"category\":\"MONETARY_POLICY|INFLATION|GROWTH|GEOPOLITICS|ENERGY|COMMODITIES|FX|RATES|EQUITIES|CRYPTO|OTHER\",\"horizon\":\"INTRADAY|DAYS|WEEKS|UNSPECIFIED\",\"impacts\":{\"gold\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"oil\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"us_dollar\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"us_equities\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"iran_fx\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"tehran_equities\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"crypto\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\"},\"confidence\":0.0,\"interpretation_fa\":\"...\",\"evidence_limit_fa\":\"...\"}],\"risks_fa\":[\"...\"],\"missing_evidence_fa\":[\"...\"],\"action\":\"NO_AUTOMATED_TRADE\"}.",
+  "Keep at most 8 events, omit events that add no decision-relevant information, confidence must reflect uncertainty from snippets only."
+ ].join(" ");
+ const user="Analyze these inputs cautiously. Never turn this into an order or financial recommendation:\n"+JSON.stringify(input);
+ try{
+  const result=await env.AI.run(AI_MODEL,{messages:[{role:"system",content:system},{role:"user",content:user}],max_tokens:1100,temperature:0.1});
+  const raw=String(result?.response??result?.output_text??result?.result?.response??"");
+  const match=raw.match(/\{[\s\S]*\}/);
+  let parsed=null;
+  try{parsed=match?JSON.parse(match[0]):null;}catch{}
+  if(!parsed||typeof parsed!=="object"||!Array.isArray(parsed.events)){
+   await env.DB.prepare("INSERT INTO global_ai_analysis(analyzed_at_ms,model_id,status,headline_count,raw_excerpt,error_code) VALUES(?,?,?,?,?,'INVALID_MODEL_JSON')").bind(ts,AI_MODEL,"INVALID_OUTPUT",headlines.length,raw.slice(0,6000)).run();
+   return "INVALID_MODEL_JSON";
+  }
+  parsed.action="NO_AUTOMATED_TRADE";
+  parsed.evidence_scope="HEADLINES_AND_SNIPPETS_ONLY";
+  const safeJson=JSON.stringify(parsed).slice(0,30000);
+  await env.DB.prepare("INSERT INTO global_ai_analysis(analyzed_at_ms,model_id,status,headline_count,analysis_json) VALUES(?,?,?,?,?)").bind(ts,AI_MODEL,"OK",headlines.length,safeJson).run();
+  return "OK";
+ }catch(error){
+  const code=String(error?.message||"AI_INFERENCE_FAILED").replace(/[^A-Z0-9_.-]/gi,"").slice(0,100);
+  await env.DB.prepare("INSERT INTO global_ai_analysis(analyzed_at_ms,model_id,status,headline_count,error_code) VALUES(?,?,?,?,?)").bind(ts,AI_MODEL,"ERROR",headlines.length,code).run();
+  return "ERROR_"+code;
+ }
 }
 async function collect(env,ts){
  const run=String(ts);
@@ -51,11 +100,12 @@ async function collect(env,ts){
  const due=SYMBOLS.filter(x=>!m.has(x[0])||ts-m.get(x[0])>20*3600000).slice(0,2);let bars=0,historyOK=0;
  for(let i=0;i<due.length;i+=4){const chunk=await Promise.all(due.slice(i,i+4).map(async item=>{try{return await daily(item,ts);}catch{return [];}}));for(const rows of chunk){if(!rows.length)continue;historyOK++;bars+=rows.length;const stmts=rows.map(x=>env.DB.prepare("INSERT INTO global_daily_bars(symbol,bar_time_ms,trade_date,open,high,low,close,volume,captured_at_ms) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(symbol,bar_time_ms) DO UPDATE SET open=excluded.open,high=excluded.high,low=excluded.low,close=excluded.close,volume=excluded.volume,captured_at_ms=excluded.captured_at_ms").bind(x.symbol,x.time,x.date,x.o,x.h,x.l,x.c,x.v,x.captured));for(let j=0;j<stmts.length;j+=80)await env.DB.batch(stmts.slice(j,j+80));}}
  const lastNews=await env.DB.prepare("SELECT MAX(captured_at_ms) t FROM global_macro_news").first();let headlines=[];
- if(!lastNews?.t||ts-Number(lastNews.t)>45*60000){headlines=await fetchNews(ts);const stmts=headlines.map(x=>env.DB.prepare("INSERT OR IGNORE INTO global_macro_news(article_id,feed_id,title,source,url,published_at_ms,captured_at_ms) VALUES(?,?,?,?,?,?,?)").bind(x.link,x.id,x.title,x.source,x.link,x.published,x.captured));for(let i=0;i<stmts.length;i+=80)await env.DB.batch(stmts.slice(i,i+80));}
+ if(!lastNews?.t||ts-Number(lastNews.t)>45*60000){headlines=await fetchNews(ts);const stmts=headlines.map(x=>env.DB.prepare("INSERT OR IGNORE INTO global_macro_news(article_id,feed_id,title,source,url,published_at_ms,captured_at_ms,snippet) VALUES(?,?,?,?,?,?,?,?)").bind(x.link,x.id,x.title,x.source,x.link,x.published,x.captured,x.snippet));for(let i=0;i<stmts.length;i+=80)await env.DB.batch(stmts.slice(i,i+80));}
  const ok=quotes.filter(x=>["FRESH","CLOSED_LAST_QUOTE"].includes(x.status)).length,failed=quotes.length-ok,status=ok>=Math.ceil(SYMBOLS.length*.7)?"OK":"DEGRADED";
  await env.DB.prepare("UPDATE global_monitor_runs SET completed_at_ms=?,status=?,successful_symbols=?,failed_symbols=?,daily_bars_updated=?,news_items=?,note_code=? WHERE run_id=?").bind(Date.now(),status,ok,failed,bars,headlines.length,"daily_history_ok_"+historyOK+"_of_"+due.length,run).run();
+ let aiStatus="NOT_RUN";try{aiStatus=await runNewsAI(env,ts);}catch{aiStatus="FAILED";}
  if(new Date(ts).getUTCHours()===3&&new Date(ts).getUTCMinutes()<15){const cut=ts-180*86400000;await env.DB.batch([env.DB.prepare("DELETE FROM global_market_snapshots WHERE captured_at_ms<?").bind(cut),env.DB.prepare("DELETE FROM global_monitor_runs WHERE started_at_ms<?").bind(cut),env.DB.prepare("DELETE FROM global_macro_news WHERE captured_at_ms<?").bind(ts-90*86400000)]);}
- return {status,ok,failed,historyOK,historyDue:due.length,bars,headlines:headlines.length};
+ return {status,ok,failed,historyOK,historyDue:due.length,bars,headlines:headlines.length,aiStatus};
 }
 function metrics(rows){
  const a=rows.map(x=>Number(x.close)).filter(x=>Number.isFinite(x)&&x>0),n=a.length;if(n<20)return {status:"INSUFFICIENT_HISTORY",n};
@@ -74,9 +124,10 @@ async function getAnalysis(env){
 export default {
  async scheduled(controller,env,ctx){ctx.waitUntil(collect(env,Date.now()));},
  async fetch(req,env){const u=new URL(req.url);if(req.method!=="GET")return json({error:"METHOD_NOT_ALLOWED"},405);
- if(u.pathname==="/health"){const [run,cnt,h,n]=await Promise.all([env.DB.prepare("SELECT * FROM global_monitor_runs ORDER BY started_at_ms DESC LIMIT 1").first(),env.DB.prepare("SELECT COUNT(*) n FROM global_market_snapshots WHERE captured_at_ms=(SELECT MAX(captured_at_ms) FROM global_market_snapshots)").first(),env.DB.prepare("SELECT COUNT(DISTINCT symbol) n,MAX(captured_at_ms) t FROM global_daily_bars").first(),env.DB.prepare("SELECT COUNT(*) n,MAX(captured_at_ms) t FROM global_macro_news").first()]);return json({service:"mofid-cross-asset-watch",schedule:"*/15 * * * *",lastRun:run||null,latestQuotes:cnt?.n||0,dailyHistorySymbols:h?.n||0,dailyHistoryUpdatedAt:h?.t||null,newsCount:n?.n||0,newsUpdatedAt:n?.t||null,liveOrdersEnabled:false});}
+ if(u.pathname==="/health"){const [run,cnt,h,n,ai]=await Promise.all([env.DB.prepare("SELECT * FROM global_monitor_runs ORDER BY started_at_ms DESC LIMIT 1").first(),env.DB.prepare("SELECT COUNT(*) n FROM global_market_snapshots WHERE captured_at_ms=(SELECT MAX(captured_at_ms) FROM global_market_snapshots)").first(),env.DB.prepare("SELECT COUNT(DISTINCT symbol) n,MAX(captured_at_ms) t FROM global_daily_bars").first(),env.DB.prepare("SELECT COUNT(*) n,MAX(captured_at_ms) t FROM global_macro_news").first(),env.DB.prepare("SELECT analyzed_at_ms,status,model_id,headline_count,error_code FROM global_ai_analysis ORDER BY analyzed_at_ms DESC LIMIT 1").first()]);return json({service:"mofid-cross-asset-watch",schedule:"*/15 * * * *",lastRun:run||null,latestQuotes:cnt?.n||0,dailyHistorySymbols:h?.n||0,dailyHistoryUpdatedAt:h?.t||null,newsCount:n?.n||0,newsUpdatedAt:n?.t||null,lastAIAnalysis:ai||null,liveOrdersEnabled:false});}
  if(u.pathname==="/latest"){const r=await env.DB.prepare("SELECT * FROM global_market_snapshots WHERE captured_at_ms=(SELECT MAX(captured_at_ms) FROM global_market_snapshots) ORDER BY symbol").all();return json({rows:r.results||[]});}
  if(u.pathname==="/news"){const n=Math.max(1,Math.min(100,Number(u.searchParams.get("limit"))||50)),r=await env.DB.prepare("SELECT * FROM global_macro_news ORDER BY COALESCE(published_at_ms,captured_at_ms) DESC LIMIT ?").bind(n).all();return json({rows:r.results||[]});}
+ if(u.pathname==="/ai-analysis"){const r=await env.DB.prepare("SELECT * FROM global_ai_analysis ORDER BY analyzed_at_ms DESC LIMIT 1").first();return json(r||{status:"NOT_ANALYZED_YET"});}
  if(u.pathname==="/analysis")return json(await getAnalysis(env));
  return json({error:"NOT_FOUND"},404);}
 };
