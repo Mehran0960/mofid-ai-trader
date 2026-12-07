@@ -11,10 +11,10 @@ from typing import Any
 from urllib.parse import urlsplit
 
 APP_HOST = "d.easytrader.ir"
-MAX_SCRIPT_ASSETS = 20
-MAX_SCRIPT_BYTES = 4_000_000
+MAX_SCRIPT_ASSETS = 12
+MAX_SCRIPT_BYTES = 2_000_000
 
-_LITERAL_RE = re.compile(r"""["'`]([^"'\`]{1,240})["'`]""")
+_LITERAL_RE = re.compile(r"""["'`]([^"'`]{1,240})["'`]""")
 _METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 
 
@@ -29,7 +29,7 @@ def extract_frontend_order_routes(
     found: dict[tuple[str, str], dict[str, str]] = {}
     for match in _LITERAL_RE.finditer(source):
         literal = match.group(1).strip()
-        if not literal or not re.search(r"/", literal):
+        if not literal or "/" not in literal:
             continue
         if not re.search(r"offline|order|algo", literal, re.IGNORECASE):
             continue
@@ -57,30 +57,35 @@ def extract_frontend_order_routes(
     return sorted(found.values(), key=lambda row: (row["path"], row["method_hints"]))[:80]
 
 
-def scan_offline_frontend_routes(page: Any, request_context: Any) -> list[dict[str, str]]:
+def scan_offline_frontend_routes(page: Any, request_context: Any) -> dict[str, Any]:
     """GET same-origin script assets and extract literal order/offline API paths."""
     try:
         urls = page.evaluate(
             """() => [...new Set([
               ...[...document.scripts].map(script => script.src),
-              ...performance.getEntriesByType("resource").map(entry => entry.name)
+              ...[...document.querySelectorAll('link[rel="modulepreload"][href]')].map(link => link.href),
+              ...performance.getEntriesByType("resource")
+                .filter(entry => entry.initiatorType === "script" || /\\.js(?:$|\\?)/i.test(entry.name))
+                .map(entry => entry.name)
             ])].filter(value => {
               try {
                 const url = new URL(value, location.href);
                 return url.origin === location.origin && /\\.js(?:$|\\?)/i.test(url.href);
               } catch { return false; }
-            }).slice(0, 20)"""
+            }).slice(0, 12)"""
         )
     except Exception:
-        return []
+        return {"assets": [], "routes": []}
 
     output: dict[tuple[str, str, str], dict[str, str]] = {}
-    for url in urls if isinstance(urls, list) else []:
+    asset_paths: list[str] = []
+    for url in (urls if isinstance(urls, list) else [])[:MAX_SCRIPT_ASSETS]:
         try:
             parsed = urlsplit(str(url))
-            if parsed.hostname != APP_HOST or not parsed.path.lower().endswith(".js"):
+            if parsed.hostname != APP_HOST or not re.search(r"\\.js(?:$|/)", parsed.path, re.IGNORECASE):
                 continue
-            response = request_context.get(str(url), timeout=12_000)
+            asset_paths.append(parsed.path[:160])
+            response = request_context.get(str(url), timeout=7_000)
             if int(response.status) != 200:
                 continue
             body = response.body()
@@ -91,7 +96,8 @@ def scan_offline_frontend_routes(page: Any, request_context: Any) -> list[dict[s
                 output[(row["path"], row["method_hints"], row["asset_path"])] = row
         except Exception:
             continue
-    return sorted(
+    routes = sorted(
         output.values(),
         key=lambda row: (row["path"], row["method_hints"], row["asset_path"]),
     )[:120]
+    return {"assets": sorted(set(asset_paths))[:MAX_SCRIPT_ASSETS], "routes": routes}
