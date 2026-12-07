@@ -162,7 +162,7 @@ def map_tsetmc_universe_to_broker(
             )
         except (TypeError, ValueError, OverflowError):
             turnover = 0.0
-        if turnover < 0:
+        if turnover <= 0:
             continue
         candidates.append({
             "isin": isin,
