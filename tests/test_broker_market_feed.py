@@ -5,8 +5,10 @@ from unittest.mock import patch
 from mofid.broker_market_feed import (
     BrokerMarketFeedError,
     build_quote_payload,
+    fetch_broker_universe,
     ingest_quote_batch,
     request_github_oidc_token,
+    fetch_broker_universe,
 )
 
 
@@ -102,6 +104,31 @@ class BrokerMarketFeedTests(unittest.TestCase):
         self.assertEqual([item.get_method() for item in calls], ["GET","POST"])
         self.assertTrue(calls[1].get_header("Authorization").startswith("Bearer "))
 
+
+    def test_fetch_broker_universe_returns_exact_session_instrument_ids(self):
+        def opener(request, timeout):
+            self.assertIn("trade_date=20261207", request.full_url)
+            return Response({
+                "rows": [
+                    {
+                        "isin":"IRO1TEST0001","symbol":"نمونه",
+                        "tsetmc_ins_code":"123456","trade_date":20261207,
+                        "traded_value_rial":1000,"traded_shares":50,
+                        "last_price":1200,"market_class":"equity"
+                    },
+                    {
+                        "isin":"IRO1OTHER0002","symbol":"بدون کد",
+                        "tsetmc_ins_code":None,"trade_date":20261207,
+                        "traded_value_rial":1000,"traded_shares":50,
+                        "last_price":1200
+                    }
+                ]
+            })
+        result = fetch_broker_universe(20261207, opener=opener)
+        self.assertEqual(result["row_count"], 1)
+        self.assertEqual(result["rows"][0]["ins_code"], "123456")
+        self.assertEqual(result["rows"][0]["broker_isin"], "IRO1TEST0001")
+        self.assertEqual(result["purpose"], "HISTORICAL_UNIVERSE_DISCOVERY_ONLY")
 
 if __name__ == "__main__":
     unittest.main()
