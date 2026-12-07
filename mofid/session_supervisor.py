@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
-from .order_form_probe import get_top_market_symbol, probe_order_forms
+from .order_form_probe import get_catalogue_probe_symbol, get_top_market_symbol, probe_order_forms
 from .market_sessions import classify_instrument, in_runner_window, market_state, runner_window
 from .live_opportunities import LiveOpportunityEngine
 from .market_data import (
@@ -969,18 +969,47 @@ MARKET_CLASSES_JSON=json.dumps({
                             )
                     polls += 1
 
-                    # Inspect order-ticket controls once a valid public snapshot
-                    # exists; never click the final submit control.
-                    if last_monitor_status == "OK" and not order_form_probe_done:
+                    # Inspect order-ticket metadata independently of Cloudflare health.
+                    # Prefer an active Mofid-catalogue symbol; use the public monitor
+                    # only as a fallback. The probe never clicks the final submit control.
+                    if not order_form_probe_done:
                         order_form_probe_attempts += 1
-                        symbol = get_top_market_symbol(order_form_probe_attempts - 1)
-                        probe = probe_order_forms(page, symbol)
-                        if probe.symbol_selected or order_form_probe_attempts >= 3:
+                        symbol = get_catalogue_probe_symbol(
+                            api_symbol_universe,
+                            order_form_probe_attempts - 1,
+                        )
+                        symbol_source = "MOFID_ACTIVE_SYMBOL_CATALOGUE" if symbol else "PUBLIC_MARKET_MONITOR"
+                        if not symbol:
+                            symbol = get_top_market_symbol(order_form_probe_attempts - 1)
+                        if symbol:
+                            probe = probe_order_forms(page, symbol)
+                            if probe.symbol_selected or order_form_probe_attempts >= 3:
+                                order_form_probe_done = True
+                                emit(
+                                    "ORDER_FORM_PROBE",
+                                    SYMBOL_SOURCE=symbol_source,
+                                    BUY_FORM_READY=str(probe.buy_form_ready).lower(),
+                                    SELL_FORM_READY=str(probe.sell_form_ready).lower(),
+                                    OFFLINE_MODE_DETECTED=str(probe.offline_mode_detected).lower(),
+                                    OFFLINE_RELATED_CONTROLS_JSON=json.dumps(
+                                        list(probe.offline_related_controls)[:30],
+                                        ensure_ascii=False,
+                                        separators=(",", ":"),
+                                    )[:6000],
+                                    VISIBLE_TICKET_CONTROLS_JSON=json.dumps(
+                                        list(probe.visible_ticket_controls)[:50],
+                                        ensure_ascii=False,
+                                        separators=(",", ":"),
+                                    )[:10000],
+                                    ATTEMPTS=order_form_probe_attempts,
+                                    FINAL_SUBMIT_CLICKED="false",
+                                    FIELD_VALUES_CAPTURED="false",
+                                )
+                        elif order_form_probe_attempts >= 3:
                             order_form_probe_done = True
                             emit(
-                                "ORDER_FORM_PROBE",
-                                BUY_FORM_READY=str(probe.buy_form_ready).lower(),
-                                SELL_FORM_READY=str(probe.sell_form_ready).lower(),
+                                "ORDER_FORM_PROBE_UNAVAILABLE",
+                                STATUS="NO_ACTIVE_BROKER_SYMBOL_OR_PUBLIC_FALLBACK",
                                 ATTEMPTS=order_form_probe_attempts,
                                 FINAL_SUBMIT_CLICKED="false",
                             )
