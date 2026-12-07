@@ -489,6 +489,27 @@ def bars_for_market_date(
     return result
 
 
+
+def select_broker_history_universe(
+    payload: object,
+    *,
+    expected_trade_date: int,
+    max_symbols: int = MAX_UNIVERSE,
+) -> tuple[int | None, list[dict]]:
+    """Select same-session TSETMC IDs from persisted Mofid quotes for history pulls."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("rows"), list):
+        return None, []
+    trade_date, selected = select_liquid_universe(
+        payload["rows"],
+        max_symbols=max_symbols,
+    )
+    if trade_date != int(expected_trade_date) or len(selected) < MIN_SYMBOLS:
+        return None, []
+    if any(not str(item.get("ins_code") or "").isdigit() for item in selected):
+        return None, []
+    return trade_date, selected
+
+
 def main() -> int:
     generated_at = datetime.now(TEHRAN).isoformat(timespec="seconds")
     starting_cash = int(os.environ.get("PAPER_STARTING_CASH_RIAL", "100000000"))
@@ -525,8 +546,9 @@ def main() -> int:
         broker_universe_used = False
         try:
             broker_universe = fetch_broker_universe(today_trade_date)
-            broker_date, broker_selected = select_liquid_universe(
-                broker_universe.get("rows"),
+            broker_date, broker_selected = select_broker_history_universe(
+                broker_universe,
+                expected_trade_date=today_trade_date,
                 max_symbols=MAX_UNIVERSE,
             )
             if broker_date == today_trade_date and len(broker_selected) >= MIN_SYMBOLS:
