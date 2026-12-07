@@ -8,7 +8,6 @@ from mofid.broker_market_feed import (
     fetch_broker_universe,
     ingest_quote_batch,
     request_github_oidc_token,
-    fetch_broker_universe,
 )
 
 
