@@ -24,7 +24,7 @@ from playwright.sync_api import sync_playwright
 from .offline_order_probe import probe_offline_order_endpoints
 from .order_form_probe import get_catalogue_probe_symbol, probe_order_forms
 from .order_catalogue import load_active_probe_symbols, safe_ticket_diagnostics
-from .offline_frontend_probe import scan_offline_frontend_routes
+from .offline_frontend_probe import inspect_conditional_orders_page, scan_offline_frontend_routes
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 APP_URL = "https://d.easytrader.ir/"
@@ -361,7 +361,9 @@ def main() -> int:
                 probe_symbol = get_catalogue_probe_symbol(probe_symbols)
                 # Open buy/sell draft tickets only; never click their final submit controls.
                 order_form_probe = probe_order_forms(page, symbol=probe_symbol)
-                # Read same-origin JavaScript assets by GET and extract static route literals only.
+                # Open the discovered conditional-order UI route for read-only inspection.
+                conditional_page_probe = inspect_conditional_orders_page(page, app_url=APP_URL)
+                # Static GET-only scan of observed EasyTrader JavaScript resources.
                 offline_frontend_routes = scan_offline_frontend_routes(page, context.request)
                 ui_navigation_hints = collect_ui_navigation_hints(page)
                 network_path_hints = collect_network_path_hints(page)
@@ -512,6 +514,16 @@ def main() -> int:
                     OFFLINE_FRONTEND_ROUTE_COUNT=len(
                         offline_frontend_routes.get("routes", [])
                         if isinstance(offline_frontend_routes, dict) else []
+                    ),
+                    CONDITIONAL_ORDERS_PAGE_JSON=json.dumps(
+                        {
+                            "status": conditional_page_probe.get("status"),
+                            "path": conditional_page_probe.get("path"),
+                            "title": conditional_page_probe.get("title"),
+                            "controls": conditional_page_probe.get("controls", []),
+                            "links": conditional_page_probe.get("links", []),
+                        },
+                        ensure_ascii=False, sort_keys=True,
                     ),
                     OFFLINE_FRONTEND_OFFLINE_LITERAL_ASSETS=sum(
                         1 for item in offline_frontend_routes.get("fetched_assets", [])
