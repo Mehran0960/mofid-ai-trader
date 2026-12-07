@@ -2,6 +2,7 @@ import unittest
 from datetime import datetime, timezone, timedelta
 
 from mofid.afterhours_flow_scan import (
+    afterhours_scan_is_allowed,
     build_afterhours_flow_report,
     select_historical_flow_universe,
 )
@@ -31,6 +32,18 @@ def flow_history(code="123456789", *, inflow=True):
 
 
 class AfterHoursFlowScanTests(unittest.TestCase):
+    def test_push_scan_is_blocked_before_regular_markets_close(self):
+        before_close = datetime(2026, 12, 7, 18, 14, 59, tzinfo=timezone(timedelta(hours=3, minutes=30)))
+        self.assertFalse(afterhours_scan_is_allowed(before_close))
+
+    def test_push_scan_is_allowed_after_regular_markets_close(self):
+        after_close = datetime(2026, 12, 7, 18, 15, 0, tzinfo=timezone(timedelta(hours=3, minutes=30)))
+        self.assertTrue(afterhours_scan_is_allowed(after_close))
+
+    def test_push_scan_converts_utc_to_tehran_time(self):
+        after_close_utc = datetime(2026, 12, 7, 14, 45, 0, tzinfo=timezone.utc)
+        self.assertTrue(afterhours_scan_is_allowed(after_close_utc))
+
     def test_universe_is_turnover_ranked_and_asset_class_stratified(self):
         rows = [
             market("1", name="سهم اول", yval=300, turnover=10_000_000_000),
