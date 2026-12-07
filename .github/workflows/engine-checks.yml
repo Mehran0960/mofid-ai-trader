@@ -58,3 +58,5 @@ jobs:
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         continue-on-error: true
         run: python -m mofid.smart_money_probe
+
+# Include offline frontend static scan hardening.
