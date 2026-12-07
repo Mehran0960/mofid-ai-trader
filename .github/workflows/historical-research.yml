@@ -5,7 +5,7 @@ on:
   schedule:
     # Run after the Tehran equity session, when the public monitor has saved the final snapshot.
     # Full tick and multi-strategy research is weekly; the lighter scanner runs daily.
-    - cron: "45 12 * * WED"
+    - cron: "45 18 * * WED"
       timezone: "Asia/Tehran"
 
 permissions:
