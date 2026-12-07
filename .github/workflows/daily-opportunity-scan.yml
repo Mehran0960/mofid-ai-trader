@@ -58,6 +58,26 @@ jobs:
       - name: Run unit and safety tests
         run: python -m unittest discover -s tests -v
 
+      - name: Evaluate after-hours scan window (Tehran time)
+        id: scan-window
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          from datetime import datetime, time
+          from zoneinfo import ZoneInfo
+          event = os.environ.get("EVENT_NAME", "")
+          now = datetime.now(ZoneInfo("Asia/Tehran"))
+          allowed = event in {"schedule", "workflow_dispatch"} or now.time() >= time(18, 30)
+          reason = "SCHEDULE_OR_MANUAL" if event in {"schedule", "workflow_dispatch"} else (
+              "AFTER_HOURS_PUSH" if allowed else "PUSH_DURING_MARKET_HOURS"
+          )
+          print(f"allowed={str(allowed).lower()}")
+          print(f"tehran_time={now.isoformat(timespec='seconds')}")
+          print(f"reason={reason}")
+          PY
+
       - name: Restore persistent virtual portfolio
         id: paper-state-cache
         uses: actions/cache/restore@v4
@@ -75,7 +95,7 @@ jobs:
           key: mofid-paper-seed-consumed-v1
 
       - name: Scan next-session opportunities
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: steps.scan-window.outputs.allowed == 'true'
         env:
           PAPER_STARTING_CASH_RIAL: "100000000"
           PAPER_STATE_ALLOW_SEED: ${{ steps.paper-seed-lock.outputs.cache-hit != 'true' }}
@@ -83,27 +103,27 @@ jobs:
         run: python -m mofid.daily_signal_scan
 
       - name: Save persistent virtual portfolio
-        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && success() && hashFiles('reports/paper-portfolio-state.json') != ''
+        if: steps.scan-window.outputs.allowed == 'true' && success() && hashFiles('reports/paper-portfolio-state.json') != ''
         uses: actions/cache/save@v4
         with:
           path: reports/paper-portfolio-state.json
           key: mofid-paper-state-${{ github.run_id }}
 
       - name: Mark one-time paper seed as consumed
-        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && success() && steps.paper-seed-lock.outputs.cache-hit != 'true' && hashFiles('reports/paper-portfolio-state.json') != ''
+        if: steps.scan-window.outputs.allowed == 'true' && success() && steps.paper-seed-lock.outputs.cache-hit != 'true' && hashFiles('reports/paper-portfolio-state.json') != ''
         run: |
           mkdir -p .cache
           printf 'consumed\\n' > .cache/mofid-paper-seed-consumed.txt
 
       - name: Save one-time paper seed lock
-        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && success() && hashFiles('.cache/mofid-paper-seed-consumed.txt') != ''
+        if: steps.scan-window.outputs.allowed == 'true' && success() && hashFiles('.cache/mofid-paper-seed-consumed.txt') != ''
         uses: actions/cache/save@v4
         with:
           path: .cache/mofid-paper-seed-consumed.txt
           key: mofid-paper-seed-consumed-v1
 
       - name: Publish machine-readable scan report
-        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: always() && steps.scan-window.outputs.allowed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: mofid-daily-opportunity-scan
