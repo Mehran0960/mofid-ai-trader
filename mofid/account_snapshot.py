@@ -537,6 +537,11 @@ def main() -> int:
                     OFFLINE_FRONTEND_ROUTES_JSON=json.dumps(
                         offline_frontend_routes, ensure_ascii=False, sort_keys=True,
                     ),
+                    OFFLINE_FRONTEND_CODE_HINTS_JSON=json.dumps(
+                        offline_frontend_routes.get("code_hints", [])
+                        if isinstance(offline_frontend_routes, dict) else [],
+                        ensure_ascii=False, sort_keys=True,
+                    ),
                 )
                 return 0
             except PlaywrightTimeoutError:
