@@ -86,11 +86,20 @@ def classify_order_status(value: object) -> str:
 def _column_map(headers: Sequence[object]) -> dict[str, int]:
     labels = [normalise_label(value) for value in headers]
     result: dict[str, int] = {}
+    filled_quantity_columns = {
+        index for index, label in enumerate(labels)
+        if any(
+            re.search(pattern, label, flags=re.IGNORECASE)
+            for pattern in HEADER_PATTERNS["filled_quantity"]
+        )
+    }
     for field, patterns in HEADER_PATTERNS.items():
         matches = [
             index for index, label in enumerate(labels)
             if any(re.search(pattern, label, flags=re.IGNORECASE) for pattern in patterns)
         ]
+        if field == "quantity":
+            matches = [index for index in matches if index not in filled_quantity_columns]
         if len(matches) == 1:
             result[field] = matches[0]
     return result
