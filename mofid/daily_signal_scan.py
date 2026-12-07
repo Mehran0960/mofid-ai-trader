@@ -18,6 +18,7 @@ from typing import Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from .daily_history import fetch_daily_history
+from .broker_market_feed import BrokerMarketFeedError, fetch_broker_universe
 from .market_data import fetch_market_watch
 from .paper_session_report import fetch_json
 from .paper_portfolio import (
@@ -520,20 +521,36 @@ def main() -> int:
 
     universe_source = "CLOUDFLARE_FRESH_MARKET_MONITOR"
     if not isinstance(latest_rows, list) or not latest_rows:
+        today_trade_date = int(datetime.now(TEHRAN).strftime("%Y%m%d"))
+        broker_universe_used = False
         try:
-            snapshot = fetch_market_watch()
-            market_date, selected = select_liquid_universe(
-                snapshot.get("rows"),
-                fallback_date=int(datetime.now(TEHRAN).strftime("%Y%m%d")),
+            broker_universe = fetch_broker_universe(today_trade_date)
+            broker_date, broker_selected = select_liquid_universe(
+                broker_universe.get("rows"),
                 max_symbols=MAX_UNIVERSE,
             )
-            universe_source = "TSETMC_MARKET_WATCH_UNIVERSE_ONLY"
-        except Exception as exc:
-            return _write_failure_report(
-                generated_at,
-                "NO_CURRENT_UNIVERSE",
-                type(exc).__name__,
-            )
+            if broker_date == today_trade_date and len(broker_selected) >= MIN_SYMBOLS:
+                market_date, selected = broker_date, broker_selected
+                universe_source = "MOFID_BROKER_SESSION_QUOTES_EXACT_CROSSWALK"
+                broker_universe_used = True
+        except (BrokerMarketFeedError, ValueError):
+            broker_universe_used = False
+
+        if not broker_universe_used:
+            try:
+                snapshot = fetch_market_watch()
+                market_date, selected = select_liquid_universe(
+                    snapshot.get("rows"),
+                    fallback_date=today_trade_date,
+                    max_symbols=MAX_UNIVERSE,
+                )
+                universe_source = "TSETMC_MARKET_WATCH_UNIVERSE_ONLY"
+            except Exception as exc:
+                return _write_failure_report(
+                    generated_at,
+                    "NO_CURRENT_UNIVERSE",
+                    type(exc).__name__,
+                )
     else:
         market_date, selected = select_liquid_universe(
             latest_rows,
