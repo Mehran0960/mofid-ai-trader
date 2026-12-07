@@ -33,7 +33,7 @@ A symbol is eligible only when all checks pass:
 
 Unknown, ambiguous, stale, unsupported, suspended, halted, or unclassified instruments fail closed. “All symbols” means all symbols that pass these checks, not bypassing them.
 
-Initial cash-only scope: ordinary equities and fund units only where the approved broker route explicitly supports them. Rights, options, futures, commodities, debt instruments, IPO/auction flows, odd-lot exceptions, margin, leverage, short selling and withdrawals remain disabled until separately designed, authorized and tested.
+Target universe: every instrument type that the account is legally permitted to trade on TSE and Iran Fara Bourse. Do not silently narrow the research universe to ordinary shares. Build a capability matrix and a dedicated order/risk adapter for each supported class (ordinary shares, ETFs/funds, rights, debt/fixed-income instruments, commodity/derivative instruments, IPO/auction flows and any other listed class present in the broker catalogue). A class becomes order-eligible only after Mofid confirms that the approved channel supports it and its price, lot, settlement, risk and lifecycle rules are implemented and tested. Unsupported classes remain visible in research but blocked from execution; no adapter may guess or reuse another class's rules. Margin, leverage, short selling and withdrawals remain disabled by default and require separate explicit authorization and risk design.
 
 ## 3. Execution architecture
 
@@ -58,7 +58,7 @@ Adapters are isolated:
 
 - Live trading OFF by default in code, workflow and deployment.
 - No blanket all-action authority: execution is limited to this written policy.
-- Long-only, cash-funded orders; no leverage, credit, short, options or derivatives.
+- Default to long-only, cash-funded orders. Every non-cash or derivative class requires a dedicated adapter, settlement/risk model and separate approval; leverage, credit, short selling and withdrawals stay disabled by default.
 - Limit orders only in the pilot.
 - Per-order, daily notional, per-symbol concentration, total exposure, open-order count, daily loss and peak drawdown caps are mandatory.
 - Reserve a configurable minimum cash percentage; no order may consume reserved liquidity.
