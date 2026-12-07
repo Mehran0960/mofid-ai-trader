@@ -75,6 +75,9 @@ def extract_offline_code_hints(source: str, *, asset_path: str = "") -> list[dic
         "offlineUrl", "offlineHistoryUrl", "apiUrls.offline",
         "orderItemDto", "draftId", "sentDatetime", "offline-order",
         "offlineOrder", "submitOffline", "createOffline",
+        "checkOfflineOrder", "OrderIsNotValid", "validityType",
+        "volumeDone", "draftState", "symbolIsin", "totalValue",
+        "orderModelType", "orderFrom", "commission",
     )
     results: list[dict[str, str]] = []
     seen: set[tuple[str, str]] = set()
