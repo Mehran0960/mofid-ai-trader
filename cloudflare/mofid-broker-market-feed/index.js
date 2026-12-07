@@ -1,0 +1,225 @@
+const ISSUER = "https://token.actions.githubusercontent.com";
+const AUDIENCE = "mofid-broker-market-feed";
+const REPOSITORY = "Mehran0960/mofid-ai-trader";
+const WORKFLOWS = {
+  "refs/heads/main": "Mehran0960/mofid-ai-trader/.github/workflows/tehran-market-session.yml@refs/heads/main",
+  "refs/heads/feat/real-order-readiness": "Mehran0960/mofid-ai-trader/.github/workflows/tehran-market-session.yml@refs/heads/feat/real-order-readiness"
+};
+const MAX_BODY_BYTES = 262144;
+const MAX_TOKEN_AGE_SECONDS = 600;
+const RETENTION_DAYS = 14;
+const encoder = new TextEncoder();
+let jwksCache = null;
+let jwksFetchedAt = 0;
+
+function json(data, status=200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "GET,POST,OPTIONS",
+      "access-control-allow-headers": "authorization,content-type"
+    }
+  });
+}
+
+function decodeBase64Url(value) {
+  const base64 = value.replace(/-/g,"+").replace(/_/g,"/") + "=".repeat((4-value.length%4)%4);
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
+  return bytes;
+}
+
+async function getJwks() {
+  const now = Date.now();
+  if (jwksCache && now-jwksFetchedAt < 10*60*1000) return jwksCache;
+  const response = await fetch(ISSUER + "/.well-known/jwks", {
+    headers: {"accept":"application/json"},
+    signal: AbortSignal.timeout(8000)
+  });
+  if (!response.ok) throw new Error("OIDC_JWKS_UNAVAILABLE");
+  const payload = await response.json();
+  if (!Array.isArray(payload.keys)) throw new Error("OIDC_JWKS_INVALID");
+  jwksCache = payload;
+  jwksFetchedAt = now;
+  return jwksCache;
+}
+
+async function verifyOidc(token) {
+  if (typeof token !== "string" || token.length > 12000) throw new Error("OIDC_TOKEN_INVALID");
+  const parts = token.split(".");
+  if (parts.length !== 3) throw new Error("OIDC_TOKEN_INVALID");
+  const header = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[0])));
+  const claims = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[1])));
+  if (header.alg !== "RS256" || typeof header.kid !== "string") throw new Error("OIDC_ALGORITHM_REJECTED");
+  const jwks = await getJwks();
+  const jwk = jwks.keys.find(key => key.kid === header.kid && key.kty === "RSA" && key.use === "sig");
+  if (!jwk) throw new Error("OIDC_SIGNING_KEY_NOT_FOUND");
+  const publicKey = await crypto.subtle.importKey("jwk", jwk,
+    {name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"}, false, ["verify"]);
+  const valid = await crypto.subtle.verify(
+    {name:"RSASSA-PKCS1-v1_5"}, publicKey, decodeBase64Url(parts[2]),
+    encoder.encode(parts[0]+"."+parts[1])
+  );
+  if (!valid) throw new Error("OIDC_SIGNATURE_INVALID");
+  const now = Math.floor(Date.now()/1000);
+  const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  const expectedWorkflow = WORKFLOWS[claims.ref];
+  if (claims.iss !== ISSUER) throw new Error("OIDC_ISSUER_REJECTED");
+  if (!audiences.includes(AUDIENCE)) throw new Error("OIDC_AUDIENCE_REJECTED");
+  if (claims.repository !== REPOSITORY) throw new Error("OIDC_REPOSITORY_REJECTED");
+  if (!expectedWorkflow || claims.workflow_ref !== expectedWorkflow) throw new Error("OIDC_WORKFLOW_REJECTED");
+  if (!["push","workflow_dispatch","schedule"].includes(claims.event_name)) throw new Error("OIDC_EVENT_REJECTED");
+  if (!Number.isFinite(claims.exp) || claims.exp <= now) throw new Error("OIDC_EXPIRED");
+  if (Number.isFinite(claims.nbf) && claims.nbf > now+30) throw new Error("OIDC_NOT_YET_VALID");
+  if (!Number.isFinite(claims.iat) || claims.iat > now+30 || now-claims.iat > MAX_TOKEN_AGE_SECONDS) {
+    throw new Error("OIDC_ISSUED_AT_REJECTED");
+  }
+  if (typeof claims.jti !== "string" || claims.jti.length < 8 || claims.jti.length > 256) {
+    throw new Error("OIDC_JTI_INVALID");
+  }
+  return {jti:claims.jti, issuedAt:claims.iat};
+}
+
+function cleanString(value, max=100) {
+  if (typeof value !== "string") return "";
+  return value.trim().slice(0,max);
+}
+function finiteNonNegative(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : null;
+}
+
+function sanitizeQuote(row) {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return null;
+  const isin = cleanString(row.isin,40);
+  const symbol = cleanString(row.symbol,80);
+  const marketClass = cleanString(row.market_class,40) || "instrument_specific";
+  const code = cleanString(row.tsetmc_ins_code,24);
+  if (!isin || !symbol || (code && !/^\d{5,24}$/.test(code))) return null;
+  const last = finiteNonNegative(row.last_price);
+  const close = finiteNonNegative(row.close_price);
+  const value = finiteNonNegative(row.traded_value_rial);
+  const shares = finiteNonNegative(row.traded_shares);
+  if (!(last > 0) || !(close > 0) || value === null || shares === null) return null;
+  const bid = finiteNonNegative(row.best_buy_price);
+  const ask = finiteNonNegative(row.best_sell_price);
+  const spread = bid > 0 && ask > 0 && ask >= bid
+    ? ((ask-bid) / ((ask+bid)/2))*100
+    : null;
+  return {
+    isin, symbol, market_class, tsetmc_ins_code: code || null,
+    last_price:last, close_price:close, traded_value_rial:value,
+    traded_shares:shares, best_bid:bid, best_ask:ask,
+    spread_pct:Number.isFinite(spread) ? spread : null
+  };
+}
+
+async function ingest(request, env) {
+  const auth = request.headers.get("authorization") || "";
+  const match = auth.match(/^Bearer ([A-Za-z0-9._-]+)$/);
+  if (!match) return json({error:"UNAUTHORIZED"},401);
+  let identity;
+  try {
+    identity = await verifyOidc(match[1]);
+  } catch (error) {
+    return json({error:"OIDC_REJECTED",code:String(error?.message || "verification_failed")},401);
+  }
+
+  const declaredLength = Number(request.headers.get("content-length") || 0);
+  if (declaredLength > MAX_BODY_BYTES) return json({error:"BODY_TOO_LARGE"},413);
+  let payload;
+  try {
+    const raw = await request.text();
+    if (new TextEncoder().encode(raw).length > MAX_BODY_BYTES) return json({error:"BODY_TOO_LARGE"},413);
+    payload = JSON.parse(raw);
+  } catch {
+    return json({error:"INVALID_JSON"},400);
+  }
+  if (!payload || payload.schema_version !== 1 || !Array.isArray(payload.quotes)) {
+    return json({error:"SCHEMA_VERSION_OR_QUOTES_INVALID"},400);
+  }
+  if (payload.quotes.length < 1 || payload.quotes.length > 250) {
+    return json({error:"QUOTE_BATCH_SIZE_INVALID"},400);
+  }
+  const capturedAt = Number(payload.captured_at_ms);
+  const now = Date.now();
+  if (!Number.isFinite(capturedAt) || Math.abs(now-capturedAt) > 5*60*1000) {
+    return json({error:"CAPTURE_TIME_STALE_OR_INVALID"},400);
+  }
+  const tradeDate = Number(payload.trade_date);
+  if (!Number.isInteger(tradeDate) || tradeDate < 20100101 || tradeDate > 29991231) {
+    return json({error:"TRADE_DATE_INVALID"},400);
+  }
+  const quotes = payload.quotes.map(sanitizeQuote).filter(Boolean);
+  if (!quotes.length || quotes.length !== payload.quotes.length) {
+    return json({error:"QUOTE_SCHEMA_INVALID",valid_quotes:quotes.length},400);
+  }
+
+  // Every batch uses a one-time GitHub OIDC jti; replay is rejected.
+  const jtiResult = await env.DB.prepare(
+    "INSERT OR IGNORE INTO broker_ingest_jti (jti,expires_at_ms) VALUES (?,?)"
+  ).bind(identity.jti,(identity.issuedAt+MAX_TOKEN_AGE_SECONDS)*1000).run();
+  if (Number(jtiResult?.meta?.changes || 0) !== 1) return json({error:"OIDC_TOKEN_REPLAYED"},409);
+
+  const slot = Math.floor(capturedAt/60000)*60000;
+  const statements = quotes.map(q => env.DB.prepare(
+    "INSERT INTO broker_market_snapshots (snapshot_slot_ms,captured_at_ms,trade_date,isin,symbol,tsetmc_ins_code,market_class,last_price,close_price,traded_value_rial,traded_shares,best_bid,best_ask,spread_pct) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(snapshot_slot_ms,isin) DO UPDATE SET captured_at_ms=excluded.captured_at_ms,trade_date=excluded.trade_date,symbol=excluded.symbol,tsetmc_ins_code=excluded.tsetmc_ins_code,market_class=excluded.market_class,last_price=excluded.last_price,close_price=excluded.close_price,traded_value_rial=excluded.traded_value_rial,traded_shares=excluded.traded_shares,best_bid=excluded.best_bid,best_ask=excluded.best_ask,spread_pct=excluded.spread_pct"
+  ).bind(slot,capturedAt,tradeDate,q.isin,q.symbol,q.tsetmc_ins_code,q.market_class,
+    q.last_price,q.close_price,q.traded_value_rial,q.traded_shares,q.best_bid,q.best_ask,q.spread_pct));
+  for (let offset=0;offset<statements.length;offset+=50) {
+    await env.DB.batch(statements.slice(offset,offset+50));
+  }
+
+  // Opportunistic retention cleanup, no additional scheduled trigger required.
+  if (new Date(now).getUTCMinutes() === 0) {
+    await env.DB.prepare("DELETE FROM broker_market_snapshots WHERE captured_at_ms < ?")
+      .bind(now-RETENTION_DAYS*86400000).run();
+    await env.DB.prepare("DELETE FROM broker_ingest_jti WHERE expires_at_ms < ?")
+      .bind(now).run();
+  }
+  return json({accepted:true,stored_quotes:quotes.length,broker_orders_enabled:false});
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (request.method === "OPTIONS") return json({},204);
+    if (url.pathname === "/ingest") {
+      if (request.method !== "POST") return json({error:"METHOD_NOT_ALLOWED"},405);
+      return ingest(request,env);
+    }
+    if (request.method !== "GET") return json({error:"METHOD_NOT_ALLOWED"},405);
+    if (url.pathname === "/health") {
+      const row = await env.DB.prepare(
+        "SELECT COUNT(*) AS rows,MAX(captured_at_ms) AS latest_ms,COUNT(DISTINCT isin) AS instruments FROM broker_market_snapshots"
+      ).first();
+      return json({service:"mofid-broker-market-feed",mode:"public-market-data-only",
+        live_orders_enabled:false,rows:row?.rows||0,instruments:row?.instruments||0,
+        latest_snapshot_ms:row?.latest_ms??null});
+    }
+    if (url.pathname === "/latest") {
+      const limit = Math.max(1,Math.min(1000,Number(url.searchParams.get("limit"))||500));
+      const freshness = Math.max(60,Math.min(1800,Number(url.searchParams.get("freshness_seconds"))||900));
+      const cutoff = Date.now()-freshness*1000;
+      const rows = await env.DB.prepare(
+        "SELECT b.snapshot_slot_ms,b.captured_at_ms,b.trade_date,b.isin,b.symbol,b.tsetmc_ins_code,b.market_class,b.last_price,b.close_price,b.traded_value_rial,b.traded_shares,b.best_bid,b.best_ask,b.spread_pct FROM broker_market_snapshots b JOIN (SELECT isin,MAX(captured_at_ms) AS latest_ms FROM broker_market_snapshots WHERE captured_at_ms>=? GROUP BY isin) x ON x.isin=b.isin AND x.latest_ms=b.captured_at_ms ORDER BY b.traded_value_rial DESC LIMIT ?"
+      ).bind(cutoff,limit).all();
+      return json({rows:rows.results||[],freshness_seconds:freshness,live_orders_enabled:false});
+    }
+    if (url.pathname === "/history") {
+      const isin=cleanString(url.searchParams.get("isin")||"",40);
+      if (!isin) return json({error:"ISIN_REQUIRED"},400);
+      const limit=Math.max(1,Math.min(500,Number(url.searchParams.get("limit"))||120));
+      const rows=await env.DB.prepare(
+        "SELECT snapshot_slot_ms,captured_at_ms,trade_date,isin,symbol,tsetmc_ins_code,market_class,last_price,close_price,traded_value_rial,traded_shares,best_bid,best_ask,spread_pct FROM broker_market_snapshots WHERE isin=? ORDER BY captured_at_ms DESC LIMIT ?"
+      ).bind(isin,limit).all();
+      return json({rows:rows.results||[],live_orders_enabled:false});
+    }
+    return json({error:"NOT_FOUND"},404);
+  }
+};
