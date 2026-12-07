@@ -6,16 +6,13 @@ Scope: all eligible listed instruments on Tehran Stock Exchange and Iran Fara Bo
 
 ## 1. Non-negotiable release gate
 
-No real order may be sent until BOTH conditions are true:
+The project owner reports that Mofid permits customer-operated trading robots without a separate special permit, provided exchange rules are followed. The engineering plan therefore proceeds UI-first and does not wait for a generic public API.
 
-1. Mofid provides written confirmation that the selected automation channel is permitted for this retail account:
-   - preferably an official, documented order-entry API with published authentication, request schemas, rate limits, order lifecycle and support policy;
-   - otherwise written permission explicitly covering EasyTrader browser/UI automation and/or the exact integration method Mofid approves.
-2. The account owner has enabled a separate deployment-time live-trading switch after reviewing the approved method and tested risk policy.
+Before live execution, still verify the account's current Mofid terms/feature status and the exact supported UI route. Mofid's public materials contain distinctions between its native Smart Order feature and generic algorithmic activity; those distinctions and the regulatory controls are captured in section 6.
 
-A public/community reverse-engineered endpoint, captured browser traffic, an undocumented MTS route, or possession of login credentials is NOT an official API and is NOT evidence of permission. Do not treat any such route as approved.
+The account owner must separately enable a deployment-time live-trading switch after reviewing the exact execution behavior and tested risk policy. A public/community reverse-engineered endpoint, captured browser traffic, undocumented MTS route, or possession of login credentials is NOT an official API.
 
-Until both gates pass, all execution paths must remain dry-run/paper only. Do not set `live_enabled=True`, do not add a live secret, and do not dispatch a live order workflow.
+Until the visible-UI adapter, account/route checks, rule gates, reconciliation tests and live switch pass release tests, all execution paths remain dry-run/paper only. Do not set `live_enabled=True`, add a live secret, or dispatch a live order workflow.
 
 ## 2. Instrument scope and eligibility
 
@@ -44,15 +41,15 @@ Pipeline:
 2. Universe service refreshes the broker symbol catalogue and eligibility state.
 3. Strategy creates a signed/hashed OrderIntent with rationale, source timestamps and expiry.
 4. Deterministic pre-trade risk engine validates session, quote freshness, symbol state, side, ISIN, tick, price band, lot, fees, cash/holdings, concentration, exposure, loss and drawdown limits.
-5. Approval/policy gate checks broker permission and live deployment switches.
-6. Broker adapter sends at most one create request.
-7. Order reconciler reads the broker order book and confirms accepted/rejected/partial/filled/cancelled/unknown state.
+5. Policy gate checks account status, permitted route, regulatory limits and live deployment switches.
+6. Visible EasyTrader UI adapter prepares and submits at most one order through the supported order form.
+7. UI/order reconciler verifies accepted/rejected/partial/filled/cancelled/unknown status from the broker-visible order list; ambiguous outcomes block all retries.
 8. Immutable audit record stores intent ID, broker order ID (if any), timestamps, decision codes and sanitized outcome. Never store bearer tokens or raw account payloads.
 
-Adapters are isolated:
-- OfficialApiAdapter: preferred; implement only from Mofid-published documentation or written technical specification.
-- ApprovedUiAdapter: fallback only after written Mofid permission; browser UI automation must use visible supported controls and stop on unexpected screens/challenges.
-- No undocumented private HTTP endpoint may be promoted as an “official API”.
+Execution channel is UI-first:
+- EasyTraderUiAdapter: primary custom-bot route; use visible, supported browser controls (symbol search, ticket, price/quantity fields, submit control, order list). Stop on unexpected screens, challenges, missing controls or any uncertainty.
+- OfficialApiAdapter: use only if Mofid later publishes a supported API with its documentation and contract.
+- No undocumented private HTTP endpoint may be used for production order submission or described as an “official API”.
 
 ## 4. Safety defaults
 
@@ -74,8 +71,8 @@ Adapters are isolated:
 
 A. Read-only: login, catalogue, quotes, buying power, holdings and order book schema checks; no order writes.
 B. Dry-run: generate order intents and payloads, validate risk gates, persist simulated decisions.
-C. Broker-approved integration test: only against an official sandbox/test account if Mofid supplies one.
-D. Tiny live pilot: only after written approval, a separate explicit enablement, all tests green, and account owner confirms the pilot limits.
+C. UI integration rehearsal: browser-only dry-run with real account login, populate fields and verify the draft, but do not click final submit.
+D. Tiny live pilot: only after every rule gate and reconciliation test passes, the account/route status is checked, a separate live switch is enabled and the account owner has confirmed the pilot limits.
 E. Gradual expansion: increase limits only after reconciled order lifecycle and operational review.
 
 No stage automatically advances to the next.
@@ -95,15 +92,13 @@ Sources to keep under review:
 
 ## 7. Remaining Mofid technical checks
 
-Request a written response from Mofid support covering:
-1. Is there a documented API for retail customers to create, amend and cancel regular orders on TSE/Fara Bourse?
-2. If yes, provide official documentation, authentication method, environment/base URL, schemas, rate limits, allowed instrument classes and support/SLA.
-3. If no, does Mofid explicitly permit automated EasyTrader browser/UI operation for this account?
-4. Is direct use of any browser-observed MTS HTTP endpoint prohibited, unsupported, or permitted? Ask Mofid to identify the approved integration path rather than relying on reverse engineering.
-5. Is there a sandbox, test account or safe test procedure?
-6. What are the rules for session expiry, OTP/2FA, order throttling, duplicate orders, modification, cancellation and partial fills?
+The owner-provided Mofid guidance is the working premise; do not block UI-first implementation waiting for a bespoke permission letter. Engineering checks still required:
+1. Inspect the active account's visible EasyTrader agreement/feature notices and record which order functionality is enabled.
+2. Verify visible order-ticket support for each instrument class to be included in the live universe.
+3. Verify current session windows, order limits, tick/lot rules, order list behavior, partial fills, cancel/modify workflow and any on-screen warnings.
+4. If the account's current UI/contract contradicts the owner's guidance or shows an additional agreement requirement, stop that route and reconcile the discrepancy before live use.
 
-Keep the written response in a private location; do not commit account-specific correspondence or credentials to this public repository.
+Do not attempt to bypass OTP/2FA or security challenges. Keep any account-specific support response or contract in a private location; do not commit credentials or personal account records to this public repository.
 
 ## 8. Current repository assessment
 
@@ -119,7 +114,7 @@ Keep the written response in a private location; do not commit account-specific 
 
 ## 9. Acceptance criteria before any live release
 
-- Reconcile the owner's reported Mofid permission with the account's actual agreements/feature flags and the current published Mofid rules.
+- Account's active UI/contract route checked against the owner's reported Mofid guidance and published rules.
 - Versioned visible-UI adapter using supported page controls only; no undocumented HTTP order submission.
 - Tests for every risk gate, tick/lot/price-band rule, all instrument classes in scope, and stale/unknown data.
 - Tests for duplicate prevention, timeout ambiguity, rejected order, delayed order visibility, partial fill, full fill, cancel, amend and reconciliation.
