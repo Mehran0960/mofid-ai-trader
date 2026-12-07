@@ -51,3 +51,5 @@ jobs:
           MOFID_PASSWORD: ${{ secrets.Password }}
           PYTHONUNBUFFERED: "1"
         run: python -m mofid.account_snapshot
+
+# Refresh after offline route static scan improvements.
