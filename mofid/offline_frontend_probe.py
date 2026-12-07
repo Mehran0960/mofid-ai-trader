@@ -68,55 +68,40 @@ def extract_frontend_order_routes(
 
 
 def extract_offline_code_hints(source: str, *, asset_path: str = "") -> list[dict[str, str]]:
-    """Extract bounded static code context around offline-order implementation clues.
-
-    This is source inspection only. It never evaluates JavaScript or invokes an
-    API. Context is capped and excludes query strings to avoid leaking values.
-    """
+    """Capture bounded static source context around offline-order UI/API symbols."""
     if not isinstance(source, str) or not source:
         return []
-    terms = re.compile(
-        r"offline|draftId|orderItemDto|sentDatetime|validity|conditional|"
-        r"algo/api|order/active|submitOrder|createOrder",
-        re.IGNORECASE,
+    terms = (
+        "offlineUrl", "offlineHistoryUrl", "apiUrls.offline",
+        "orderItemDto", "draftId", "sentDatetime", "offline-order",
+        "offlineOrder", "submitOffline", "createOffline",
     )
-    hits: list[dict[str, str]] = []
+    results: list[dict[str, str]] = []
     seen: set[tuple[str, str]] = set()
-    for match in terms.finditer(source):
-        start = max(0, match.start() - 260)
-        end = min(len(source), match.end() + 260)
-        context = source[start:end]
-        # Keep only static route-like string literals and method names from context.
-        literals = [
-            item.strip()[:180]
-            for item in _LITERAL_RE.findall(context)
-            if item.strip() and (
-                "/" in item or re.search(r"offline|order|draft|validity|submit|create", item, re.I)
-            )
-        ]
-        methods = [
-            method for method in _METHODS
-            if any(re.search(pattern, context, re.IGNORECASE) for pattern in (
-                rf"method\s*:\s*['\"\\x60]{method}['\"\\x60]",
-                rf"\.{method.lower()}\s*\(",
-                rf"\b{method.lower()}\s*\(",
-            ))
-        ]
-        for literal in literals[:8]:
-            safe_literal = literal.split("?", 1)[0].split("#", 1)[0]
-            key = (safe_literal, ",".join(methods))
-            if key in seen:
-                continue
-            seen.add(key)
-            hits.append({
-                "asset_path": asset_path[:160],
-                "literal": safe_literal[:180],
-                "method_hints": ",".join(methods),
-                "matched_term": match.group(0)[:40],
-            })
-            if len(hits) >= 80:
-                return hits
-    return hits
+    for term in terms:
+        cursor = 0
+        count = 0
+        while count < 4:
+            index = source.find(term, cursor)
+            if index < 0:
+                break
+            cursor = index + len(term)
+            left = max(0, index - 650)
+            right = min(len(source), index + len(term) + 850)
+            snippet = re.sub(r"\s+", " ", source[left:right]).strip()
+            key = (term, snippet)
+            if key not in seen:
+                seen.add(key)
+                results.append({
+                    "asset_path": asset_path[:160],
+                    "term": term,
+                    "offset": str(index),
+                    "context": snippet[:1500],
+                })
+            count += 1
+            if len(results) >= 30:
+                return results
+    return results
 
 
 def _asset_hints(page: Any) -> list[dict[str, str]]:
@@ -266,6 +251,10 @@ def scan_offline_frontend_routes(page: Any, request_context: Any) -> dict[str, A
             raw = bytes(body[:MAX_SCRIPT_BYTES])
             info["bytes_read"] = len(raw)
             source = raw.decode("utf-8", errors="ignore")
+            code_hints = extract_offline_code_hints(source, asset_path=path)
+            info["offline_code_hint_count"] = len(code_hints)
+            if code_hints:
+                info["offline_code_hints"] = code_hints
             literals = _literal_route_candidates(source)
             info["offline_literal_count"] = sum(1 for value in literals if "offline" in value.lower())
             info["order_literal_count"] = sum(1 for value in literals if "order" in value.lower())
@@ -281,8 +270,15 @@ def scan_offline_frontend_routes(page: Any, request_context: Any) -> dict[str, A
         routes_by_key.values(),
         key=lambda row: (row["path"], row["method_hints"], row["asset_path"]),
     )[:120]
+    code_hints = [
+        hint
+        for item in fetched
+        for hint in item.get("offline_code_hints", [])
+        if isinstance(hint, dict)
+    ][:80]
     return {
         "asset_hints": hints[:200],
         "fetched_assets": fetched[:MAX_SCRIPT_ASSETS],
         "routes": routes,
+        "code_hints": code_hints,
     }
