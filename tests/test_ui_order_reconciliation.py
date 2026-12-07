@@ -66,5 +66,20 @@ class UiOrderReconciliationTests(unittest.TestCase):
         self.assertEqual(result["rows"],[])
 
 
+    def test_unmapped_symbol_or_unknown_side_blocks_ready_state(self):
+        headers=["شماره سفارش","نماد","سمت","وضعیت","تعداد","قیمت"]
+        result=map_order_rows(
+            headers,[["X3","نماد ناشناخته","خرید","فعال","10","100"]],
+            CATALOGUE,
+        )
+        self.assertEqual(result["status"],"ORDER_BOOK_UNCERTAIN")
+        self.assertEqual(result["unknown_count"],1)
+        result=map_order_rows(
+            headers,[["X4","فولاد","نامشخص","فعال","10","100"]],
+            CATALOGUE,
+        )
+        self.assertEqual(result["status"],"ORDER_BOOK_UNCERTAIN")
+        self.assertEqual(result["unknown_count"],1)
+
 if __name__ == "__main__":
     unittest.main()
