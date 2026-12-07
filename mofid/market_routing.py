@@ -18,6 +18,9 @@ _ZERO_WIDTH = re.compile(r"[\u200b-\u200f\u202a-\u202e\ufeff]")
 _PUNCTUATION = re.compile(r"[^\w]+", flags=re.UNICODE)
 
 
+TEHRAN_TZ = ZoneInfo("Asia/Tehran")
+
+
 def normalise_ticker_name(value: object) -> str:
     text = str(value or "")
     text = unicodedata.normalize("NFKC", text)
