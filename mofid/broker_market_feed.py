@@ -38,7 +38,7 @@ def build_quote_payload(
         raise ValueError("quote batch size outside allowed bounds")
     if isinstance(captured_at_ms, bool) or int(captured_at_ms) <= 0:
         raise ValueError("captured_at_ms must be positive")
-    if isinstance(trade_date, bool) or not re.fullmatch(r"\\d{8}", str(trade_date)):
+    if isinstance(trade_date, bool) or not re.fullmatch(r"[0-9]{8}", str(trade_date)):
         raise ValueError("trade_date must be YYYYMMDD")
 
     cleaned: list[dict] = []
@@ -52,7 +52,7 @@ def build_quote_payload(
         code = str(source.get("tsetmc_ins_code") or "").strip()
         if not isin or not symbol or isin in seen:
             raise ValueError("missing or duplicate quote identity")
-        if code and not re.fullmatch(r"\\d{5,24}", code):
+        if code and not re.fullmatch(r"[0-9]{5,24}", code):
             raise ValueError("invalid TSETMC code")
         def number(name: str, *, optional: bool = False) -> float | None:
             value = source.get(name)
@@ -187,7 +187,7 @@ def fetch_broker_universe(
     is strictly for discovering currently listed ISIN/TSETMC-code pairs and
     selecting daily-history instruments from the same Tehran trading session.
     """
-    if isinstance(trade_date, bool) or not re.fullmatch(r"\\d{8}", str(trade_date)):
+    if isinstance(trade_date, bool) or not re.fullmatch(r"[0-9]{8}", str(trade_date)):
         raise ValueError("trade_date must be YYYYMMDD")
     url = base_url.rstrip("/") + "/universe?" + urllib.parse.urlencode({
         "trade_date": int(trade_date),
@@ -225,7 +225,7 @@ def fetch_broker_universe(
         except (TypeError, ValueError, OverflowError):
             continue
         if (
-            not re.fullmatch(r"\\d{5,24}", code)
+            not re.fullmatch(r"[0-9]{5,24}", code)
             or not symbol or not isin or isin in seen
             or day != int(trade_date) or price <= 0 or value < 0 or volume < 0
         ):
