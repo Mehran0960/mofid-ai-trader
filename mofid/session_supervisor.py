@@ -670,6 +670,33 @@ MARKET_CLASSES_JSON=json.dumps({
                         ASSET_FIELD_PRESENT=str(private_account_state.get("asset_field_present")).lower(),
                         OPEN_ORDER_LIST_AVAILABLE=str(private_account_state.get("orders_available")).lower(),
                         OPEN_ORDER_ROWS=len(private_account_state.get("orders") or []),
+                        MONEY_FIELD_NAMES_JSON=json.dumps(
+                            sorted(str(key) for key in (private_account_state.get("money") or {}).keys())[:40],
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        ),
+                        PERFORMANCE_ROW_FIELD_NAMES_JSON=json.dumps(
+                            sorted({
+                                str(key)
+                                for row in (private_account_state.get("performance_rows") or [])[:10]
+                                if isinstance(row, dict)
+                                for key in row.keys()
+                            })[:60],
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        ),
+                        ORDER_ROW_FIELD_NAMES_JSON=json.dumps(
+                            sorted({
+                                str(key)
+                                for item in (private_account_state.get("orders") or [])[:10]
+                                if isinstance(item, dict)
+                                for key in (
+                                    (item.get("order") if isinstance(item.get("order"), dict) else item).keys()
+                                )
+                            })[:60],
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        ),
                         PORTFOLIO_UI_AVAILABLE=str(portfolio_summary.get("available")).lower(),
                         PORTFOLIO_TABLES=portfolio_summary.get("table_count", 0),
                         PORTFOLIO_UI_ROWS=portfolio_summary.get("row_count", 0),
