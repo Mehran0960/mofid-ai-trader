@@ -16,6 +16,7 @@ from datetime import datetime
 from typing import Callable, Mapping, Sequence
 
 INGEST_URL = "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev/ingest"
+BROKER_FEED_BASE_URL = "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
 OIDC_AUDIENCE = "mofid-broker-market-feed"
 MAX_QUOTES_PER_BATCH = 500
 
@@ -172,3 +173,77 @@ def ingest_quote_batch(
     if stored != len(payload["quotes"]):
         raise BrokerMarketFeedError("BROKER_FEED_COUNT_MISMATCH")
     return {"status": "STORED", "stored_quotes": stored}
+
+
+def fetch_broker_universe(
+    trade_date: int,
+    *,
+    base_url: str = BROKER_FEED_BASE_URL,
+    opener: Callable = urllib.request.urlopen,
+) -> dict:
+    """Fetch same-session TSETMC-to-Mofid crosswalk rows for history discovery only.
+
+    The returned quotes are not treated as fresh after-hours prices. This route
+    is strictly for discovering currently listed ISIN/TSETMC-code pairs and
+    selecting daily-history instruments from the same Tehran trading session.
+    """
+    if isinstance(trade_date, bool) or not re.fullmatch(r"\\d{8}", str(trade_date)):
+        raise ValueError("trade_date must be YYYYMMDD")
+    url = base_url.rstrip("/") + "/universe?" + urllib.parse.urlencode({
+        "trade_date": int(trade_date),
+        "limit": 1000,
+    })
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "mofid-broker-universe-discovery/1.0",
+        },
+        method="GET",
+    )
+    try:
+        with opener(request, timeout=15) as response:
+            payload = json.loads(response.read(2_000_000).decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        raise BrokerMarketFeedError("BROKER_UNIVERSE_UNAVAILABLE") from None
+    if not isinstance(payload, dict) or not isinstance(payload.get("rows"), list):
+        raise BrokerMarketFeedError("BROKER_UNIVERSE_SCHEMA_INVALID")
+
+    rows = []
+    seen = set()
+    for source in payload["rows"]:
+        if not isinstance(source, dict):
+            continue
+        code = str(source.get("tsetmc_ins_code") or "").strip()
+        symbol = str(source.get("symbol") or "").strip()
+        isin = str(source.get("isin") or "").strip()
+        try:
+            value = float(source.get("traded_value_rial") or 0)
+            volume = float(source.get("traded_shares") or 0)
+            price = float(source.get("last_price") or 0)
+            day = int(source.get("trade_date") or trade_date)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if (
+            not re.fullmatch(r"\\d{5,24}", code)
+            or not symbol or not isin or isin in seen
+            or day != int(trade_date) or price <= 0 or value < 0 or volume < 0
+        ):
+            continue
+        rows.append({
+            "ins_code": code,
+            "symbol": symbol,
+            "traded_value": value,
+            "traded_volume": volume,
+            "last_price": price,
+            "trade_date": day,
+            "broker_isin": isin,
+            "market_class": str(source.get("market_class") or "instrument_specific")[:40],
+        })
+        seen.add(isin)
+    return {
+        "rows": rows,
+        "row_count": len(rows),
+        "source": "MOFID_BROKER_SESSION_QUOTES_TSETMC_EXACT_CROSSWALK",
+        "purpose": "HISTORICAL_UNIVERSE_DISCOVERY_ONLY",
+    }
