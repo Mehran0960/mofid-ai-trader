@@ -69,7 +69,7 @@ def classify_order_status(value: object) -> str:
         return "UNKNOWN"
     if any(token in status for token in (
         "بخشی", "جزئی", "partial", "partially",
-        "در انتظار", "در صف", "فعال", "معتبر", "ثبت شده",
+        "در انتظار", "در صف", "در جریان", "فعال", "معتبر", "ثبت شده",
         "ارسال شده", "در حال اجرا", "در حال انجام", "open", "pending",
         "active", "working", "new", "queued",
     )):
