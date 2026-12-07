@@ -14,6 +14,7 @@ on:
   push:
     branches:
       - main
+      - feat/real-order-readiness
     paths:
       - ".github/workflows/tehran-market-session.yml"
       - "mofid/session_supervisor.py"
@@ -23,7 +24,11 @@ on:
       - "mofid/market_routing.py"
       - "tests/test_market_routing.py"
       - "mofid/order_execution.py"
+      - "mofid/broker_market_feed.py"
+      - "mofid/market_routing.py"
       - "tests/test_order_execution.py"
+      - "tests/test_market_routing.py"
+      - "tests/test_broker_market_feed.py"
       - "mofid/market_data.py"
       - "tests/test_smart_money.py"
       - "tests/test_market_data_sources.py"
@@ -33,6 +38,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: mofid-tehran-market-session
