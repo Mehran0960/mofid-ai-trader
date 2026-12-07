@@ -32,6 +32,81 @@ class OrderFormProbeResult:
     symbol_selected: bool
     buy_form_ready: bool
     sell_form_ready: bool
+    offline_mode_detected: bool = False
+    offline_related_controls: tuple[dict[str, str], ...] = ()
+    visible_ticket_controls: tuple[dict[str, str], ...] = ()
+
+
+OFFLINE_CONTROL_PATTERN = re.compile(
+    r"آفلاین|آف\\s*لاین|شرطی|خارج\\s+از\\s+(?:ساعت|جلسه)|"
+    r"اعتبار\\s+سفارش|تاریخ\\s+اعتبار|validity|expiry|pre.?market",
+    re.IGNORECASE,
+)
+
+
+def find_offline_related_controls(
+    controls: list[dict[str, str]] | tuple[dict[str, str], ...],
+) -> tuple[dict[str, str], ...]:
+    """Return descriptive controls mentioning offline/conditional validity.
+
+    This is metadata inspection only. It never clicks controls or reads field
+    values, balances, credentials, or order quantities.
+    """
+    matches = []
+    for item in controls:
+        searchable = " ".join(
+            str(value) for value in item.values() if isinstance(value, str)
+        )
+        if OFFLINE_CONTROL_PATTERN.search(searchable):
+            matches.append(item)
+    return tuple(matches)
+
+
+def inspect_visible_ticket_controls(page, side: str) -> list[dict[str, str]]:
+    """Capture labels and attributes of visible draft-ticket controls only."""
+    try:
+        rows = page.locator(
+            "input, select, textarea, button, [role='radio'], [role='checkbox']"
+        ).evaluate_all(
+            """elements => elements.filter(element => {
+              const rect = element.getBoundingClientRect();
+              const style = getComputedStyle(element);
+              return rect.width > 0 && rect.height > 0 &&
+                style.display !== "none" && style.visibility !== "hidden";
+            }).slice(0, 60).map(element => {
+              const label = element.labels && element.labels.length
+                ? [...element.labels].map(node =>
+                    (node.innerText || node.textContent || "").replace(/\\\\s+/g," ").trim()
+                  ).join(" ").slice(0,80)
+                : "";
+              return {
+                tag: String(element.tagName || "").toLowerCase().slice(0,12),
+                type: String(element.getAttribute("type") || "").slice(0,24),
+                data_cy: String(element.getAttribute("data-cy") || "").slice(0,80),
+                name: String(element.getAttribute("name") || "").slice(0,80),
+                placeholder: String(element.getAttribute("placeholder") || "").slice(0,80),
+                aria_label: String(element.getAttribute("aria-label") || "").slice(0,80),
+                label_text: label,
+                button_text: String(element.innerText || element.textContent || "")
+                  .replace(/\\\\s+/g," ").trim().slice(0,80),
+                disabled: String(Boolean(element.disabled))
+              };
+            })"""
+        )
+    except Exception:
+        return []
+    clean = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        item = {
+            str(key): str(value)[:80]
+            for key, value in row.items()
+            if isinstance(key, str) and isinstance(value, (str, int, float, bool))
+        }
+        item["side"] = side
+        clean.append(item)
+    return clean
 
 
 def get_top_market_symbol(rank: int = 0) -> str | None:
@@ -68,7 +143,7 @@ def _visible(page, selector: str) -> bool:
         return False
 
 
-def _probe_ticket(page, panel_selector: str, submit_selector: str, symbol: str) -> bool:
+def _probe_ticket(page, panel_selector: str, submit_selector: str, symbol: str, side: str, controls: list[dict[str, str]]) -> bool:
     try:
         panel = page.locator(panel_selector)
         if panel.count() == 0 or not panel.first.is_visible():
@@ -81,6 +156,7 @@ def _probe_ticket(page, panel_selector: str, submit_selector: str, symbol: str) 
             page.keyboard.press("Escape")
             return False
 
+        controls.extend(inspect_visible_ticket_controls(page, side))
         return (
             _visible(page, PRICE_INPUT)
             and _visible(page, QUANTITY_INPUT)
@@ -131,9 +207,23 @@ def probe_order_forms(page, symbol: str | None = None) -> OrderFormProbeResult:
         page.locator(BUY_PANEL).wait_for(state="visible", timeout=10_000)
         page.locator(SELL_PANEL).wait_for(state="visible", timeout=10_000)
 
-        buy_ready = _probe_ticket(page, BUY_PANEL, BUY_SUBMIT, selected_symbol)
-        sell_ready = _probe_ticket(page, SELL_PANEL, SELL_SUBMIT, selected_symbol)
-        return OrderFormProbeResult(True, True, buy_ready, sell_ready)
+        visible_controls: list[dict[str, str]] = []
+        buy_ready = _probe_ticket(
+            page, BUY_PANEL, BUY_SUBMIT, selected_symbol, "BUY", visible_controls
+        )
+        sell_ready = _probe_ticket(
+            page, SELL_PANEL, SELL_SUBMIT, selected_symbol, "SELL", visible_controls
+        )
+        offline_controls = find_offline_related_controls(visible_controls)
+        return OrderFormProbeResult(
+            True,
+            True,
+            buy_ready,
+            sell_ready,
+            offline_mode_detected=bool(offline_controls),
+            offline_related_controls=offline_controls,
+            visible_ticket_controls=tuple(visible_controls[:80]),
+        )
     except Exception:
         return OrderFormProbeResult(True, False, False, False)
     finally:
