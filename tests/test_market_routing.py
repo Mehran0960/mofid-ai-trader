@@ -113,5 +113,27 @@ class MarketRoutingTests(unittest.TestCase):
         self.assertEqual(len(mapped), 1)
         self.assertEqual(mapped[0]["symbol"], "فولاد")
 
+    def test_tsetmc_crosswalk_requires_same_day_fresh_market_rows_when_clock_is_supplied(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        now = datetime(2026, 12, 7, 10, 0, 0, tzinfo=ZoneInfo("Asia/Tehran"))
+        rows = [
+            {"symbol":"تازه","ins_code":"123456","dEven":20261207,"hEven":95930,"traded_value":900},
+            {"symbol":"کهنه","ins_code":"234567","dEven":20261207,"hEven":93000,"traded_value":800},
+            {"symbol":"آینده","ins_code":"345678","dEven":20261207,"hEven":100200,"traded_value":700},
+            {"symbol":"دیروز","ins_code":"456789","dEven":20261206,"hEven":95930,"traded_value":600},
+        ]
+        catalogue = [
+            {"name":"تازه","isin":"IRO1FRESH0001","isActive":True},
+            {"name":"کهنه","isin":"IRO1OLD00001","isActive":True},
+            {"name":"آینده","isin":"IRO1FUTURE01","isActive":True},
+            {"name":"دیروز","isin":"IRO1YESTER01","isActive":True},
+        ]
+        mapped = map_tsetmc_universe_to_broker(rows,catalogue,now=now,max_age_seconds=240)
+        self.assertEqual([item["symbol"] for item in mapped],["تازه"])
+        self.assertEqual(mapped[0]["market_watch_age_seconds"],30)
+        self.assertEqual(mapped[0]["tsetmc_event_time"],95930)
+
 if __name__ == "__main__":
     unittest.main()
