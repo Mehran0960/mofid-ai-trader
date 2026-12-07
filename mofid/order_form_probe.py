@@ -10,6 +10,7 @@ import json
 import re
 import urllib.error
 import urllib.request
+from urllib.parse import urlparse
 from dataclasses import dataclass
 
 MARKET_URL = "https://mofid-market-monitor.m-hoseyni-6966.workers.dev/latest?limit=20"
