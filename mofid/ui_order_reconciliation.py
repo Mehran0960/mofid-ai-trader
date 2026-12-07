@@ -135,14 +135,19 @@ def map_order_rows(
         status_text = cell("status")
         quantity = parse_number(cell("quantity"))
         price = parse_number(cell("price"))
-        if not order_id or order_id in seen_ids or not symbol or quantity is None or price is None:
+        if (
+            not order_id or order_id in seen_ids or not symbol
+            or quantity is None or quantity <= 0 or price is None or price <= 0
+        ):
             unknown_count += 1
             continue
         seen_ids.add(order_id)
 
-        if any(token in side_text for token in ("خرید", "buy")):
+        has_buy = any(token in side_text for token in ("خرید", "buy"))
+        has_sell = any(token in side_text for token in ("فروش", "sell"))
+        if has_buy and not has_sell:
             side = "BUY"
-        elif any(token in side_text for token in ("فروش", "sell")):
+        elif has_sell and not has_buy:
             side = "SELL"
         else:
             side = "UNKNOWN"
