@@ -76,6 +76,71 @@ def summarise_order_response(path: str, status: int, payload: object) -> dict[st
     return result
 
 
+
+def extract_offline_order_rows(payload: object) -> list[dict[str, Any]]:
+    """Return a narrow, typed order identity projection for private reconciliation.
+
+    Callers must keep returned values private. Unknown fields and raw response
+    bodies are never retained.
+    """
+    if not isinstance(payload, Mapping):
+        return []
+    rows = payload.get("orderItemDto")
+    if not isinstance(rows, list):
+        return []
+    output: list[dict[str, Any]] = []
+    for item in rows[:200]:
+        if not isinstance(item, Mapping):
+            continue
+        row: dict[str, Any] = {}
+        for target, names in {
+            "draft_id": ("draftId",),
+            "parent_id": ("parentId",),
+            "draft_state": ("draftState",),
+            "state": ("state",),
+            "symbol_isin": ("symbolIsin", "customerIsin"),
+            "side": ("side",),
+            "sent_datetime": ("sentDatetime",),
+            "description_code": ("descriptionCode",),
+        }.items():
+            for name in names:
+                value = item.get(name)
+                if isinstance(value, (str, int)) and str(value).strip():
+                    row[target] = str(value).strip()[:100]
+                    break
+        for target, names in {
+            "price": ("price",),
+            "volume": ("volume",),
+            "volume_done": ("volumeDone",),
+        }.items():
+            for name in names:
+                value = item.get(name)
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    if value >= 0 and value == value and abs(value) != float("inf"):
+                        row[target] = int(value) if float(value).is_integer() else value
+                        break
+                elif isinstance(value, str):
+                    try:
+                        number = float(value)
+                    except ValueError:
+                        continue
+                    if number >= 0 and number == number and abs(number) != float("inf"):
+                        row[target] = int(number) if number.is_integer() else number
+                        break
+        if row:
+            output.append(row)
+    return output
+
+
+def offline_order_ids(rows: Sequence[Mapping[str, Any]]) -> set[str]:
+    """Return only stable draft identifiers for duplicate prevention."""
+    return {
+        str(row.get("draft_id")).strip()
+        for row in rows
+        if isinstance(row, Mapping) and str(row.get("draft_id") or "").strip()
+    }
+
+
 def probe_offline_order_endpoints(
     request_context: Any,
     bearer_token: str,
