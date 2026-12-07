@@ -62,6 +62,7 @@ class OrderFormProbeMetadataTests(unittest.TestCase):
         self.assertIsNone(sanitise_visible_ticket_control(None, side="BUY"))
         self.assertIsNone(sanitise_visible_ticket_control({"tag": "input"}, side="UNKNOWN"))
 
+
     def test_probe_symbol_rejects_negative_rank(self):
         self.assertIsNone(get_catalogue_probe_symbol([], -1))
 
