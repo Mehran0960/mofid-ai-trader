@@ -4,6 +4,8 @@ from mofid.offline_order_probe import (
     OFFLINE_ORDER_READ_PATHS,
     probe_offline_order_endpoints,
     summarise_order_response,
+    extract_offline_order_rows,
+    offline_order_ids,
 )
 
 
@@ -77,6 +79,28 @@ class OfflineOrderProbeTests(unittest.TestCase):
 
         result = probe_offline_order_endpoints(RequestContext(), "")
         self.assertTrue(all(item["error_code"] == "AUTH_TOKEN_UNAVAILABLE" for item in result))
+
+
+    def test_extracts_only_whitelisted_offline_order_identity_fields(self):
+        payload = {"orderItemDto": [{
+            "draftId": 12345, "parentId": 9, "draftState": "ACTIVE",
+            "state": "PENDING", "symbolIsin": "IRTEST00001", "side": "BUY",
+            "sentDatetime": "2026-12-08T00:00:00", "descriptionCode": "OFFLINE",
+            "price": "12000", "volume": 25, "volumeDone": 0,
+            "privateField": "MUST_NOT_ESCAPE",
+        }]}
+        rows = extract_offline_order_rows(payload)
+        self.assertEqual(rows[0]["draft_id"], "12345")
+        self.assertEqual(rows[0]["price"], 12000)
+        self.assertEqual(rows[0]["volume"], 25)
+        self.assertNotIn("privateField", rows[0])
+        self.assertNotIn("MUST_NOT_ESCAPE", repr(rows))
+        self.assertEqual(offline_order_ids(rows), {"12345"})
+
+    def test_rejects_malformed_or_missing_offline_rows(self):
+        self.assertEqual(extract_offline_order_rows(None), [])
+        self.assertEqual(extract_offline_order_rows({"orderItemDto": {}}), [])
+        self.assertEqual(offline_order_ids([{}, {"draft_id": ""}]), set())
 
 
 if __name__ == "__main__":
