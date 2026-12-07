@@ -117,8 +117,29 @@ def map_tsetmc_universe_to_broker(
             source.get("symbol") or source.get("lVal18AFC") or source.get("lva") or ""
         ).strip()
         code = str(source.get("ins_code") or source.get("insCode") or "").strip()
-        if not ticker or not re.fullmatch(r"\d{5,24}", code):
+        if not ticker or not re.fullmatch("[0-9]{5,24}", code):
             continue
+        event_date = str(source.get("dEven") or source.get("trade_date") or "").strip()
+        event_time = str(source.get("hEven") or source.get("last_update") or "").strip()
+        event_age = None
+        if current is not None:
+            if not re.fullmatch("[0-9]{8}", event_date) or not re.fullmatch("[0-9]{1,6}", event_time):
+                continue
+            try:
+                date_part = datetime.strptime(event_date, "%Y%m%d").date()
+                time_text = event_time.zfill(6)
+                hour, minute, second = int(time_text[:2]), int(time_text[2:4]), int(time_text[4:6])
+                if hour > 23 or minute > 59 or second > 59:
+                    continue
+                event_dt = datetime(
+                    date_part.year, date_part.month, date_part.day,
+                    hour, minute, second, tzinfo=TEHRAN_TZ,
+                )
+                event_age = (current - event_dt).total_seconds()
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if date_part != current.date() or event_age < -60 or event_age > max_age_seconds:
+                continue
         key = normalise_ticker_name(ticker)
         matches = broker_index.get(key, [])
         active = [item for item in matches if item["is_active"]]
