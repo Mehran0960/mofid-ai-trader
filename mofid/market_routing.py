@@ -51,6 +51,88 @@ def build_easytrader_symbol_index(
     return dict(index)
 
 
+
+NATIVE_QUOTE_CLASS_LIMITS = {
+    "equity": 130,
+    "gold_silver": 60,
+    "fixed_income": 80,
+    "agriculture": 20,
+    "instrument_specific": 10,
+}
+
+
+def select_broker_native_quote_universe(
+    catalogue: Sequence[Mapping[str, object]],
+    *,
+    limit: int = 300,
+    class_limits: Mapping[str, int] | None = None,
+) -> list[dict]:
+    """Select active Mofid symbols for quote capture without a TSETMC crosswalk.
+
+    This fallback is for read-only price collection only. Its output has no
+    TSETMC code or event time and is never evidence for smart-money joins,
+    historical crosswalks, or order eligibility.
+    """
+    if limit < 1 or limit > 1000:
+        raise ValueError("limit must be between 1 and 1000")
+    caps = dict(class_limits or NATIVE_QUOTE_CLASS_LIMITS)
+    if any(not isinstance(value, int) or value < 0 for value in caps.values()):
+        raise ValueError("class limits must be non-negative integers")
+
+    by_class: dict[str, list[dict]] = defaultdict(list)
+    seen_isins: set[str] = set()
+    for source in catalogue:
+        if not isinstance(source, Mapping):
+            continue
+        if source.get("is_active", source.get("isActive")) is not True:
+            continue
+        isin = str(source.get("isin") or source.get("symbolIsin") or "").strip()
+        name = str(source.get("name") or source.get("symbolName") or "").strip()
+        if not isin or not name or isin in seen_isins:
+            continue
+        market_class = str(source.get("market_class") or "instrument_specific").strip()[:40]
+        by_class[market_class].append({
+            "isin": isin,
+            "name": name,
+            "symbol": name,
+            "market_class": market_class,
+            "is_active": True,
+            "tsetmc_ins_code": None,
+            "tsetmc_event_date": None,
+            "tsetmc_event_time": None,
+            "market_watch_age_seconds": None,
+        })
+        seen_isins.add(isin)
+
+    for rows in by_class.values():
+        rows.sort(key=lambda item: (normalise_ticker_name(item["name"]), item["isin"]))
+
+    selected: list[dict] = []
+    selected_isins: set[str] = set()
+    for market_class, cap in caps.items():
+        for item in by_class.get(market_class, [])[:cap]:
+            if item["isin"] not in selected_isins and len(selected) < limit:
+                selected.append(item)
+                selected_isins.add(item["isin"])
+        if len(selected) >= limit:
+            break
+
+    if len(selected) < limit:
+        remainder = [
+            item
+            for rows in by_class.values()
+            for item in rows
+            if item["isin"] not in selected_isins
+        ]
+        remainder.sort(key=lambda item: (
+            item["market_class"],
+            normalise_ticker_name(item["name"]),
+            item["isin"],
+        ))
+        selected.extend(remainder[:limit - len(selected)])
+
+    return selected
+
 def map_smart_money_observations(
     observations: Sequence[Mapping[str, object]],
     catalogue: Sequence[Mapping[str, object]],

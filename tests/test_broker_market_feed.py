@@ -62,6 +62,35 @@ class BrokerMarketFeedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_quote_payload([quote(last_price=0)], captured_at_ms=1790000000000, trade_date=20261207)
 
+    def test_native_broker_quote_can_be_stored_without_tsetmc_identity(self):
+        payload = build_quote_payload(
+            [quote(
+                tsetmc_ins_code=None,
+                tsetmc_event_date=None,
+                tsetmc_event_time=None,
+                market_watch_age_seconds=None,
+            )],
+            captured_at_ms=1790000000000,
+            trade_date=20261207,
+        )
+        row = payload["quotes"][0]
+        self.assertIsNone(row["tsetmc_ins_code"])
+        self.assertIsNone(row["tsetmc_event_date"])
+        self.assertIsNone(row["market_watch_age_seconds"])
+
+    def test_unmapped_broker_quote_cannot_claim_tsetmc_event_metadata(self):
+        with self.assertRaises(ValueError):
+            build_quote_payload(
+                [quote(
+                    tsetmc_ins_code=None,
+                    tsetmc_event_date=None,
+                    tsetmc_event_time=95930,
+                    market_watch_age_seconds=30,
+                )],
+                captured_at_ms=1790000000000,
+                trade_date=20261207,
+            )
+
     def test_requires_github_oidc_environment(self):
         with self.assertRaises(BrokerMarketFeedError):
             request_github_oidc_token(environ={})

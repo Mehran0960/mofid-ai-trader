@@ -40,7 +40,11 @@ from .smart_money import (
     market_watch_freshness,
     select_flow_universe,
 )
-from .market_routing import map_smart_money_observations, map_tsetmc_universe_to_broker
+from .market_routing import (
+    map_smart_money_observations,
+    map_tsetmc_universe_to_broker,
+    select_broker_native_quote_universe,
+)
 from .account_snapshot import collect_portfolio_structure
 
 TEHRAN = ZoneInfo("Asia/Tehran")
@@ -283,6 +287,8 @@ def fetch_easytrader_quote_batch(
                 or row.get("totalTradeVolume")
                 or 0
             )
+            if traded_value <= 0 or traded_shares <= 0:
+                continue
             movers.append({
                 "symbol": symbol_name,
                 "market_class": market_class,
@@ -509,6 +515,7 @@ def main() -> int:
     broker_quote_universe: list[dict] = []
     broker_quote_cursor = 0
     broker_quote_universe_updated_at = 0.0
+    broker_quote_universe_source = "NONE"
     opportunity_engine = LiveOpportunityEngine(max_quote_age_seconds=240)
     smart_money_tracker = SmartMoneyTracker(history_size=3, min_confirmations=2)
     capital_rotation_tracker = CapitalRotationTracker(history_size=3, min_confirmations=2)
@@ -556,6 +563,20 @@ def main() -> int:
                 bearer_token = market_auth_state.get("bearer_token")
                 if bearer_token:
                     api_symbol_universe, symbol_status = load_easytrader_symbol_universe(context, bearer_token)
+                    if api_symbol_universe:
+                        broker_quote_universe = select_broker_native_quote_universe(
+                            api_symbol_universe, limit=300
+                        )
+                        broker_quote_cursor = 0
+                        broker_quote_universe_updated_at = time.time()
+                        broker_quote_universe_source = "MOFID_NATIVE_CATALOGUE"
+                        emit(
+                            "BROKER_NATIVE_QUOTE_UNIVERSE",
+                            STATUS="READY" if len(broker_quote_universe) >= 50 else "INSUFFICIENT_ACTIVE_SYMBOLS",
+                            SYMBOLS=len(broker_quote_universe),
+                            SOURCE="MOFID_CATALOGUE_NO_TSETMC_CROSSWALK",
+                            LIVE_ORDERS_ENABLED="false",
+                        )
                     emit(
                         "BROKER_READONLY_SYMBOL_CATALOGUE",
                         STATUS=symbol_status,
@@ -740,13 +761,25 @@ MARKET_CLASSES_JSON=json.dumps({
                                         broker_quote_universe = routed_universe
                                         broker_quote_cursor = 0
                                         broker_quote_universe_updated_at = time.time()
+                                        broker_quote_universe_source = "TSETMC_EXACT_CROSSWALK"
                                     emit(
                                         "BROKER_QUOTE_UNIVERSE",
-                                        STATUS="READY" if len(broker_quote_universe) >= 50 else "INSUFFICIENT_EXACT_MAPPINGS",
+                                        STATUS=(
+                                            "READY_TSETMC_CROSSWALK"
+                                            if broker_quote_universe_source == "TSETMC_EXACT_CROSSWALK"
+                                            else "READY_NATIVE_FALLBACK"
+                                            if len(broker_quote_universe) >= 50
+                                            else "INSUFFICIENT_ACTIVE_SYMBOLS"
+                                        ),
                                         MAPPED_SYMBOLS=len(routed_universe),
                                         QUOTE_UNIVERSE=len(broker_quote_universe),
+                                        QUOTE_SOURCE=broker_quote_universe_source,
                                         MAX_AGE_SECONDS=600,
-                                        MAPPING="UNIQUE_ACTIVE_EXACT_TICKER_AND_TSETMC_CODE",
+                                        MAPPING=(
+                                            "UNIQUE_ACTIVE_EXACT_TICKER_AND_TSETMC_CODE"
+                                            if broker_quote_universe_source == "TSETMC_EXACT_CROSSWALK"
+                                            else "MOFID_ISIN_ONLY_NO_TSETMC_JOIN"
+                                        ),
                                     )
                                 flow_universe = select_flow_universe(
                                     smart_watch.get("rows", []),
@@ -997,6 +1030,28 @@ MARKET_CLASSES_JSON=json.dumps({
                             AUTH_TOKEN_PERSISTED="false",
                         )
                     if (
+                        api_symbol_universe
+                        and (
+                            not broker_quote_universe
+                            or time.time() - broker_quote_universe_updated_at > 600
+                        )
+                    ):
+                        native_universe = select_broker_native_quote_universe(
+                            api_symbol_universe, limit=300
+                        )
+                        if len(native_universe) >= 50:
+                            broker_quote_universe = native_universe
+                            broker_quote_cursor = 0
+                            broker_quote_universe_updated_at = time.time()
+                            broker_quote_universe_source = "MOFID_NATIVE_CATALOGUE"
+                            emit(
+                                "BROKER_NATIVE_QUOTE_UNIVERSE",
+                                STATUS="REFRESHED",
+                                SYMBOLS=len(broker_quote_universe),
+                                SOURCE="MOFID_CATALOGUE_NO_TSETMC_CROSSWALK",
+                                LIVE_ORDERS_ENABLED="false",
+                            )
+                    if (
                         broker_quote_universe
                         and time.time() - broker_quote_universe_updated_at <= 600
                     ):
@@ -1015,19 +1070,31 @@ MARKET_CLASSES_JSON=json.dumps({
                         sampled_at = time.time()
                         observations = quote_summary.get("observations", [])
                         fresh_observations = []
+                        signal_observations = []
+                        native_quote_count = 0
                         source_delay = max(0.0, sampled_at - broker_quote_universe_updated_at)
                         for observation in observations:
-                            raw_age = observation.get("market_watch_age_seconds")
-                            try:
-                                effective_age = float(raw_age) + source_delay
-                            except (TypeError, ValueError, OverflowError):
-                                continue
-                            if not -60 <= effective_age <= 240:
-                                continue
                             observation = dict(observation)
-                            observation["market_watch_age_seconds"] = round(effective_age)
+                            if observation.get("tsetmc_ins_code"):
+                                raw_age = observation.get("market_watch_age_seconds")
+                                try:
+                                    effective_age = float(raw_age) + source_delay
+                                except (TypeError, ValueError, OverflowError):
+                                    continue
+                                if not -60 <= effective_age <= 240:
+                                    continue
+                                observation["market_watch_age_seconds"] = round(effective_age)
+                                signal_observations.append(observation)
+                            else:
+                                # Broker-sampled quotes are stored with capture time only.
+                                # They are not promoted to TSETMC flow/strategy evidence.
+                                observation["tsetmc_event_date"] = None
+                                observation["tsetmc_event_time"] = None
+                                observation["market_watch_age_seconds"] = None
+                                native_quote_count += 1
                             fresh_observations.append(observation)
-                        opportunity_engine.observe(fresh_observations, observed_at=sampled_at)
+                        if signal_observations:
+                            opportunity_engine.observe(signal_observations, observed_at=sampled_at)
                         if fresh_observations:
                             try:
                                 ingest_result = ingest_quote_batch(
@@ -1058,6 +1125,9 @@ MARKET_CLASSES_JSON=json.dumps({
                             STATUS=quote_summary.get("status", "UNKNOWN"),
                             QUOTES=quote_summary.get("quote_rows", 0),
                             FRESH_QUOTES=len(fresh_observations),
+                            TSETMC_SIGNAL_QUOTES=len(signal_observations),
+                            MOFID_NATIVE_QUOTES=native_quote_count,
+                            QUOTE_UNIVERSE_SOURCE=broker_quote_universe_source,
                             INGEST_STATUS=ingest_status,
                             INGESTED_QUOTES=stored_quotes,
                             TRADED_SYMBOLS=quote_summary.get("traded_rows", 0),

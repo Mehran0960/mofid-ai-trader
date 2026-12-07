@@ -7,6 +7,7 @@ from mofid.market_routing import (
     map_smart_money_observations,
     map_tsetmc_universe_to_broker,
     normalise_ticker_name,
+    select_broker_native_quote_universe,
 )
 
 
@@ -73,6 +74,38 @@ class MarketRoutingTests(unittest.TestCase):
             {"name": "فولاد", "isin": "", "isActive": True},
         ]), {})
 
+
+    def test_native_quote_universe_is_active_stratified_and_has_no_tsetmc_identity(self):
+        catalogue = [
+            {"name": "فولاد", "isin": "EQ1", "is_active": True, "market_class": "equity"},
+            {"name": "کگل", "isin": "EQ2", "is_active": True, "market_class": "equity"},
+            {"name": "عیار", "isin": "GL1", "is_active": True, "market_class": "gold_silver"},
+            {"name": "اخزا", "isin": "FI1", "is_active": True, "market_class": "fixed_income"},
+            {"name": "غیرفعال", "isin": "EQX", "is_active": False, "market_class": "equity"},
+        ]
+        selected = select_broker_native_quote_universe(
+            catalogue, limit=3, class_limits={"equity": 1, "gold_silver": 1, "fixed_income": 1}
+        )
+        self.assertEqual({row["isin"] for row in selected}, {"EQ1", "GL1", "FI1"})
+        self.assertTrue(all(row["tsetmc_ins_code"] is None for row in selected))
+        self.assertTrue(all(row["tsetmc_event_time"] is None for row in selected))
+        self.assertNotIn("EQX", {row["isin"] for row in selected})
+
+    def test_native_quote_universe_fills_empty_class_quotas(self):
+        catalogue = [
+            {"name": "فولاد", "isin": "EQ1", "is_active": True, "market_class": "equity"},
+            {"name": "کگل", "isin": "EQ2", "is_active": True, "market_class": "equity"},
+        ]
+        selected = select_broker_native_quote_universe(
+            catalogue, limit=2, class_limits={"gold_silver": 1, "equity": 1}
+        )
+        self.assertEqual({row["isin"] for row in selected}, {"EQ1", "EQ2"})
+
+    def test_native_quote_universe_rejects_bad_limits(self):
+        with self.assertRaises(ValueError):
+            select_broker_native_quote_universe([], limit=0)
+        with self.assertRaises(ValueError):
+            select_broker_native_quote_universe([], class_limits={"equity": -1})
 
     def test_tsetmc_market_watch_maps_only_exact_unique_active_symbols(self):
         rows = [

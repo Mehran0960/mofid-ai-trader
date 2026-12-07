@@ -114,14 +114,18 @@ function sanitizeQuote(row, tradeDate) {
   const eventDate = row.tsetmc_event_date == null ? null : finiteNonNegative(row.tsetmc_event_date);
   const eventTime = row.tsetmc_event_time == null ? null : finiteNonNegative(row.tsetmc_event_time);
   const eventAge = row.market_watch_age_seconds == null ? null : Number(row.market_watch_age_seconds);
-  if (
-    !code || eventDate === null || eventTime === null || eventAge === null ||
-    !Number.isInteger(eventDate) || !Number.isInteger(eventTime) ||
-    eventDate !== tradeDate || eventTime < 1 || eventTime > 235959 ||
-    !Number.isFinite(eventAge) || eventAge < -60 || eventAge > 240
-  ) return null;
+  if (code) {
+    if (
+      eventDate === null || eventTime === null || eventAge === null ||
+      !Number.isInteger(eventDate) || !Number.isInteger(eventTime) ||
+      eventDate !== tradeDate || eventTime < 1 || eventTime > 235959 ||
+      !Number.isFinite(eventAge) || eventAge < -60 || eventAge > 240
+    ) return null;
+  } else if (eventDate !== null || eventTime !== null || eventAge !== null) {
+    return null;
+  }
   return {
-    isin, symbol, market_class, tsetmc_ins_code: code || null,
+    isin, symbol, market_class: marketClass, tsetmc_ins_code: code || null,
     tsetmc_event_date: eventDate === null ? null : Math.trunc(eventDate),
     tsetmc_event_time: eventTime === null ? null : Math.trunc(eventTime),
     market_watch_age_seconds: eventAge === null ? null : Math.round(eventAge),
