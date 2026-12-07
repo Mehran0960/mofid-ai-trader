@@ -11,7 +11,7 @@ from typing import Any
 
 APP_HOST = "d.easytrader.ir"
 ALLOWED_SCRIPT_SUFFIX = ".easytrader.ir"
-MAX_SCRIPT_ASSETS = 80
+MAX_SCRIPT_ASSETS = 120
 MAX_SCRIPT_BYTES = 2_000_000
 
 _LITERAL_RE = re.compile(r"""["'`]([^"'`]{1,240})["'`]""")
@@ -110,6 +110,68 @@ def _asset_hints(page: Any) -> list[dict[str, str]]:
         return []
     return [item for item in values if isinstance(item, dict)][:200]
 
+
+
+def inspect_conditional_orders_page(page, *, app_url: str = "https://d.easytrader.ir/") -> dict[str, Any]:
+    """Navigate to the discovered conditional-order UI route and inspect labels only.
+
+    The probe does not click any control, fill any field, or read input values.
+    """
+    result: dict[str, Any] = {
+        "status": "NOT_VISITED",
+        "path": "/menu/conditional",
+        "title": "",
+        "controls": [],
+        "links": [],
+    }
+    try:
+        target = app_url.rstrip("/") + "/menu/conditional"
+        page.goto(target, wait_until="domcontentloaded", timeout=20_000)
+        page.wait_for_timeout(1_200)
+        result["status"] = "LOADED" if "/menu/conditional" in str(page.url) else "REDIRECTED"
+        result["path"] = str(page.url).split("?", 1)[0].split("#", 1)[0].replace(app_url.rstrip("/"), "")[:180]
+        result["title"] = str(page.title() or "")[:100]
+        controls = page.locator(
+            "input, select, textarea, button, [role='button'], [role='tab'], [role='menuitem'], [data-cy]"
+        ).evaluate_all(
+            """elements => elements.filter(element => {
+              const rect = element.getBoundingClientRect();
+              const style = getComputedStyle(element);
+              return rect.width > 0 && rect.height > 0 &&
+                style.display !== "none" && style.visibility !== "hidden";
+            }).slice(0,120).map(element => ({
+              tag: String(element.tagName || "").toLowerCase().slice(0,16),
+              type: String(element.getAttribute("type") || "").slice(0,24),
+              role: String(element.getAttribute("role") || "").slice(0,24),
+              data_cy: String(element.getAttribute("data-cy") || "").slice(0,100),
+              name: String(element.getAttribute("name") || "").slice(0,80),
+              placeholder: String(element.getAttribute("placeholder") || "").slice(0,80),
+              aria_label: String(element.getAttribute("aria-label") || "").slice(0,80),
+              button_text: String(element.innerText || element.textContent || "")
+                .replace(/\\s+/g," ").trim().slice(0,80),
+              disabled: String(Boolean(element.disabled))
+            }))"""
+        )
+        result["controls"] = controls if isinstance(controls, list) else []
+        links = page.locator("a[href]").evaluate_all(
+            """elements => elements.filter(element => {
+              const rect = element.getBoundingClientRect();
+              return rect.width > 0 && rect.height > 0;
+            }).slice(0,80).map(element => {
+              try {
+                const url = new URL(element.href, location.href);
+                return {
+                  text: String(element.innerText || element.textContent || "").replace(/\\s+/g," ").trim().slice(0,80),
+                  host: url.hostname.slice(0,100),
+                  path: url.pathname.slice(0,160)
+                };
+              } catch { return null; }
+            }).filter(Boolean)"""
+        )
+        result["links"] = links if isinstance(links, list) else []
+    except Exception as exc:
+        result["status"] = "ERROR_" + type(exc).__name__[:40]
+    return result
 
 def scan_offline_frontend_routes(page: Any, request_context: Any) -> dict[str, Any]:
     """Fetch up to 80 observed JS resources via GET and inspect route literals."""
