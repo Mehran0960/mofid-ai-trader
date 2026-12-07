@@ -36,7 +36,7 @@ class LiveOpportunityTests(unittest.TestCase):
         self.assertEqual(result[0]["watch_state"], "SHORT_TERM_WATCH")
         self.assertGreater(result[0]["change_1h_pct"], 0)
         self.assertGreater(result[0]["priority_score"], 0)
-        self.assertEqual(result[0]["evidence"], "LIVE_HEURISTIC_NOT_BACKTEST_VALIDATED")
+        self.assertEqual(result[0]["evidence"], "MOFID_NATIVE_QUOTES_NOT_BACKTEST_VALIDATED")
 
     def test_stale_latest_quote_is_excluded(self):
         engine = LiveOpportunityEngine(max_quote_age_seconds=300)
