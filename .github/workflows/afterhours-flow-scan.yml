@@ -43,7 +43,9 @@ jobs:
         run: python -m unittest discover -s tests -v
 
       - name: Scan historical real/legal flows after market close (read-only)
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        # A push-triggered run is a controlled one-shot validation. The Python
+        # freshness gate refuses to scan if the market snapshot is still live.
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
         env:
           TSETMC_HISTORY_DELAY_SECONDS: "0.75"
           PYTHONUNBUFFERED: "1"
