@@ -1,0 +1,35 @@
+name: Deploy Mofid cross-asset market watch
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "cloudflare/mofid-cross-asset-watch/**"
+      - ".github/workflows/deploy-cross-asset-watch.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofid-cross-asset-watch-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout trusted repository code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Deploy Cloudflare Worker
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: "10dc992b8d84b77f509975e21ce5499d"
+          workingDirectory: "cloudflare/mofid-cross-asset-watch"
+          command: deploy
