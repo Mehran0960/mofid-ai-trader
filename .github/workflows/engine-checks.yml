@@ -9,6 +9,7 @@ on:
   push:
     branches:
       - main
+      - feat/real-order-readiness
     paths:
       - "mofid/**"
       - "tests/**"
