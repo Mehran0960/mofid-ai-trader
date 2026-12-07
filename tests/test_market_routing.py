@@ -135,5 +135,21 @@ class MarketRoutingTests(unittest.TestCase):
         self.assertEqual(mapped[0]["market_watch_age_seconds"],30)
         self.assertEqual(mapped[0]["tsetmc_event_time"],95930)
 
+    def test_zero_turnover_tsetmc_rows_are_not_in_active_liquid_universe(self):
+        rows = [
+            {"symbol":"بدون معامله","ins_code":"123456","dEven":20261207,"hEven":95930,"traded_value":0},
+            {"symbol":"دارای معامله","ins_code":"234567","dEven":20261207,"hEven":95930,"traded_value":1000},
+        ]
+        catalogue = [
+            {"name":"بدون معامله","isin":"IRO1NOLE00001","isActive":True},
+            {"name":"دارای معامله","isin":"IRO1HASV00001","isActive":True},
+        ]
+        mapped = map_tsetmc_universe_to_broker(
+            rows,catalogue,
+            now=datetime(2026,12,7,10,0,0,tzinfo=ZoneInfo("Asia/Tehran")),
+            max_age_seconds=240,
+        )
+        self.assertEqual([item["symbol"] for item in mapped],["دارای معامله"])
+
 if __name__ == "__main__":
     unittest.main()
