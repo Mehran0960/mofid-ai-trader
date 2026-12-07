@@ -71,6 +71,8 @@ def build_quote_payload(
         traded_shares = number("traded_shares")
         if not last or not close:
             raise ValueError("last and close prices must be positive")
+        if not traded_value or not traded_shares:
+            raise ValueError("quote row has no current-session turnover or volume")
         bid = number("best_buy_price", optional=True)
         ask = number("best_sell_price", optional=True)
         event_date = source.get("tsetmc_event_date")
