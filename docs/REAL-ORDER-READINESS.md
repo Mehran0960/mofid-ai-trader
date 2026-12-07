@@ -108,8 +108,15 @@ Do not attempt to bypass OTP/2FA or security challenges. Keep any account-specif
 - Mofid's public Smart Order feature is a separate native feature: its published instructions say the customer must accept the “Algorithmic Trading (Smart Orders)” agreement, with order size between 50 million and 20 billion toman, at most one simultaneous buy and one sell per symbol, and support for TSE/Fara shares and listed funds. This feature is not the same thing as our custom ordinary-order UI automation. A low-capital pilot cannot meet its published minimum order value. Source: https://learning.emofid.com/how-to-place-a-smart-order-in-easytrader/
 - Mofid's learning page on transaction violations, published 20 May 2026, says algorithmic orders require permission and warns against repeated order creation/deletion/modification. Treat this as a conflicting/current public rule that must be reconciled with the owner's reported support guidance before live release. Source: https://learning.emofid.com/transaction-violations/
 - `mofid/order_form_probe.py` inspects buy/sell ticket controls without clicking final submit.
-- `mofid/market_routing.py` deliberately blocks fuzzy/ambiguous symbol mappings.
-- Existing session workflows are read-only / paper-oriented. Do not add a live scheduled job to the current session supervisor.
+- `mofid/ui_order_execution.py` selects an exact symbol and populates/validates price and quantity in the visible UI. It deliberately does not click final submit.
+- `mofid/ui_order_reconciliation.py` opens only a visible order-list navigation item, parses the order table in memory and fails closed on unknown status, side, schema, duplicate ID or unmapped ticker. It never clicks modify/cancel.
+- `mofid/market_routing.py` blocks fuzzy/ambiguous symbol mappings and requires same-day, fresh TSETMC event time before adding a symbol to the quote universe.
+- `mofid/broker_market_feed.py` uploads allowlisted public quotes using a fresh, one-time GitHub OIDC token.
+- Cloudflare Worker `mofid-broker-market-feed` accepts OIDC-authenticated quote batches, stores per-symbol event freshness in D1, and exposes read-only `/health`, `/latest`, `/universe` and `/history` endpoints. It contains no account or order route.
+- The Tehran session runner now maps up to 300 high-turnover TSETMC symbols to unique active Mofid ISINs, rotates 100 quotes per minute and uploads only rows whose source event is still within the 240-second freshness limit. The current strategy watchlist remains explicitly heuristic and not backtest-validated.
+- The daily scanner and historical research use the persisted same-session broker crosswalk only to discover current ticker/ISIN mappings; performance inputs still come from dated TSETMC daily/tick histories.
+- The broker quote D1 table is currently empty pending the first successful in-session run of the revised main-branch workflow. The Cloudflare Worker and D1 schema are deployed; live ingestion is not yet demonstrated.
+- Existing session workflows remain read-only / paper-oriented. No live order submit workflow is enabled.
 - Current public market-data and account snapshot workflows are not an order authorization channel.
 
 ## 9. Acceptance criteria before any live release
