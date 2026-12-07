@@ -102,9 +102,9 @@ Do not attempt to bypass OTP/2FA or security challenges. Keep any account-specif
 
 ## 8. Current repository assessment
 
-- `mofid/order_execution.py` already contains order validation, payload construction, order-list reconciliation and a one-shot gateway. Its live flag defaults to false. This is not proof of broker approval.
+- `mofid/order_execution.py` contains deterministic pre-trade checks and payload construction. Its legacy MTS HTTP live-submit path has now been hard-locked even when its old `live_enabled` flag is true.
 - The current gateway references browser-observed private MTS routes (`api-mts.orbis.easytrader.ir`). These are not documented official APIs and must not be used by the live path.
-- The current visible UI probe already identifies EasyTrader buy/sell ticket controls without clicking final submit. Extend this visible-control path into a separately tested UI adapter; do not convert the private MTS gateway into the production execution channel.
+- `mofid/order_form_probe.py` identifies visible buy/sell ticket controls. `mofid/ui_order_execution.py` now selects the exact symbol, populates price/quantity and verifies the visible form, but deliberately does not click final submit. This is the first UI integration stage, not a live execution adapter yet.
 - Mofid's public Smart Order feature is a separate native feature: its published instructions say the customer must accept the “Algorithmic Trading (Smart Orders)” agreement, with order size between 50 million and 20 billion toman, at most one simultaneous buy and one sell per symbol, and support for TSE/Fara shares and listed funds. This feature is not the same thing as our custom ordinary-order UI automation. A low-capital pilot cannot meet its published minimum order value. Source: https://learning.emofid.com/how-to-place-a-smart-order-in-easytrader/
 - Mofid's learning page on transaction violations, published 20 May 2026, says algorithmic orders require permission and warns against repeated order creation/deletion/modification. Treat this as a conflicting/current public rule that must be reconciled with the owner's reported support guidance before live release. Source: https://learning.emofid.com/transaction-violations/
 - `mofid/order_form_probe.py` inspects buy/sell ticket controls without clicking final submit.
