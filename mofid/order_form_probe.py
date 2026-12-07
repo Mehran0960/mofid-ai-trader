@@ -38,8 +38,8 @@ class OrderFormProbeResult:
 
 
 OFFLINE_CONTROL_PATTERN = re.compile(
-    r"آفلاین|آف\\s*لاین|شرطی|خارج\\s+از\\s+(?:ساعت|جلسه)|"
-    r"اعتبار\\s+سفارش|تاریخ\\s+اعتبار|validity|expiry|pre.?market",
+    r"آفلاین|آف\s*لاین|شرطی|خارج\s+از\s+(?:ساعت|جلسه)|"
+    r"اعتبار\s+سفارش|تاریخ\s+اعتبار|validity|expiry|pre.?market",
     re.IGNORECASE,
 )
 
@@ -76,7 +76,7 @@ def inspect_visible_ticket_controls(page, side: str) -> list[dict[str, str]]:
             }).slice(0, 60).map(element => {
               const label = element.labels && element.labels.length
                 ? [...element.labels].map(node =>
-                    (node.innerText || node.textContent || "").replace(/\\\\s+/g," ").trim()
+                    (node.innerText || node.textContent || "").replace(/\\s+/g," ").trim()
                   ).join(" ").slice(0,80)
                 : "";
               return {
@@ -88,7 +88,7 @@ def inspect_visible_ticket_controls(page, side: str) -> list[dict[str, str]]:
                 aria_label: String(element.getAttribute("aria-label") || "").slice(0,80),
                 label_text: label,
                 button_text: String(element.innerText || element.textContent || "")
-                  .replace(/\\\\s+/g," ").trim().slice(0,80),
+                  .replace(/\\s+/g," ").trim().slice(0,80),
                 disabled: String(Boolean(element.disabled))
               };
             })"""
