@@ -23,6 +23,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 from .order_form_probe import get_catalogue_probe_symbol, get_top_market_symbol, probe_order_forms
+from .broker_market_feed import BrokerMarketFeedError, ingest_quote_batch
 from .market_sessions import classify_instrument, in_runner_window, market_state, runner_window
 from .live_opportunities import LiveOpportunityEngine
 from .market_data import (
@@ -38,7 +39,7 @@ from .smart_money import (
     market_watch_freshness,
     select_flow_universe,
 )
-from .market_routing import map_smart_money_observations
+from .market_routing import map_smart_money_observations, map_tsetmc_universe_to_broker
 from .account_snapshot import collect_portfolio_structure
 
 TEHRAN = ZoneInfo("Asia/Tehran")
@@ -251,6 +252,7 @@ def fetch_easytrader_quote_batch(
             return {"status": "QUOTES_SCHEMA_INVALID", "quote_rows": 0, "top_movers": [], "observations": []}
         names = {item["isin"]: item["name"] for item in symbols}
         classes = {item["isin"]: item.get("market_class", "instrument_specific") for item in symbols}
+        tsetmc_codes = {item["isin"]: item.get("tsetmc_ins_code") for item in symbols}
         movers = []
         observations = []
         traded_rows = 0
@@ -285,6 +287,7 @@ def fetch_easytrader_quote_batch(
                 "isin": isin,
                 "symbol": symbol_name,
                 "market_class": market_class,
+                "tsetmc_ins_code": tsetmc_codes.get(isin),
                 "last_price": last,
                 "close_price": close,
                 "traded_value_rial": traded_value,
@@ -494,7 +497,10 @@ def main() -> int:
     last_monitor_status = "NOT_STARTED"
     market_auth_state: dict = {}
     api_symbol_universe: list[dict] = []
-    api_symbol_cursor = 0
+    broker_quote_universe: list[dict] = []
+    broker_quote_cursor = 0
+    broker_quote_universe_updated_at = 0.0
+    pending_broker_quotes: dict[str, dict] = {}
     opportunity_engine = LiveOpportunityEngine()
     smart_money_tracker = SmartMoneyTracker(history_size=3, min_confirmations=2)
     capital_rotation_tracker = CapitalRotationTracker(history_size=3, min_confirmations=2)
@@ -666,6 +672,24 @@ MARKET_CLASSES_JSON=json.dumps({
                                     LIVE_ORDERS_ENABLED="false",
                                 )
                             else:
+                                if api_symbol_universe:
+                                    routed_universe = map_tsetmc_universe_to_broker(
+                                        smart_watch.get("rows", []),
+                                        api_symbol_universe,
+                                        limit=300,
+                                    )
+                                    if len(routed_universe) >= 50:
+                                        broker_quote_universe = routed_universe
+                                        broker_quote_cursor = 0
+                                        broker_quote_universe_updated_at = time.time()
+                                    emit(
+                                        "BROKER_QUOTE_UNIVERSE",
+                                        STATUS="READY" if len(broker_quote_universe) >= 50 else "INSUFFICIENT_EXACT_MAPPINGS",
+                                        MAPPED_SYMBOLS=len(routed_universe),
+                                        QUOTE_UNIVERSE=len(broker_quote_universe),
+                                        MAX_AGE_SECONDS=600,
+                                        MAPPING="UNIQUE_ACTIVE_EXACT_TICKER_AND_TSETMC_CODE",
+                                    )
                                 flow_universe = select_flow_universe(
                                     smart_watch.get("rows", []),
                                     now=local_now,
@@ -914,22 +938,29 @@ MARKET_CLASSES_JSON=json.dumps({
 
                             AUTH_TOKEN_PERSISTED="false",
                         )
-                    if api_symbol_universe:
+                    if (
+                        broker_quote_universe
+                        and time.time() - broker_quote_universe_updated_at <= 600
+                    ):
                         batch_size = 100
-                        batch = api_symbol_universe[api_symbol_cursor:api_symbol_cursor + batch_size]
+                        batch = broker_quote_universe[
+                            broker_quote_cursor:broker_quote_cursor + batch_size
+                        ]
                         if not batch:
-                            api_symbol_cursor = 0
-                            batch = api_symbol_universe[:batch_size]
+                            broker_quote_cursor = 0
+                            batch = broker_quote_universe[:batch_size]
                         quote_summary = fetch_easytrader_quote_batch(
                             context,
                             market_auth_state["bearer_token"],
                             batch,
                         )
                         sampled_at = time.time()
-                        opportunity_engine.observe(
-                            quote_summary.get("observations", []),
-                            observed_at=sampled_at,
-                        )
+                        observations = quote_summary.get("observations", [])
+                        opportunity_engine.observe(observations, observed_at=sampled_at)
+                        for observation in observations:
+                            isin = str(observation.get("isin") or "")
+                            if isin:
+                                pending_broker_quotes[isin] = observation
                         top_opportunities = opportunity_engine.rank(now=sampled_at, limit=10)
                         short_term_setups = sum(
                             1 for item in top_opportunities
@@ -938,9 +969,10 @@ MARKET_CLASSES_JSON=json.dumps({
                         emit(
                             "MOFID_READONLY_MARKET_SCAN",
                             POLL=polls + 1,
-                            BATCH_START=api_symbol_cursor,
+                            BATCH_START=broker_quote_cursor,
                             BATCH_SIZE=len(batch),
-                            SYMBOL_UNIVERSE=len(api_symbol_universe),
+                            SYMBOL_UNIVERSE=len(broker_quote_universe),
+                            FULL_BROKER_CATALOGUE=len(api_symbol_universe),
                             STATUS=quote_summary.get("status", "UNKNOWN"),
                             QUOTES=quote_summary.get("quote_rows", 0),
                             TRADED_SYMBOLS=quote_summary.get("traded_rows", 0),
@@ -953,10 +985,17 @@ MARKET_CLASSES_JSON=json.dumps({
                             TOP_MOVERS_JSON=json.dumps(quote_summary.get("top_movers", []), ensure_ascii=False, separators=(",", ":")),
                             SHORT_TERM_WATCH_COUNT=short_term_setups,
                             TOP_OPPORTUNITIES_JSON=json.dumps(top_opportunities, ensure_ascii=False, separators=(",", ":")),
+                            EVIDENCE="LIVE_HEURISTIC_NOT_BACKTEST_VALIDATED",
                         )
-                        api_symbol_cursor = (api_symbol_cursor + batch_size) % len(api_symbol_universe)
+                        broker_quote_cursor = (
+                            broker_quote_cursor + batch_size
+                        ) % len(broker_quote_universe)
                     elif not api_token_warning_emitted:
-                        emit("MOFID_READONLY_MARKET_SCAN_UNAVAILABLE", STATUS=symbol_status)
+                        reason = (
+                            "NO_EXACT_TSETMC_CROSSWALK"
+                            if api_symbol_universe else symbol_status
+                        )
+                        emit("MOFID_READONLY_MARKET_SCAN_UNAVAILABLE", STATUS=reason)
                         api_token_warning_emitted = True
                     new_surface = inspect_public_market_surface(page, public_market_paths)
                     if new_surface.get("public_market_network_paths"):
@@ -968,6 +1007,29 @@ MARKET_CLASSES_JSON=json.dumps({
                                 PATHS_JSON=json.dumps(market_surface["public_market_network_paths"], ensure_ascii=False),
                             )
                     polls += 1
+                    if polls % 3 == 0 and pending_broker_quotes:
+                        try:
+                            ingest_result = ingest_quote_batch(
+                                list(pending_broker_quotes.values()),
+                                captured_at_ms=int(time.time() * 1000),
+                                trade_date=int(local_now.strftime("%Y%m%d")),
+                            )
+                            emit(
+                                "BROKER_MARKET_DATA_INGEST",
+                                STATUS=ingest_result.get("status", "UNKNOWN"),
+                                STORED_QUOTES=ingest_result.get("stored_quotes", 0),
+                                LIVE_ORDERS_ENABLED="false",
+                                PRIVATE_ACCOUNT_DATA_SENT="false",
+                            )
+                            pending_broker_quotes.clear()
+                        except (BrokerMarketFeedError, ValueError):
+                            emit(
+                                "BROKER_MARKET_DATA_INGEST",
+                                STATUS="FAILED_OR_UNCERTAIN",
+                                PENDING_QUOTES=len(pending_broker_quotes),
+                                LIVE_ORDERS_ENABLED="false",
+                                PRIVATE_ACCOUNT_DATA_SENT="false",
+                            )
 
                     # Inspect order-ticket metadata independently of Cloudflare health.
                     # Prefer an active Mofid-catalogue symbol; use the public monitor
@@ -1024,6 +1086,30 @@ MARKET_CLASSES_JSON=json.dumps({
                     # The Cloudflare Cron owns data collection; this Runner
                     # only checks session health and never duplicates snapshots.
                     time.sleep(POLL_SECONDS)
+
+                if pending_broker_quotes:
+                    try:
+                        ingest_result = ingest_quote_batch(
+                            list(pending_broker_quotes.values()),
+                            captured_at_ms=int(time.time() * 1000),
+                            trade_date=int(now_tehran().strftime("%Y%m%d")),
+                        )
+                        emit(
+                            "BROKER_MARKET_DATA_INGEST_FINAL",
+                            STATUS=ingest_result.get("status", "UNKNOWN"),
+                            STORED_QUOTES=ingest_result.get("stored_quotes", 0),
+                            LIVE_ORDERS_ENABLED="false",
+                            PRIVATE_ACCOUNT_DATA_SENT="false",
+                        )
+                        pending_broker_quotes.clear()
+                    except (BrokerMarketFeedError, ValueError):
+                        emit(
+                            "BROKER_MARKET_DATA_INGEST_FINAL",
+                            STATUS="FAILED_OR_UNCERTAIN",
+                            PENDING_QUOTES=len(pending_broker_quotes),
+                            LIVE_ORDERS_ENABLED="false",
+                            PRIVATE_ACCOUNT_DATA_SENT="false",
+                        )
 
                 emit(
                     "SESSION_FINISHED",
