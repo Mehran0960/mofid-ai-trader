@@ -185,9 +185,12 @@ def evaluate_order(
     *,
     now: datetime | None = None,
     profile: RiskProfile = RiskProfile(),
+    channel: str = "online",
 ) -> OrderDecision:
     """Apply market, eligibility, cash, exposure, and loss gates to an order."""
     side = str(draft.side).upper()
+    if channel not in {"online", "offline"}:
+        return OrderDecision(False, "INVALID_ORDER_CHANNEL")
     if side not in {"BUY", "SELL"}:
         return OrderDecision(False, "INVALID_SIDE")
     if not draft.isin or not draft.symbol_name.strip():
@@ -197,7 +200,7 @@ def evaluate_order(
     schedule = _asset_schedule(draft.asset_class)
     if schedule is None:
         return OrderDecision(False, "ASSET_CLASS_NOT_ENABLED_FOR_CASH_TRADING")
-    if market_state(schedule, now) != "OPEN":
+    if channel == "online" and market_state(schedule, now) != "OPEN":
         return OrderDecision(False, "MARKET_SESSION_CLOSED")
     if draft.low_allowed_price <= 0 or draft.high_allowed_price < draft.low_allowed_price:
         return OrderDecision(False, "INVALID_PRICE_BAND")
