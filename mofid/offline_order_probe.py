@@ -154,6 +154,39 @@ def offline_order_ids(rows: Sequence[Mapping[str, Any]]) -> set[str]:
     }
 
 
+
+def read_active_offline_order_rows(
+    request_context: Any,
+    bearer_token: str,
+    *,
+    api_base: str = API_BASE,
+) -> list[dict[str, Any]]:
+    """Read the broker's active offline-order list for private reconciliation."""
+    if not isinstance(bearer_token, str) or len(bearer_token) < 64:
+        raise RuntimeError("OFFLINE_ORDER_AUTH_UNAVAILABLE")
+    response = request_context.get(
+        api_base.rstrip("/") + "/algo/api/offline/order/active",
+        headers={
+            "Authorization": "Bearer " + bearer_token,
+            "Accept": "application/json",
+            "Accept-Language": "fa",
+            "Origin": "https://d.easytrader.ir",
+            "Referer": "https://d.easytrader.ir/",
+        },
+        timeout=15_000,
+    )
+    if int(response.status) != 200:
+        raise RuntimeError("OFFLINE_ORDER_LIST_HTTP_" + str(response.status))
+    try:
+        payload = response.json()
+    except Exception as exc:
+        raise RuntimeError("OFFLINE_ORDER_LIST_INVALID_JSON") from exc
+    if not isinstance(payload, Mapping) or not isinstance(payload.get("orderItemDto"), list):
+        raise RuntimeError("OFFLINE_ORDER_LIST_SCHEMA_INVALID")
+    return extract_offline_order_rows(payload)
+
+
+
 def probe_offline_order_endpoints(
     request_context: Any,
     bearer_token: str,
