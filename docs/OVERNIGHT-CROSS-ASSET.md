@@ -71,7 +71,7 @@ The current Mofid order gateway remains session-gated and live-disabled. It must
 
 ## Current implementation boundary
 
-The repository now includes a scheduled `afterhours-flow-scan` workflow (13:15 Tehran, Saturday-Wednesday). On schedule or manual dispatch it reads the last market-watch turnover snapshot, retrieves full per-instrument ClientType history with conservative request pacing, and emits a JSON/Markdown report artifact. Push-triggered runs execute tests only; they do not fan out market-data requests.
+The repository now includes a scheduled `afterhours-flow-scan` workflow (18:15 Tehran, Saturday-Wednesday, after the regular fixed-income and gold sessions close). On schedule or manual dispatch it reads the last market-watch turnover snapshot, retrieves full per-instrument ClientType history with conservative request pacing, and emits a JSON/Markdown report artifact. Push-triggered runs execute tests only; they do not fan out market-data requests.
 
 This first scheduled collection is still a source-validation stage. The first live run from the GitHub-hosted runner has not yet completed, and community endpoint notes warn that TSETMC's CDN may be geo-restricted outside Iran. A green unit-test run proves parser/logic correctness, not public-source availability. Do not call the after-hours monitor operational until the report shows adequate history-request coverage across the asset classes.
 
