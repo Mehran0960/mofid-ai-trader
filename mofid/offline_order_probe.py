@@ -27,6 +27,7 @@ def summarise_order_response(path: str, status: int, payload: object) -> dict[st
         "list_counts": {},
         "row_field_names": [],
         "row_types": [],
+        "row_enum_values": {},
     }
     if status != 200:
         result["body_type"] = "unavailable"
@@ -58,6 +59,10 @@ def summarise_order_response(path: str, status: int, payload: object) -> dict[st
     }
     field_names: set[str] = set()
     row_types: set[str] = set()
+    enum_values: dict[str, set[str]] = {
+        "side": set(), "state": set(), "draftState": set(),
+        "descriptionCode": set(),
+    }
     for _, rows in list_fields:
         for row in rows[:10] if isinstance(rows, Sequence) else []:
             row_types.add(type(row).__name__[:40])
@@ -71,8 +76,16 @@ def summarise_order_response(path: str, status: int, payload: object) -> dict[st
                 for key in candidate.keys():
                     if isinstance(key, str) and key and len(key) <= 80:
                         field_names.add(key)
+                for key in enum_values:
+                    value = candidate.get(key)
+                    if isinstance(value, (str, int)) and str(value).strip():
+                        enum_values[key].add(str(value).strip()[:60])
     result["row_field_names"] = sorted(field_names)[:100]
     result["row_types"] = sorted(row_types)[:20]
+    result["row_enum_values"] = {
+        key: sorted(values)[:12]
+        for key, values in enum_values.items() if values
+    }
     return result
 
 
