@@ -43,15 +43,15 @@ jobs:
         run: python -m unittest discover -s tests -v
 
       - name: Scan historical real/legal flows after market close (read-only)
-        # Require a completed session: the Python freshness gate rejects a live feed.
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        # Python clock and freshness gates make push-triggered runs a safe no-op during market hours.
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
         env:
           TSETMC_HISTORY_DELAY_SECONDS: "0.75"
           PYTHONUNBUFFERED: "1"
         run: python -m mofid.afterhours_flow_scan
 
       - name: Publish after-hours flow report
-        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push')
         uses: actions/upload-artifact@v4
         with:
           name: mofid-afterhours-flow-scan
