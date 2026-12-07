@@ -362,6 +362,7 @@ def main() -> int:
                 # Open buy/sell draft tickets only; never click their final submit controls.
                 order_form_probe = probe_order_forms(page, symbol=probe_symbol)
                 # Open the discovered conditional-order UI route for read-only inspection.
+                # This page probe collects UI labels only and never calls order mutation controls.
                 conditional_page_probe = inspect_conditional_orders_page(page, app_url=APP_URL)
                 # Static GET-only scan of observed EasyTrader JavaScript resources.
                 offline_frontend_routes = scan_offline_frontend_routes(page, context.request)
