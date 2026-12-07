@@ -81,5 +81,24 @@ class UiOrderReconciliationTests(unittest.TestCase):
         self.assertEqual(result["status"],"ORDER_BOOK_UNCERTAIN")
         self.assertEqual(result["unknown_count"],1)
 
+    def test_zero_quantity_or_price_is_not_a_valid_order_row(self):
+        headers=["شماره سفارش","نماد","سمت","وضعیت","تعداد","قیمت"]
+        for qty,price in (("0","100"),("10","0")):
+            result=map_order_rows(
+                headers,[["X5","فولاد","خرید","فعال",qty,price]],
+                CATALOGUE,
+            )
+            self.assertEqual(result["status"],"ORDER_BOOK_UNCERTAIN")
+            self.assertEqual(result["unknown_count"],1)
+
+    def test_ambiguous_buy_and_sell_side_is_not_guessed(self):
+        headers=["شماره سفارش","نماد","سمت","وضعیت","تعداد","قیمت"]
+        result=map_order_rows(
+            headers,[["X6","فولاد","خرید / فروش","فعال","10","100"]],
+            CATALOGUE,
+        )
+        self.assertEqual(result["status"],"ORDER_BOOK_UNCERTAIN")
+        self.assertEqual(result["rows"][0]["side"],"UNKNOWN")
+
 if __name__ == "__main__":
     unittest.main()
