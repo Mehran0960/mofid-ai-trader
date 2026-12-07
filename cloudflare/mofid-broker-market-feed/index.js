@@ -111,8 +111,20 @@ function sanitizeQuote(row) {
   const spread = bid > 0 && ask > 0 && ask >= bid
     ? ((ask-bid) / ((ask+bid)/2))*100
     : null;
+  const eventDate = row.tsetmc_event_date == null ? null : finiteNonNegative(row.tsetmc_event_date);
+  const eventTime = row.tsetmc_event_time == null ? null : finiteNonNegative(row.tsetmc_event_time);
+  const eventAge = row.market_watch_age_seconds == null ? null : Number(row.market_watch_age_seconds);
+  if (eventAge !== null && (
+    !Number.isFinite(eventAge) || eventAge < -60 || eventAge > 240 ||
+    eventDate === null || eventTime === null ||
+    Math.trunc(eventDate) !== Number(row.tsetmc_event_date) ||
+    Math.trunc(eventTime) !== Number(row.tsetmc_event_time)
+  )) return null;
   return {
     isin, symbol, market_class, tsetmc_ins_code: code || null,
+    tsetmc_event_date: eventDate === null ? null : Math.trunc(eventDate),
+    tsetmc_event_time: eventTime === null ? null : Math.trunc(eventTime),
+    market_watch_age_seconds: eventAge === null ? null : Math.round(eventAge),
     last_price:last, close_price:close, traded_value_rial:value,
     traded_shares:shares, best_bid:bid, best_ask:ask,
     spread_pct:Number.isFinite(spread) ? spread : null
@@ -168,9 +180,10 @@ async function ingest(request, env) {
 
   const slot = Math.floor(capturedAt/60000)*60000;
   const statements = quotes.map(q => env.DB.prepare(
-    "INSERT INTO broker_market_snapshots (snapshot_slot_ms,captured_at_ms,trade_date,isin,symbol,tsetmc_ins_code,market_class,last_price,close_price,traded_value_rial,traded_shares,best_bid,best_ask,spread_pct) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(snapshot_slot_ms,isin) DO UPDATE SET captured_at_ms=excluded.captured_at_ms,trade_date=excluded.trade_date,symbol=excluded.symbol,tsetmc_ins_code=excluded.tsetmc_ins_code,market_class=excluded.market_class,last_price=excluded.last_price,close_price=excluded.close_price,traded_value_rial=excluded.traded_value_rial,traded_shares=excluded.traded_shares,best_bid=excluded.best_bid,best_ask=excluded.best_ask,spread_pct=excluded.spread_pct"
+    "INSERT INTO broker_market_snapshots (snapshot_slot_ms,captured_at_ms,trade_date,isin,symbol,tsetmc_ins_code,market_class,last_price,close_price,traded_value_rial,traded_shares,best_bid,best_ask,spread_pct,tsetmc_event_date,tsetmc_event_time,market_watch_age_seconds) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(snapshot_slot_ms,isin) DO UPDATE SET captured_at_ms=excluded.captured_at_ms,trade_date=excluded.trade_date,symbol=excluded.symbol,tsetmc_ins_code=excluded.tsetmc_ins_code,market_class=excluded.market_class,last_price=excluded.last_price,close_price=excluded.close_price,traded_value_rial=excluded.traded_value_rial,traded_shares=excluded.traded_shares,best_bid=excluded.best_bid,best_ask=excluded.best_ask,spread_pct=excluded.spread_pct,tsetmc_event_date=excluded.tsetmc_event_date,tsetmc_event_time=excluded.tsetmc_event_time,market_watch_age_seconds=excluded.market_watch_age_seconds"
   ).bind(slot,capturedAt,tradeDate,q.isin,q.symbol,q.tsetmc_ins_code,q.market_class,
-    q.last_price,q.close_price,q.traded_value_rial,q.traded_shares,q.best_bid,q.best_ask,q.spread_pct));
+    q.last_price,q.close_price,q.traded_value_rial,q.traded_shares,q.best_bid,q.best_ask,q.spread_pct,
+    q.tsetmc_event_date,q.tsetmc_event_time,q.market_watch_age_seconds));
   for (let offset=0;offset<statements.length;offset+=50) {
     await env.DB.batch(statements.slice(offset,offset+50));
   }
@@ -207,7 +220,7 @@ export default {
       const freshness = Math.max(60,Math.min(1800,Number(url.searchParams.get("freshness_seconds"))||900));
       const cutoff = Date.now()-freshness*1000;
       const rows = await env.DB.prepare(
-        "SELECT b.snapshot_slot_ms,b.captured_at_ms,b.trade_date,b.isin,b.symbol,b.tsetmc_ins_code,b.market_class,b.last_price,b.close_price,b.traded_value_rial,b.traded_shares,b.best_bid,b.best_ask,b.spread_pct FROM broker_market_snapshots b JOIN (SELECT isin,MAX(captured_at_ms) AS latest_ms FROM broker_market_snapshots WHERE captured_at_ms>=? GROUP BY isin) x ON x.isin=b.isin AND x.latest_ms=b.captured_at_ms ORDER BY b.traded_value_rial DESC LIMIT ?"
+        "SELECT b.snapshot_slot_ms,b.captured_at_ms,b.trade_date,b.isin,b.symbol,b.tsetmc_ins_code,b.market_class,b.last_price,b.close_price,b.traded_value_rial,b.traded_shares,b.best_bid,b.best_ask,b.spread_pct,b.tsetmc_event_date,b.tsetmc_event_time,b.market_watch_age_seconds FROM broker_market_snapshots b JOIN (SELECT isin,MAX(captured_at_ms) AS latest_ms FROM broker_market_snapshots WHERE captured_at_ms>=? GROUP BY isin) x ON x.isin=b.isin AND x.latest_ms=b.captured_at_ms ORDER BY b.traded_value_rial DESC LIMIT ?"
       ).bind(cutoff,limit).all();
       return json({rows:rows.results||[],freshness_seconds:freshness,live_orders_enabled:false});
     }
