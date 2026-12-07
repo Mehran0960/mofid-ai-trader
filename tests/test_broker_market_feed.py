@@ -134,5 +134,19 @@ class BrokerMarketFeedTests(unittest.TestCase):
         self.assertEqual(result["rows"][0]["broker_isin"], "IRO1TEST0001")
         self.assertEqual(result["purpose"], "HISTORICAL_UNIVERSE_DISCOVERY_ONLY")
 
+    def test_payload_rejects_zero_turnover_or_volume(self):
+        with self.assertRaises(ValueError):
+            build_quote_payload(
+                [quote(traded_value_rial=0)],
+                captured_at_ms=1790000000000,
+                trade_date=20261207,
+            )
+        with self.assertRaises(ValueError):
+            build_quote_payload(
+                [quote(traded_shares=0)],
+                captured_at_ms=1790000000000,
+                trade_date=20261207,
+            )
+
 if __name__ == "__main__":
     unittest.main()
