@@ -167,5 +167,20 @@ class OrderExecutionTests(unittest.TestCase):
         self.assertFalse(dry["broker_order_verified"])
 
 
+    def test_offline_order_risk_gate_allows_after_hours_but_online_does_not(self):
+        after_hours = datetime(2026, 12, 6, 2, 0, 0, tzinfo=TZ)
+        online = evaluate_order(draft(), portfolio(), now=after_hours)
+        offline = evaluate_order(draft(), portfolio(), now=after_hours, channel="offline")
+        self.assertFalse(online.allowed)
+        self.assertEqual(online.reason, "MARKET_SESSION_CLOSED")
+        self.assertTrue(offline.allowed)
+        self.assertEqual(offline.reason, "BUY_RISK_GATES_PASSED")
+
+    def test_unknown_order_channel_is_rejected(self):
+        result = evaluate_order(draft(), portfolio(), now=NOW, channel="automatic")
+        self.assertFalse(result.allowed)
+        self.assertEqual(result.reason, "INVALID_ORDER_CHANNEL")
+
+
 if __name__ == "__main__":
     unittest.main()
