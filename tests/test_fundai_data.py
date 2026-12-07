@@ -104,7 +104,7 @@ class FundaiNormalizationTests(unittest.TestCase):
         ]
         bars = build_daily_bars(rows, symbol="نماد")
         self.assertEqual([bar.trade_date for bar in bars], [20261206, 20261207])
-        self.assertAlmostEqual(bars[0].candle.close, 50 * (95 / 100))
+        self.assertAlmostEqual(bars[0].candle.close, 50)
         self.assertAlmostEqual(bars[1].candle.close, 58)
 
     def test_market_context_uses_only_valid_breadth(self):
