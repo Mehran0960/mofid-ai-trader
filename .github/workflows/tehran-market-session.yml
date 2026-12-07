@@ -23,16 +23,27 @@ on:
       - "mofid/market_routing.py"
       - "tests/test_market_routing.py"
       - "mofid/order_execution.py"
+      - "mofid/broker_market_feed.py"
+      - "mofid/market_routing.py"
       - "tests/test_order_execution.py"
+      - "tests/test_market_routing.py"
+      - "tests/test_broker_market_feed.py"
       - "mofid/market_data.py"
       - "tests/test_smart_money.py"
       - "tests/test_market_data_sources.py"
       - "tests/test_market_sessions.py"
       - "mofid/order_form_probe.py"
+      - "mofid/ui_order_execution.py"
+      - "mofid/ui_order_reconciliation.py"
+      - "mofid/broker_market_feed.py"
       - "mofid/paper_portfolio.py"
+      - "tests/test_ui_order_execution.py"
+      - "tests/test_ui_order_reconciliation.py"
+      - "tests/test_broker_market_feed.py"
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: mofid-tehran-market-session

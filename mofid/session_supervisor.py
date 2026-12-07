@@ -23,6 +23,8 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 from .order_form_probe import get_catalogue_probe_symbol, get_top_market_symbol, probe_order_forms
+from .ui_order_reconciliation import OrderBookInspectionError, inspect_visible_order_book
+from .broker_market_feed import BrokerMarketFeedError, ingest_quote_batch
 from .market_sessions import classify_instrument, in_runner_window, market_state, runner_window
 from .live_opportunities import LiveOpportunityEngine
 from .market_data import (
@@ -38,7 +40,11 @@ from .smart_money import (
     market_watch_freshness,
     select_flow_universe,
 )
-from .market_routing import map_smart_money_observations
+from .market_routing import (
+    map_smart_money_observations,
+    map_tsetmc_universe_to_broker,
+    select_broker_native_quote_universe,
+)
 from .account_snapshot import collect_portfolio_structure
 
 TEHRAN = ZoneInfo("Asia/Tehran")
@@ -251,6 +257,10 @@ def fetch_easytrader_quote_batch(
             return {"status": "QUOTES_SCHEMA_INVALID", "quote_rows": 0, "top_movers": [], "observations": []}
         names = {item["isin"]: item["name"] for item in symbols}
         classes = {item["isin"]: item.get("market_class", "instrument_specific") for item in symbols}
+        tsetmc_codes = {item["isin"]: item.get("tsetmc_ins_code") for item in symbols}
+        tsetmc_dates = {item["isin"]: item.get("tsetmc_event_date") for item in symbols}
+        tsetmc_times = {item["isin"]: item.get("tsetmc_event_time") for item in symbols}
+        market_watch_ages = {item["isin"]: item.get("market_watch_age_seconds") for item in symbols}
         movers = []
         observations = []
         traded_rows = 0
@@ -266,7 +276,9 @@ def fetch_easytrader_quote_batch(
                 continue
             change_pct = (last / close - 1.0) * 100.0
             isin = str(row.get("symbolIsin") or "")
-            symbol_name = names.get(isin, "UNKNOWN")
+            if isin not in names:
+                continue
+            symbol_name = names[isin]
             market_class = classes.get(isin, "instrument_specific")
             best_bid = float(row.get("bestBuyPrice") or row.get("bestBidPrice") or 0)
             best_ask = float(row.get("bestSellPrice") or row.get("bestAskPrice") or 0)
@@ -275,6 +287,8 @@ def fetch_easytrader_quote_batch(
                 or row.get("totalTradeVolume")
                 or 0
             )
+            if traded_value <= 0 or traded_shares <= 0:
+                continue
             movers.append({
                 "symbol": symbol_name,
                 "market_class": market_class,
@@ -285,6 +299,10 @@ def fetch_easytrader_quote_batch(
                 "isin": isin,
                 "symbol": symbol_name,
                 "market_class": market_class,
+                "tsetmc_ins_code": tsetmc_codes.get(isin),
+                "tsetmc_event_date": tsetmc_dates.get(isin),
+                "tsetmc_event_time": tsetmc_times.get(isin),
+                "market_watch_age_seconds": market_watch_ages.get(isin),
                 "last_price": last,
                 "close_price": close,
                 "traded_value_rial": traded_value,
@@ -494,8 +512,11 @@ def main() -> int:
     last_monitor_status = "NOT_STARTED"
     market_auth_state: dict = {}
     api_symbol_universe: list[dict] = []
-    api_symbol_cursor = 0
-    opportunity_engine = LiveOpportunityEngine()
+    broker_quote_universe: list[dict] = []
+    broker_quote_cursor = 0
+    broker_quote_universe_updated_at = 0.0
+    broker_quote_universe_source = "NONE"
+    opportunity_engine = LiveOpportunityEngine(max_quote_age_seconds=240)
     smart_money_tracker = SmartMoneyTracker(history_size=3, min_confirmations=2)
     capital_rotation_tracker = CapitalRotationTracker(history_size=3, min_confirmations=2)
     last_smart_money_status = "NOT_STARTED"
@@ -542,6 +563,20 @@ def main() -> int:
                 bearer_token = market_auth_state.get("bearer_token")
                 if bearer_token:
                     api_symbol_universe, symbol_status = load_easytrader_symbol_universe(context, bearer_token)
+                    if api_symbol_universe:
+                        broker_quote_universe = select_broker_native_quote_universe(
+                            api_symbol_universe, limit=300
+                        )
+                        broker_quote_cursor = 0
+                        broker_quote_universe_updated_at = time.time()
+                        broker_quote_universe_source = "MOFID_NATIVE_CATALOGUE"
+                        emit(
+                            "BROKER_NATIVE_QUOTE_UNIVERSE",
+                            STATUS="READY" if len(broker_quote_universe) >= 50 else "INSUFFICIENT_ACTIVE_SYMBOLS",
+                            SYMBOLS=len(broker_quote_universe),
+                            SOURCE="MOFID_CATALOGUE_NO_TSETMC_CROSSWALK",
+                            LIVE_ORDERS_ENABLED="false",
+                        )
                     emit(
                         "BROKER_READONLY_SYMBOL_CATALOGUE",
                         STATUS=symbol_status,
@@ -574,6 +609,54 @@ MARKET_CLASSES_JSON=json.dumps({
                         portfolio_summary["home_surface_restore"] = False
                     else:
                         portfolio_summary["home_surface_restore"] = True
+
+                    # Inspect the visible order-book UI once per session. This
+                    # is strictly read-only; only aggregate diagnostics are logged.
+                    order_book_ui_result = None
+                    if api_symbol_universe and portfolio_summary.get("home_surface_restore"):
+                        try:
+                            order_book_ui_result = inspect_visible_order_book(
+                                page,
+                                api_symbol_universe,
+                            )
+                            emit(
+                                "ORDER_BOOK_UI_PROBE",
+                                STATUS=order_book_ui_result.get("status", "UNKNOWN"),
+                                ORDER_ROWS=order_book_ui_result.get("open_count", 0)
+                                + order_book_ui_result.get("terminal_count", 0)
+                                + order_book_ui_result.get("unknown_count", 0),
+                                OPEN_ORDERS=order_book_ui_result.get("open_count", 0),
+                                TERMINAL_ORDERS=order_book_ui_result.get("terminal_count", 0),
+                                UNKNOWN_ROWS=order_book_ui_result.get("unknown_count", 0),
+                                ORDER_VALUES_LOGGED="false",
+                                FINAL_SUBMIT_CLICKED="false",
+                                MODIFY_OR_CANCEL_CLICKED="false",
+                            )
+                        except OrderBookInspectionError as exc:
+                            emit(
+                                "ORDER_BOOK_UI_PROBE",
+                                STATUS=str(exc)[:80] or "UNVERIFIED",
+                                ORDER_VALUES_LOGGED="false",
+                                FINAL_SUBMIT_CLICKED="false",
+                                MODIFY_OR_CANCEL_CLICKED="false",
+                            )
+                        except Exception as exc:
+                            emit(
+                                "ORDER_BOOK_UI_PROBE",
+                                STATUS="UI_" + type(exc).__name__,
+                                ORDER_VALUES_LOGGED="false",
+                                FINAL_SUBMIT_CLICKED="false",
+                                MODIFY_OR_CANCEL_CLICKED="false",
+                            )
+                        finally:
+                            try:
+                                page.goto(APP_URL, wait_until="domcontentloaded", timeout=15_000)
+                                page.locator(SUCCESS_SELECTOR).first.wait_for(state="visible", timeout=10_000)
+                                page.locator(CLOCK_SELECTOR).first.wait_for(state="visible", timeout=5_000)
+                            except Exception:
+                                emit("ORDER_BOOK_UI_HOME_RESTORE", STATUS="FAILED")
+                            else:
+                                emit("ORDER_BOOK_UI_HOME_RESTORE", STATUS="OK")
 
                     private_account_state = fetch_private_account_state(context, bearer_token)
                     emit(
@@ -666,6 +749,38 @@ MARKET_CLASSES_JSON=json.dumps({
                                     LIVE_ORDERS_ENABLED="false",
                                 )
                             else:
+                                if api_symbol_universe:
+                                    routed_universe = map_tsetmc_universe_to_broker(
+                                        smart_watch.get("rows", []),
+                                        api_symbol_universe,
+                                        limit=300,
+                                        now=local_now,
+                                        max_age_seconds=240,
+                                    )
+                                    if len(routed_universe) >= 50:
+                                        broker_quote_universe = routed_universe
+                                        broker_quote_cursor = 0
+                                        broker_quote_universe_updated_at = time.time()
+                                        broker_quote_universe_source = "TSETMC_EXACT_CROSSWALK"
+                                    emit(
+                                        "BROKER_QUOTE_UNIVERSE",
+                                        STATUS=(
+                                            "READY_TSETMC_CROSSWALK"
+                                            if broker_quote_universe_source == "TSETMC_EXACT_CROSSWALK"
+                                            else "READY_NATIVE_FALLBACK"
+                                            if len(broker_quote_universe) >= 50
+                                            else "INSUFFICIENT_ACTIVE_SYMBOLS"
+                                        ),
+                                        MAPPED_SYMBOLS=len(routed_universe),
+                                        QUOTE_UNIVERSE=len(broker_quote_universe),
+                                        QUOTE_SOURCE=broker_quote_universe_source,
+                                        MAX_AGE_SECONDS=600,
+                                        MAPPING=(
+                                            "UNIQUE_ACTIVE_EXACT_TICKER_AND_TSETMC_CODE"
+                                            if broker_quote_universe_source == "TSETMC_EXACT_CROSSWALK"
+                                            else "MOFID_ISIN_ONLY_NO_TSETMC_JOIN"
+                                        ),
+                                    )
                                 flow_universe = select_flow_universe(
                                     smart_watch.get("rows", []),
                                     now=local_now,
@@ -914,22 +1029,87 @@ MARKET_CLASSES_JSON=json.dumps({
 
                             AUTH_TOKEN_PERSISTED="false",
                         )
-                    if api_symbol_universe:
+                    if (
+                        api_symbol_universe
+                        and (
+                            not broker_quote_universe
+                            or time.time() - broker_quote_universe_updated_at > 600
+                        )
+                    ):
+                        native_universe = select_broker_native_quote_universe(
+                            api_symbol_universe, limit=300
+                        )
+                        if len(native_universe) >= 50:
+                            broker_quote_universe = native_universe
+                            broker_quote_cursor = 0
+                            broker_quote_universe_updated_at = time.time()
+                            broker_quote_universe_source = "MOFID_NATIVE_CATALOGUE"
+                            emit(
+                                "BROKER_NATIVE_QUOTE_UNIVERSE",
+                                STATUS="REFRESHED",
+                                SYMBOLS=len(broker_quote_universe),
+                                SOURCE="MOFID_CATALOGUE_NO_TSETMC_CROSSWALK",
+                                LIVE_ORDERS_ENABLED="false",
+                            )
+                    if (
+                        broker_quote_universe
+                        and time.time() - broker_quote_universe_updated_at <= 600
+                    ):
                         batch_size = 100
-                        batch = api_symbol_universe[api_symbol_cursor:api_symbol_cursor + batch_size]
+                        batch = broker_quote_universe[
+                            broker_quote_cursor:broker_quote_cursor + batch_size
+                        ]
                         if not batch:
-                            api_symbol_cursor = 0
-                            batch = api_symbol_universe[:batch_size]
+                            broker_quote_cursor = 0
+                            batch = broker_quote_universe[:batch_size]
                         quote_summary = fetch_easytrader_quote_batch(
                             context,
                             market_auth_state["bearer_token"],
                             batch,
                         )
                         sampled_at = time.time()
-                        opportunity_engine.observe(
-                            quote_summary.get("observations", []),
-                            observed_at=sampled_at,
-                        )
+                        observations = quote_summary.get("observations", [])
+                        fresh_observations = []
+                        signal_observations = []
+                        native_quote_count = 0
+                        source_delay = max(0.0, sampled_at - broker_quote_universe_updated_at)
+                        for observation in observations:
+                            observation = dict(observation)
+                            if observation.get("tsetmc_ins_code"):
+                                raw_age = observation.get("market_watch_age_seconds")
+                                try:
+                                    effective_age = float(raw_age) + source_delay
+                                except (TypeError, ValueError, OverflowError):
+                                    continue
+                                if not -60 <= effective_age <= 240:
+                                    continue
+                                observation["market_watch_age_seconds"] = round(effective_age)
+                                signal_observations.append(observation)
+                            else:
+                                # Broker-sampled quotes are stored with capture time only.
+                                # They are not promoted to TSETMC flow/strategy evidence.
+                                observation["tsetmc_event_date"] = None
+                                observation["tsetmc_event_time"] = None
+                                observation["market_watch_age_seconds"] = None
+                                native_quote_count += 1
+                            fresh_observations.append(observation)
+                        if signal_observations:
+                            opportunity_engine.observe(signal_observations, observed_at=sampled_at)
+                        if fresh_observations:
+                            try:
+                                ingest_result = ingest_quote_batch(
+                                    fresh_observations,
+                                    captured_at_ms=int(sampled_at * 1000),
+                                    trade_date=int(local_now.strftime("%Y%m%d")),
+                                )
+                                ingest_status = ingest_result.get("status", "UNKNOWN")
+                                stored_quotes = ingest_result.get("stored_quotes", 0)
+                            except (BrokerMarketFeedError, ValueError):
+                                ingest_status = "FAILED_OR_UNCERTAIN"
+                                stored_quotes = 0
+                        else:
+                            ingest_status = "NO_FRESH_QUOTES"
+                            stored_quotes = 0
                         top_opportunities = opportunity_engine.rank(now=sampled_at, limit=10)
                         short_term_setups = sum(
                             1 for item in top_opportunities
@@ -938,11 +1118,18 @@ MARKET_CLASSES_JSON=json.dumps({
                         emit(
                             "MOFID_READONLY_MARKET_SCAN",
                             POLL=polls + 1,
-                            BATCH_START=api_symbol_cursor,
+                            BATCH_START=broker_quote_cursor,
                             BATCH_SIZE=len(batch),
-                            SYMBOL_UNIVERSE=len(api_symbol_universe),
+                            SYMBOL_UNIVERSE=len(broker_quote_universe),
+                            FULL_BROKER_CATALOGUE=len(api_symbol_universe),
                             STATUS=quote_summary.get("status", "UNKNOWN"),
                             QUOTES=quote_summary.get("quote_rows", 0),
+                            FRESH_QUOTES=len(fresh_observations),
+                            TSETMC_SIGNAL_QUOTES=len(signal_observations),
+                            MOFID_NATIVE_QUOTES=native_quote_count,
+                            QUOTE_UNIVERSE_SOURCE=broker_quote_universe_source,
+                            INGEST_STATUS=ingest_status,
+                            INGESTED_QUOTES=stored_quotes,
                             TRADED_SYMBOLS=quote_summary.get("traded_rows", 0),
                             POSITIVE_MOVERS=quote_summary.get("positive_movers", 0),
                             MARKET_WINDOW=window_name,
@@ -953,10 +1140,17 @@ MARKET_CLASSES_JSON=json.dumps({
                             TOP_MOVERS_JSON=json.dumps(quote_summary.get("top_movers", []), ensure_ascii=False, separators=(",", ":")),
                             SHORT_TERM_WATCH_COUNT=short_term_setups,
                             TOP_OPPORTUNITIES_JSON=json.dumps(top_opportunities, ensure_ascii=False, separators=(",", ":")),
+                            EVIDENCE="LIVE_HEURISTIC_NOT_BACKTEST_VALIDATED",
                         )
-                        api_symbol_cursor = (api_symbol_cursor + batch_size) % len(api_symbol_universe)
+                        broker_quote_cursor = (
+                            broker_quote_cursor + batch_size
+                        ) % len(broker_quote_universe)
                     elif not api_token_warning_emitted:
-                        emit("MOFID_READONLY_MARKET_SCAN_UNAVAILABLE", STATUS=symbol_status)
+                        reason = (
+                            "NO_EXACT_TSETMC_CROSSWALK"
+                            if api_symbol_universe else symbol_status
+                        )
+                        emit("MOFID_READONLY_MARKET_SCAN_UNAVAILABLE", STATUS=reason)
                         api_token_warning_emitted = True
                     new_surface = inspect_public_market_surface(page, public_market_paths)
                     if new_surface.get("public_market_network_paths"):
@@ -968,7 +1162,6 @@ MARKET_CLASSES_JSON=json.dumps({
                                 PATHS_JSON=json.dumps(market_surface["public_market_network_paths"], ensure_ascii=False),
                             )
                     polls += 1
-
                     # Inspect order-ticket metadata independently of Cloudflare health.
                     # Prefer an active Mofid-catalogue symbol; use the public monitor
                     # only as a fallback. The probe never clicks the final submit control.

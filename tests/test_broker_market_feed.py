@@ -1,0 +1,181 @@
+import json
+import unittest
+from unittest.mock import patch
+
+from mofid.broker_market_feed import (
+    BrokerMarketFeedError,
+    build_quote_payload,
+    fetch_broker_universe,
+    ingest_quote_batch,
+    request_github_oidc_token,
+)
+
+
+def quote(**overrides):
+    row = {
+        "isin": "IRO1TEST0001",
+        "symbol": "نمونه",
+        "market_class": "equity",
+        "tsetmc_ins_code": "123456",
+        "tsetmc_event_date": 20261207,
+        "tsetmc_event_time": 95930,
+        "market_watch_age_seconds": 30,
+        "last_price": 10500,
+        "close_price": 10000,
+        "traded_value_rial": 5000000000,
+        "traded_shares": 500000,
+        "best_buy_price": 10400,
+        "best_sell_price": 10600,
+        "ignored_private_field": "must-not-be-sent",
+    }
+    row.update(overrides)
+    return row
+
+
+class Response:
+    def __init__(self, value, status=200):
+        self.payload = value
+        self.status = status
+
+    def read(self, size=-1):
+        return json.dumps(self.payload).encode("utf-8")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class BrokerMarketFeedTests(unittest.TestCase):
+    def test_payload_is_strict_allowlist_and_contains_no_private_values(self):
+        payload = build_quote_payload([quote()], captured_at_ms=1790000000000, trade_date=20261207)
+        self.assertEqual(payload["schema_version"], 1)
+        self.assertEqual(len(payload["quotes"]), 1)
+        self.assertNotIn("ignored_private_field", payload["quotes"][0])
+
+    def test_rejects_duplicate_isins_bad_code_and_stale_identity(self):
+        with self.assertRaises(ValueError):
+            build_quote_payload([quote(), quote()], captured_at_ms=1790000000000, trade_date=20261207)
+        with self.assertRaises(ValueError):
+            build_quote_payload([quote(tsetmc_ins_code="wrong")], captured_at_ms=1790000000000, trade_date=20261207)
+        with self.assertRaises(ValueError):
+            build_quote_payload([quote(last_price=0)], captured_at_ms=1790000000000, trade_date=20261207)
+
+    def test_native_broker_quote_can_be_stored_without_tsetmc_identity(self):
+        payload = build_quote_payload(
+            [quote(
+                tsetmc_ins_code=None,
+                tsetmc_event_date=None,
+                tsetmc_event_time=None,
+                market_watch_age_seconds=None,
+            )],
+            captured_at_ms=1790000000000,
+            trade_date=20261207,
+        )
+        row = payload["quotes"][0]
+        self.assertIsNone(row["tsetmc_ins_code"])
+        self.assertIsNone(row["tsetmc_event_date"])
+        self.assertIsNone(row["market_watch_age_seconds"])
+
+    def test_unmapped_broker_quote_cannot_claim_tsetmc_event_metadata(self):
+        with self.assertRaises(ValueError):
+            build_quote_payload(
+                [quote(
+                    tsetmc_ins_code=None,
+                    tsetmc_event_date=None,
+                    tsetmc_event_time=95930,
+                    market_watch_age_seconds=30,
+                )],
+                captured_at_ms=1790000000000,
+                trade_date=20261207,
+            )
+
+    def test_requires_github_oidc_environment(self):
+        with self.assertRaises(BrokerMarketFeedError):
+            request_github_oidc_token(environ={})
+
+    def test_oidc_url_gets_required_audience(self):
+        seen = {}
+        def opener(request, timeout):
+            seen["url"] = request.full_url
+            return Response({"value": "x" * 200})
+        token = request_github_oidc_token(
+            environ={
+                "ACTIONS_ID_TOKEN_REQUEST_URL": "https://token.actions.test/?other=1",
+                "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "actions-secret"
+            },
+            opener=opener,
+        )
+        self.assertEqual(len(token), 200)
+        self.assertIn("audience=mofid-broker-market-feed", seen["url"])
+        self.assertIn("other=1", seen["url"])
+
+    def test_ingest_uses_fresh_oidc_token_and_checks_stored_count(self):
+        calls = []
+        def opener(request, timeout):
+            calls.append(request)
+            if request.get_method() == "GET":
+                return Response({"value":"x" * 200})
+            body = json.loads(request.data.decode("utf-8"))
+            self.assertNotIn("ignored_private_field", request.data.decode("utf-8"))
+            self.assertEqual(body["quotes"][0]["isin"], "IRO1TEST0001")
+            return Response({"accepted":True,"stored_quotes":1})
+        result = ingest_quote_batch(
+            [quote()],
+            captured_at_ms=1790000000000,
+            trade_date=20261207,
+            environ={
+                "ACTIONS_ID_TOKEN_REQUEST_URL":"https://token.actions.test/",
+                "ACTIONS_ID_TOKEN_REQUEST_TOKEN":"actions-secret"
+            },
+            opener=opener,
+        )
+        self.assertEqual(result, {"status":"STORED","stored_quotes":1})
+        self.assertEqual([item.get_method() for item in calls], ["GET","POST"])
+        self.assertTrue(calls[1].get_header("Authorization").startswith("Bearer "))
+
+
+    def test_fetch_broker_universe_returns_exact_session_instrument_ids(self):
+        def opener(request, timeout):
+            self.assertIn("trade_date=20261207", request.full_url)
+            return Response({
+                "rows": [
+                    {
+                        "isin":"IRO1TEST0001","symbol":"نمونه",
+                        "tsetmc_ins_code":"123456","trade_date":20261207,
+                        "tsetmc_event_date":20261207,"tsetmc_event_time":95930,
+                        "market_watch_age_seconds":30,
+                        "traded_value_rial":1000,"traded_shares":50,
+                        "last_price":1200,"market_class":"equity"
+                    },
+                    {
+                        "isin":"IRO1OTHER0002","symbol":"بدون کد",
+                        "tsetmc_ins_code":None,"trade_date":20261207,
+                        "traded_value_rial":1000,"traded_shares":50,
+                        "last_price":1200
+                    }
+                ]
+            })
+        result = fetch_broker_universe(20261207, opener=opener)
+        self.assertEqual(result["row_count"], 1)
+        self.assertEqual(result["rows"][0]["ins_code"], "123456")
+        self.assertEqual(result["rows"][0]["broker_isin"], "IRO1TEST0001")
+        self.assertEqual(result["purpose"], "HISTORICAL_UNIVERSE_DISCOVERY_ONLY")
+
+    def test_payload_rejects_zero_turnover_or_volume(self):
+        with self.assertRaises(ValueError):
+            build_quote_payload(
+                [quote(traded_value_rial=0)],
+                captured_at_ms=1790000000000,
+                trade_date=20261207,
+            )
+        with self.assertRaises(ValueError):
+            build_quote_payload(
+                [quote(traded_shares=0)],
+                captured_at_ms=1790000000000,
+                trade_date=20261207,
+            )
+
+if __name__ == "__main__":
+    unittest.main()

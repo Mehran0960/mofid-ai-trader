@@ -1,0 +1,284 @@
+"""Authenticated, public-market-only ingestion for Mofid quote batches.
+
+GitHub Actions exchanges a short-lived OIDC token for permission to append
+sanitized exchange quotes to a Cloudflare D1 feed. No credentials, balances,
+holdings, orders or browser tokens are sent to this service.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime
+from typing import Callable, Mapping, Sequence
+
+INGEST_URL = "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev/ingest"
+BROKER_FEED_BASE_URL = "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
+OIDC_AUDIENCE = "mofid-broker-market-feed"
+MAX_QUOTES_PER_BATCH = 500
+
+
+class BrokerMarketFeedError(RuntimeError):
+    """The quote batch could not be uploaded with certainty."""
+
+
+def build_quote_payload(
+    quotes: Sequence[Mapping[str, object]],
+    *,
+    captured_at_ms: int,
+    trade_date: int,
+) -> dict:
+    """Return a strictly allowlisted, validated public market-data payload."""
+    if not isinstance(quotes, Sequence) or isinstance(quotes, (str, bytes)):
+        raise ValueError("quotes must be a sequence")
+    if not 1 <= len(quotes) <= MAX_QUOTES_PER_BATCH:
+        raise ValueError("quote batch size outside allowed bounds")
+    if isinstance(captured_at_ms, bool) or int(captured_at_ms) <= 0:
+        raise ValueError("captured_at_ms must be positive")
+    if isinstance(trade_date, bool) or not re.fullmatch(r"[0-9]{8}", str(trade_date)):
+        raise ValueError("trade_date must be YYYYMMDD")
+
+    cleaned: list[dict] = []
+    seen: set[str] = set()
+    for source in quotes:
+        if not isinstance(source, Mapping):
+            raise ValueError("quote row must be a mapping")
+        isin = str(source.get("isin") or "").strip()[:40]
+        symbol = str(source.get("symbol") or "").strip()[:80]
+        market_class = str(source.get("market_class") or "instrument_specific").strip()[:40]
+        code = str(source.get("tsetmc_ins_code") or "").strip()
+        if not isin or not symbol or isin in seen:
+            raise ValueError("missing or duplicate quote identity")
+        if code and not re.fullmatch(r"[0-9]{5,24}", code):
+            raise ValueError("invalid TSETMC code")
+        def number(name: str, *, optional: bool = False) -> float | None:
+            value = source.get(name)
+            if value is None and optional:
+                return None
+            try:
+                result = float(value)
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError("invalid numeric field") from None
+            if result < 0:
+                raise ValueError("negative numeric field")
+            return result
+        last = number("last_price")
+        close = number("close_price")
+        traded_value = number("traded_value_rial")
+        traded_shares = number("traded_shares")
+        if not last or not close:
+            raise ValueError("last and close prices must be positive")
+        if not traded_value or not traded_shares:
+            raise ValueError("quote row has no current-session turnover or volume")
+        bid = number("best_buy_price", optional=True)
+        ask = number("best_sell_price", optional=True)
+        event_date = source.get("tsetmc_event_date")
+        event_time = source.get("tsetmc_event_time")
+        event_age = source.get("market_watch_age_seconds")
+        if code and event_age is None:
+            raise ValueError("mapped broker quote is missing TSETMC freshness metadata")
+        if event_age is not None:
+            try:
+                event_date = int(event_date)
+                event_time = int(event_time)
+                event_age = float(event_age)
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError("invalid TSETMC event metadata") from None
+            if event_date != int(trade_date) or not 1 <= event_time <= 235959:
+                raise ValueError("TSETMC event metadata does not match trade session")
+            if not -60 <= event_age <= 240:
+                raise ValueError("TSETMC market-watch row is stale")
+        else:
+            event_date = None
+            event_time = None
+        cleaned.append({
+            "isin": isin,
+            "symbol": symbol,
+            "market_class": market_class,
+            "tsetmc_ins_code": code or None,
+            "tsetmc_event_date": event_date,
+            "tsetmc_event_time": event_time,
+            "market_watch_age_seconds": round(event_age) if event_age is not None else None,
+            "last_price": last,
+            "close_price": close,
+            "traded_value_rial": traded_value,
+            "traded_shares": traded_shares,
+            "best_buy_price": bid,
+            "best_sell_price": ask,
+        })
+        seen.add(isin)
+
+    return {
+        "schema_version": 1,
+        "captured_at_ms": int(captured_at_ms),
+        "trade_date": int(trade_date),
+        "quotes": cleaned,
+    }
+
+
+def request_github_oidc_token(
+    audience: str = OIDC_AUDIENCE,
+    *,
+    environ: Mapping[str, str] | None = None,
+    opener: Callable = urllib.request.urlopen,
+) -> str:
+    """Obtain a fresh one-use GitHub Actions OIDC token for the ingest audience."""
+    env = os.environ if environ is None else environ
+    base_url = str(env.get("ACTIONS_ID_TOKEN_REQUEST_URL") or "").strip()
+    request_token = str(env.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN") or "").strip()
+    if not base_url or not request_token:
+        raise BrokerMarketFeedError("GITHUB_OIDC_ENVIRONMENT_UNAVAILABLE")
+    parts = urllib.parse.urlsplit(base_url)
+    query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    query = [(key, value) for key, value in query if key != "audience"]
+    query.append(("audience", audience))
+    url = urllib.parse.urlunsplit((
+        parts.scheme, parts.netloc, parts.path, urllib.parse.urlencode(query), parts.fragment
+    ))
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": "Bearer " + request_token,
+            "Accept": "application/json",
+        },
+        method="GET",
+    )
+    try:
+        with opener(request, timeout=10) as response:
+            payload = json.loads(response.read(32_000).decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        raise BrokerMarketFeedError("GITHUB_OIDC_TOKEN_REQUEST_FAILED") from None
+    token = payload.get("value") if isinstance(payload, dict) else None
+    if not isinstance(token, str) or len(token) < 100:
+        raise BrokerMarketFeedError("GITHUB_OIDC_TOKEN_RESPONSE_INVALID")
+    return token
+
+
+def ingest_quote_batch(
+    quotes: Sequence[Mapping[str, object]],
+    *,
+    captured_at_ms: int,
+    trade_date: int,
+    ingest_url: str = INGEST_URL,
+    environ: Mapping[str, str] | None = None,
+    opener: Callable = urllib.request.urlopen,
+) -> dict:
+    """Upload one quote batch using a fresh, one-time OIDC token."""
+    payload = build_quote_payload(
+        quotes, captured_at_ms=captured_at_ms, trade_date=trade_date
+    )
+    token = request_github_oidc_token(environ=environ, opener=opener)
+    request = urllib.request.Request(
+        ingest_url,
+        data=json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+        headers={
+            "Authorization": "Bearer " + token,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with opener(request, timeout=15) as response:
+            result = json.loads(response.read(32_000).decode("utf-8"))
+            status = getattr(response, "status", 200)
+    except urllib.error.HTTPError as exc:
+        # Never retry automatically: a timed-out/ambiguous ingest may have stored
+        # the batch, and replaying the same one-use token is intentionally blocked.
+        raise BrokerMarketFeedError("BROKER_FEED_HTTP_" + str(exc.code)) from None
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        raise BrokerMarketFeedError("BROKER_FEED_RESPONSE_UNCERTAIN") from None
+    if not 200 <= int(status) < 300 or not isinstance(result, dict) or result.get("accepted") is not True:
+        raise BrokerMarketFeedError("BROKER_FEED_REJECTED")
+    stored = int(result.get("stored_quotes") or 0)
+    if stored != len(payload["quotes"]):
+        raise BrokerMarketFeedError("BROKER_FEED_COUNT_MISMATCH")
+    return {"status": "STORED", "stored_quotes": stored}
+
+
+def fetch_broker_universe(
+    trade_date: int,
+    *,
+    base_url: str = BROKER_FEED_BASE_URL,
+    opener: Callable = urllib.request.urlopen,
+) -> dict:
+    """Fetch same-session TSETMC-to-Mofid crosswalk rows for history discovery only.
+
+    The returned quotes are not treated as fresh after-hours prices. This route
+    is strictly for discovering currently listed ISIN/TSETMC-code pairs and
+    selecting daily-history instruments from the same Tehran trading session.
+    """
+    if isinstance(trade_date, bool) or not re.fullmatch(r"[0-9]{8}", str(trade_date)):
+        raise ValueError("trade_date must be YYYYMMDD")
+    url = base_url.rstrip("/") + "/universe?" + urllib.parse.urlencode({
+        "trade_date": int(trade_date),
+        "limit": 1000,
+    })
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "mofid-broker-universe-discovery/1.0",
+        },
+        method="GET",
+    )
+    try:
+        with opener(request, timeout=15) as response:
+            payload = json.loads(response.read(2_000_000).decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        raise BrokerMarketFeedError("BROKER_UNIVERSE_UNAVAILABLE") from None
+    if not isinstance(payload, dict) or not isinstance(payload.get("rows"), list):
+        raise BrokerMarketFeedError("BROKER_UNIVERSE_SCHEMA_INVALID")
+
+    rows = []
+    seen = set()
+    for source in payload["rows"]:
+        if not isinstance(source, dict):
+            continue
+        code = str(source.get("tsetmc_ins_code") or "").strip()
+        symbol = str(source.get("symbol") or "").strip()
+        isin = str(source.get("isin") or "").strip()
+        try:
+            value = float(source.get("traded_value_rial") or 0)
+            volume = float(source.get("traded_shares") or 0)
+            price = float(source.get("last_price") or 0)
+            day = int(source.get("trade_date") or trade_date)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if (
+            not re.fullmatch(r"[0-9]{5,24}", code)
+            or not symbol or not isin or isin in seen
+            or day != int(trade_date) or price <= 0 or value < 0 or volume < 0
+        ):
+            continue
+        try:
+            event_date = int(source.get("tsetmc_event_date"))
+            event_time = int(source.get("tsetmc_event_time"))
+            event_age = float(source.get("market_watch_age_seconds"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if event_date != int(trade_date) or not 1 <= event_time <= 235959 or not -60 <= event_age <= 240:
+            continue
+        rows.append({
+            "ins_code": code,
+            "symbol": symbol,
+            "traded_value": value,
+            "traded_volume": volume,
+            "last_price": price,
+            "trade_date": day,
+            "broker_isin": isin,
+            "market_class": str(source.get("market_class") or "instrument_specific")[:40],
+            "tsetmc_event_date": event_date,
+            "tsetmc_event_time": event_time,
+            "market_watch_age_seconds": event_age,
+        })
+        seen.add(isin)
+    return {
+        "rows": rows,
+        "row_count": len(rows),
+        "source": "MOFID_BROKER_SESSION_QUOTES_TSETMC_EXACT_CROSSWALK",
+        "purpose": "HISTORICAL_UNIVERSE_DISCOVERY_ONLY",
+    }

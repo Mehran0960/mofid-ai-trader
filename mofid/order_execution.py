@@ -409,49 +409,12 @@ class EasyTraderOrderGateway:
         dry_run: bool = True,
     ) -> dict:
         payload = build_order_payload(draft, decision, now=now)
-        if dry_run:
-            return {"status": "DRY_RUN", "payload": payload, "broker_order_verified": False}
-        if not self._live_enabled:
-            raise LiveTradingDisabled("Live Mofid order submission is disabled.")
-        # Read baseline first; if that fails, absolutely do not submit.
-        baseline = self.list_orders()
-        side_code = SIDE_BUY if draft.side.upper() == "BUY" else SIDE_SELL
-        if has_conflicting_open_order(
-            baseline,
-            isin=draft.isin,
-            side_code=side_code,
-        ):
-            raise OrderSubmissionRejected("DUPLICATE_OR_UNCERTAIN_OPEN_ORDER")
-        response = self._request.post(
-            API_BASE + "/core/api/v2/order",
-            data=json.dumps(payload, ensure_ascii=False),
-            headers=self._headers(json_body=True),
-            timeout=10_000,
-        )
-        result = self._read_json(response, operation="ORDER_SUBMIT")
-        if not isinstance(result, dict):
-            raise OrderSubmissionUncertain("ORDER_SUBMIT_RESPONSE_SCHEMA_INVALID")
-        if result.get("isSuccessful") is not True:
-            errors = result.get("omsError") or []
-            code = None
-            if isinstance(errors, list) and errors and isinstance(errors[0], dict):
-                code = errors[0].get("code")
-            if result.get("isSuccessful") is False:
-                raise OrderSubmissionRejected("OMS_REJECTED_" + str(code or "UNKNOWN"))
-            raise OrderSubmissionUncertain("ORDER_SUBMIT_SUCCESS_FLAG_MISSING")
-        order_id = str(result.get("id") or "")
-        if not order_id:
-            raise OrderSubmissionUncertain("ORDER_SUBMITTED_WITHOUT_ORDER_ID")
-        # A single reconciliation read. Never retry a create after an uncertain response.
-        current = self.list_orders()
-        for item in current:
-            row = item.get("order") if isinstance(item.get("order"), dict) else item
-            candidate_id = str(row.get("id") or row.get("orderId") or "")
-            if candidate_id == order_id:
-                return {
-                    "status": "BROKER_ORDER_CONFIRMED",
-                    "order_id": order_id,
-                    "broker_order_verified": True,
-                }
-        # The list may not be updated immediately; this is uncertain, not failure.
-        raise OrderSubmissionUncertain("ORDER_ID_NOT_YET_VISIBLE_RECONCILE_MANUALLY")
+        if not dry_run:
+            raise LiveTradingDisabled(
+                "MTS_HTTP_LIVE_SUBMISSION_LOCKED: use the visible EasyTrader UI adapter."
+            )
+        return {
+            "status": "DRY_RUN",
+            "payload": payload,
+            "broker_order_verified": False,
+        }

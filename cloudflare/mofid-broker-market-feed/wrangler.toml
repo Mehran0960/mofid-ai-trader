@@ -1,0 +1,8 @@
+name = "mofid-broker-market-feed"
+main = "index.js"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mofid-equity-shadow"
+database_id = "11d3472f-a95d-4648-9807-7d6ab85b8756"

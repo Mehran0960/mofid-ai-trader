@@ -18,6 +18,7 @@ from typing import Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from .daily_history import fetch_daily_history
+from .broker_market_feed import BrokerMarketFeedError, fetch_broker_universe
 from .market_data import fetch_market_watch
 from .paper_session_report import fetch_json
 from .paper_portfolio import (
@@ -488,6 +489,27 @@ def bars_for_market_date(
     return result
 
 
+
+def select_broker_history_universe(
+    payload: object,
+    *,
+    expected_trade_date: int,
+    max_symbols: int = MAX_UNIVERSE,
+) -> tuple[int | None, list[dict]]:
+    """Select same-session TSETMC IDs from persisted Mofid quotes for history pulls."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("rows"), list):
+        return None, []
+    trade_date, selected = select_liquid_universe(
+        payload["rows"],
+        max_symbols=max_symbols,
+    )
+    if trade_date != int(expected_trade_date) or len(selected) < MIN_SYMBOLS:
+        return None, []
+    if any(not str(item.get("ins_code") or "").isdigit() for item in selected):
+        return None, []
+    return trade_date, selected
+
+
 def main() -> int:
     generated_at = datetime.now(TEHRAN).isoformat(timespec="seconds")
     starting_cash = int(os.environ.get("PAPER_STARTING_CASH_RIAL", "100000000"))
@@ -520,20 +542,37 @@ def main() -> int:
 
     universe_source = "CLOUDFLARE_FRESH_MARKET_MONITOR"
     if not isinstance(latest_rows, list) or not latest_rows:
+        today_trade_date = int(datetime.now(TEHRAN).strftime("%Y%m%d"))
+        broker_universe_used = False
         try:
-            snapshot = fetch_market_watch()
-            market_date, selected = select_liquid_universe(
-                snapshot.get("rows"),
-                fallback_date=int(datetime.now(TEHRAN).strftime("%Y%m%d")),
+            broker_universe = fetch_broker_universe(today_trade_date)
+            broker_date, broker_selected = select_broker_history_universe(
+                broker_universe,
+                expected_trade_date=today_trade_date,
                 max_symbols=MAX_UNIVERSE,
             )
-            universe_source = "TSETMC_MARKET_WATCH_UNIVERSE_ONLY"
-        except Exception as exc:
-            return _write_failure_report(
-                generated_at,
-                "NO_CURRENT_UNIVERSE",
-                type(exc).__name__,
-            )
+            if broker_date == today_trade_date and len(broker_selected) >= MIN_SYMBOLS:
+                market_date, selected = broker_date, broker_selected
+                universe_source = "MOFID_BROKER_SESSION_QUOTES_EXACT_CROSSWALK"
+                broker_universe_used = True
+        except (BrokerMarketFeedError, ValueError):
+            broker_universe_used = False
+
+        if not broker_universe_used:
+            try:
+                snapshot = fetch_market_watch()
+                market_date, selected = select_liquid_universe(
+                    snapshot.get("rows"),
+                    fallback_date=today_trade_date,
+                    max_symbols=MAX_UNIVERSE,
+                )
+                universe_source = "TSETMC_MARKET_WATCH_UNIVERSE_ONLY"
+            except Exception as exc:
+                return _write_failure_report(
+                    generated_at,
+                    "NO_CURRENT_UNIVERSE",
+                    type(exc).__name__,
+                )
     else:
         market_date, selected = select_liquid_universe(
             latest_rows,

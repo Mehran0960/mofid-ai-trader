@@ -16,6 +16,7 @@ from mofid.daily_signal_scan import (
     select_paper_candidates,
     _write_report,
     select_history_universe,
+    select_broker_history_universe,
     summarize_strategy_diagnostics,
 )
 from mofid.observations import SampledBar
@@ -413,6 +414,38 @@ class DailySignalScanTests(unittest.TestCase):
         )
         self.assertEqual(candidates, [])
 
+
+    def test_broker_universe_is_accepted_only_for_same_tehran_session(self):
+        rows = [
+            {
+                "ins_code": str(123450 + i),
+                "symbol": f"S{i}",
+                "traded_value": 1_000_000 + i,
+                "traded_volume": 1000,
+                "last_price": 1200 + i,
+                "trade_date": 20261207,
+            }
+            for i in range(8)
+        ]
+        payload = {"rows": rows, "purpose": "HISTORICAL_UNIVERSE_DISCOVERY_ONLY"}
+        day, selected = select_broker_history_universe(
+            payload, expected_trade_date=20261207
+        )
+        self.assertEqual(day, 20261207)
+        self.assertEqual(len(selected), 8)
+        self.assertEqual(selected[0]["ins_code"], "123457")
+
+    def test_broker_universe_rejects_stale_session_and_thin_universe(self):
+        old_rows = [{
+            "ins_code":"123456","symbol":"OLD","traded_value":1000,
+            "traded_volume":100,"last_price":100,"trade_date":20261206
+        }]
+        self.assertEqual(
+            select_broker_history_universe(
+                {"rows":old_rows}, expected_trade_date=20261207
+            ),
+            (None, []),
+        )
 
 if __name__ == "__main__":
     unittest.main()
