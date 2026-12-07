@@ -11,7 +11,7 @@ import os
 import sys
 import time
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, time as dt_time
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 from zoneinfo import ZoneInfo
@@ -25,6 +25,17 @@ OUTPUT_DIR = Path("reports")
 MIN_SUCCESS_COVERAGE_PCT = 60.0
 MIN_CLASS_TURNOVER_COVERAGE_PCT = 40.0
 MIN_CLASS_INSTRUMENTS = 3
+AFTERHOURS_SCAN_START = dt_time(18, 15)
+
+
+def afterhours_scan_is_allowed(now: datetime | None = None) -> bool:
+    """Only permit scheduled/push research after all regular listed sessions close."""
+    current = now or datetime.now(TEHRAN)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=TEHRAN)
+    else:
+        current = current.astimezone(TEHRAN)
+    return current.timetz().replace(tzinfo=None) >= AFTERHOURS_SCAN_START
 
 
 def select_historical_flow_universe(
@@ -280,12 +291,36 @@ def write_report(report: Mapping[str, object]) -> None:
 
 
 def main() -> int:
+    now = datetime.now(TEHRAN)
+    if not afterhours_scan_is_allowed(now):
+        print(json.dumps({
+            "data_status": "SKIPPED_NOT_AFTER_HOURS",
+            "generated_at_tehran": now.isoformat(),
+            "live_orders_enabled": False,
+            "broker_orders_submitted": False,
+        }, ensure_ascii=False))
+        return 0
+
     try:
         market = fetch_market_watch()
+        freshness = market_watch_freshness(market["rows"], now=now)
+        if freshness.get("status") == "FRESH":
+            # A push can happen while a market is still active. This is a safe
+            # no-op, not a workflow failure and never a reason to use partial flows.
+            print(json.dumps({
+                "data_status": "SKIPPED_MARKET_STILL_ACTIVE",
+                "generated_at_tehran": now.isoformat(),
+                "freshness": freshness,
+                "live_orders_enabled": False,
+                "broker_orders_submitted": False,
+            }, ensure_ascii=False))
+            return 0
+
         report = build_afterhours_flow_report(
             market["rows"],
             fetch_client_type_history,
             request_delay_seconds=float(os.environ.get("TSETMC_HISTORY_DELAY_SECONDS", "1.0")),
+            now=now,
         )
         write_report(report)
         print(json.dumps({
