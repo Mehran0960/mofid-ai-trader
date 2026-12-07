@@ -73,11 +73,31 @@ def build_quote_payload(
             raise ValueError("last and close prices must be positive")
         bid = number("best_buy_price", optional=True)
         ask = number("best_sell_price", optional=True)
+        event_date = source.get("tsetmc_event_date")
+        event_time = source.get("tsetmc_event_time")
+        event_age = source.get("market_watch_age_seconds")
+        if event_age is not None:
+            try:
+                event_date = int(event_date)
+                event_time = int(event_time)
+                event_age = float(event_age)
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError("invalid TSETMC event metadata") from None
+            if event_date != int(trade_date) or not 1 <= event_time <= 235959:
+                raise ValueError("TSETMC event metadata does not match trade session")
+            if not -60 <= event_age <= 240:
+                raise ValueError("TSETMC market-watch row is stale")
+        else:
+            event_date = None
+            event_time = None
         cleaned.append({
             "isin": isin,
             "symbol": symbol,
             "market_class": market_class,
             "tsetmc_ins_code": code or None,
+            "tsetmc_event_date": event_date,
+            "tsetmc_event_time": event_time,
+            "market_watch_age_seconds": round(event_age) if event_age is not None else None,
             "last_price": last,
             "close_price": close,
             "traded_value_rial": traded_value,
@@ -239,6 +259,8 @@ def fetch_broker_universe(
             "trade_date": day,
             "broker_isin": isin,
             "market_class": str(source.get("market_class") or "instrument_specific")[:40],
+            "market_watch_age_seconds": float(source.get("market_watch_age_seconds"))
+            if source.get("market_watch_age_seconds") is not None else None,
         })
         seen.add(isin)
     return {
