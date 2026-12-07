@@ -78,6 +78,5 @@ export default {
  if(u.pathname==="/latest"){const r=await env.DB.prepare("SELECT * FROM global_market_snapshots WHERE captured_at_ms=(SELECT MAX(captured_at_ms) FROM global_market_snapshots) ORDER BY symbol").all();return json({rows:r.results||[]});}
  if(u.pathname==="/news"){const n=Math.max(1,Math.min(100,Number(u.searchParams.get("limit"))||50)),r=await env.DB.prepare("SELECT * FROM global_macro_news ORDER BY COALESCE(published_at_ms,captured_at_ms) DESC LIMIT ?").bind(n).all();return json({rows:r.results||[]});}
  if(u.pathname==="/analysis")return json(await getAnalysis(env));
- if(u.pathname==="/run-now"){const now=Date.now(),lock=await env.DB.prepare("UPDATE global_refresh_state SET last_manual_run_ms=? WHERE id=1 AND last_manual_run_ms<=?").bind(now,now-300000).run();if(Number(lock?.meta?.changes||0)!==1)return json({accepted:false,code:"RATE_LIMITED"},429);return json({accepted:true,result:await collect(env,now)});}
  return json({error:"NOT_FOUND"},404);}
 };
