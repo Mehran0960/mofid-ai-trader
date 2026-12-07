@@ -143,7 +143,7 @@ async function ingest(request, env) {
   if (!payload || payload.schema_version !== 1 || !Array.isArray(payload.quotes)) {
     return json({error:"SCHEMA_VERSION_OR_QUOTES_INVALID"},400);
   }
-  if (payload.quotes.length < 1 || payload.quotes.length > 250) {
+  if (payload.quotes.length < 1 || payload.quotes.length > 500) {
     return json({error:"QUOTE_BATCH_SIZE_INVALID"},400);
   }
   const capturedAt = Number(payload.captured_at_ms);
