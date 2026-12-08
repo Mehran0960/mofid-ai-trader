@@ -25,7 +25,7 @@ const FEEDS=[
 ["geopolitics","https://news.google.com/rss/search?q=Iran+OR+Israel+OR+%22Strait+of+Hormuz%22+OR+%22Red+Sea%22+OR+sanctions+OR+Ukraine+OR+Taiwan+OR+%22military+escalation%22&hl=en-US&gl=US&ceid=US:en","Google News","AGGREGATED","GEOPOLITICS"],
 ["iran_economy","https://news.google.com/rss/search?q=%D8%A8%D9%88%D8%B1%D8%B3+%D8%A7%DB%8C%D8%B1%D8%A7%D9%86+OR+%D9%82%DB%8C%D9%85%D8%AA+%D8%AF%D9%84%D8%A7%D8%B1+OR+%D9%86%D8%B1%D8%AE+%D8%A7%D8%B1%D8%B2+OR+%D8%B5%D9%86%D8%AF%D9%88%D9%82+%D8%B7%D9%84%D8%A7+OR+%D8%A8%D8%A7%D9%86%DA%A9+%D9%85%D8%B1%D8%AC%D8%B2%D9%8A+OR+%D8%AA%D8%AD%D8%B1%D9%8A%D9%85+OR+%D8%AA%D9%86%D8%B4+%D9%86%D8%B8%D8%A7%D9%85%D9%8A&hl=fa&gl=IR&ceid=IR:fa","Iran economy","AGGREGATED","OTHER"]
 ];
-const SOURCE=const SOURCE="Yahoo Finance chart (unofficial public endpoint)";
+const SOURCE="Yahoo Finance chart (unofficial public endpoint)";
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","access-control-allow-origin":"*"}});
 const num=x=>{const n=Number(x);return Number.isFinite(n)?n:null;};
 const dec=s=>String(s||"").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"').replace(/&#39;/g,"'").trim();
