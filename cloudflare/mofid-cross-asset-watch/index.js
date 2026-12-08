@@ -2,6 +2,7 @@ import {
   parseFeedXml,
   parseBlsIcsEvents,
   parseFomcCalendarHtml,
+  parseFedBoardCalendarHtml,
   parseBeaScheduleHtml,
   validateAIEventAssessments
 } from "./event-engine.mjs";
@@ -170,9 +171,12 @@ async function refreshMacroCalendar(env,ts){
   "UPDATE global_calendar_sync_state SET last_attempt_ms=? WHERE id=1 AND last_attempt_ms<=? AND (last_success_ms IS NULL OR last_success_ms<=?)"
  ).bind(ts,ts-5*60000,ts-sixHours).run();
  if(Number(lock?.meta?.changes||0)!==1)return {status:"LOCKED"};
+ const eastern=Object.fromEntries(new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",year:"numeric",month:"long"}).formatToParts(new Date(ts)).filter(x=>x.type!=="literal").map(x=>[x.type,x.value]));
+ const fedBoardUrl="https://www.federalreserve.gov/newsevents/"+eastern.year+"-"+eastern.month.toLowerCase()+".htm";
  const specs=[
   {id:"bls",url:"https://www.bls.gov/schedule/news_release/bls.ics",parse:body=>parseBlsIcsEvents(body,ts)},
   {id:"fomc",url:"https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",parse:body=>parseFomcCalendarHtml(body,ts)},
+  {id:"fed_board",url:fedBoardUrl,parse:body=>parseFedBoardCalendarHtml(body,ts)},
   {id:"bea",url:"https://www.bea.gov/news/schedule",parse:body=>parseBeaScheduleHtml(body,ts)}
  ];
  const fetched=await Promise.all(specs.map(async spec=>{
@@ -190,7 +194,9 @@ async function refreshMacroCalendar(env,ts){
   await env.DB.prepare("UPDATE global_calendar_sync_state SET error_code=? WHERE id=1").bind(code).run();
   return {status:"FAILED",error:code};
  }
- const events=successful.flatMap(x=>x.events);
+ const allEvents=successful.flatMap(x=>x.events);
+ const preciseFomcDates=new Set(allEvents.filter(x=>x.source_id==="fed_board_calendar"&&x.event_name==="FOMC policy decision and statement").map(x=>x.scheduled_date));
+ const events=allEvents.filter(x=>!(x.source_id==="fomc_calendar"&&preciseFomcDates.has(x.scheduled_date)));
  const statements=events.map(event=>env.DB.prepare(
   "INSERT INTO global_macro_calendar(event_id,source_id,source_url,event_name,event_category,country_code,scheduled_date,scheduled_at_ms,time_zone,time_precision,status,captured_at_ms,raw_text) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_id) DO UPDATE SET source_url=excluded.source_url,event_name=excluded.event_name,event_category=excluded.event_category,scheduled_date=excluded.scheduled_date,scheduled_at_ms=excluded.scheduled_at_ms,time_zone=excluded.time_zone,time_precision=excluded.time_precision,status=excluded.status,captured_at_ms=excluded.captured_at_ms,raw_text=excluded.raw_text"
  ).bind(event.event_id,event.source_id,event.source_url,event.event_name,event.event_category,event.country_code,event.scheduled_date,event.scheduled_at_ms,event.time_zone,event.time_precision,event.status,ts,event.raw_text));

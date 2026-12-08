@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { classifyMacroEvent, parseFeedXml, parseBlsIcsEvents, parseFomcCalendarHtml, parseBeaScheduleHtml, validateAIEventAssessments, computeReleaseSurprise } from "../cloudflare/mofid-cross-asset-watch/event-engine.mjs";
+import { classifyMacroEvent, parseFeedXml, parseBlsIcsEvents, parseFomcCalendarHtml, parseFedBoardCalendarHtml, parseBeaScheduleHtml, validateAIEventAssessments, computeReleaseSurprise } from "../cloudflare/mofid-cross-asset-watch/event-engine.mjs";
 const now = Date.parse("2026-12-08T18:00:00Z");
 { const rss = '<rss><channel><item><title>Fed announces policy decision</title><link>https://www.federalreserve.gov/newsevents/test.htm</link><pubDate>Tue, 08 Dec 2026 17:00:00 GMT</pubDate><description><![CDATA[Policy statement]]></description></item></channel></rss>'; const rows = parseFeedXml(rss,{id:"fed_monetary",publisher:"Federal Reserve",tier:"PRIMARY",category:"MONETARY_POLICY"},now); assert.equal(rows.length,1); assert.equal(rows[0].snippet,"Policy statement"); assert.equal(rows[0].source,"Federal Reserve"); assert.equal(classifyMacroEvent("OPEC oil supply decision"),"ENERGY"); }
 { const atom = '<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Oil supply disruption</title><link href="https://eia.gov/test" rel="alternate"/><updated>2026-12-08T17:30:00Z</updated><summary>Energy supply update</summary></entry></feed>'; const rows = parseFeedXml(atom,{id:"eia_today",publisher:"EIA",tier:"PRIMARY"},now); assert.equal(rows.length,1); assert.equal(rows[0].url,"https://eia.gov/test"); }
@@ -10,4 +10,17 @@ const now = Date.parse("2026-12-08T18:00:00Z");
 { const rows=[{id:1,feed_id:"geopolitics",source:"WSJ",url:"https://wsj.com/a",title:"Military deployment"},{id:2,feed_id:"global_macro",source:"Reuters",url:"https://reuters.com/b",title:"Deployment confirmed"}]; const two=validateAIEventAssessments({events:[{headline_ids:[1,2],category:"GEOPOLITICS",impacts:{oil:"BULLISH"}}]},rows); assert.equal(two[0].evidence_status,"MULTI_PUBLISHER_CORROBORATED"); assert.equal(two[0].impacts.oil,"BULLISH"); }
 { const official=validateAIEventAssessments({events:[{headline_ids:[1],category:"MONETARY_POLICY",impacts:{usd:"BEARISH"}}]},[{id:1,feed_id:"fed_monetary",source:"Federal Reserve",url:"https://federalreserve.gov/a",title:"FOMC statement"}]); assert.equal(official[0].evidence_status,"OFFICIAL_PRIMARY_SOURCE"); assert.equal(official[0].impacts.usd,"UNCERTAIN"); }
 { const s=computeReleaseSurprise(3.2,3.0,0.05); assert.equal(s.direction,"ABOVE_EXPECTATION"); assert.equal(s.difference,0.2); assert.equal(computeReleaseSurprise(2.0,null).status,"NOT_CALCULABLE"); }
-console.log("event-engine tests: 9 groups passed");
+
+{
+  const html = "<h2>Calendar December 2026</h2><h3>FOMC Meetings</h3><h4>Time:</h4><p>2:00 p.m. FOMC Minutes Meeting of December 8-9 30</p><p>2:30 p.m. FOMC Press Conference 9</p><p>2:00 p.m. FOMC Meeting Two-day meeting, December 8 - 9 Press Conference 9</p><h3>Board Meetings</h3>";
+  const rows = parseFedBoardCalendarHtml(html, now);
+  assert.equal(rows.length, 2);
+  const decision = rows.find(x => x.event_name.includes("decision"));
+  const press = rows.find(x => x.event_name.includes("press conference"));
+  assert.equal(decision.scheduled_date, "2026-12-09");
+  assert.equal(decision.scheduled_at_ms, Date.parse("2026-12-09T19:00:00Z"));
+  assert.equal(press.scheduled_at_ms, Date.parse("2026-12-09T19:30:00Z"));
+  assert.equal(decision.time_zone, "America/New_York");
+}
+
+console.log("event-engine tests: 10 groups passed");

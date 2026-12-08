@@ -37,11 +37,12 @@ Official feeds are marked by their source IDs. Google News is discovery/aggregat
 
 ## Official macro calendar
 
-The Worker refreshes three first-party calendars, with a six-hour D1 cooldown:
+The Worker refreshes four first-party calendars, with a six-hour D1 cooldown:
 
 1. BLS release calendar ICS: `https://www.bls.gov/schedule/news_release/bls.ics`. It can supply date-only or timed events, including the source time zone.
-2. Federal Reserve FOMC calendar: `https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm`. It supplies meeting dates; when the page does not specify the decision time, the stored record remains `DATE_ONLY` with `scheduled_at_ms=null`.
-3. BEA release schedule: `https://www.bea.gov/news/schedule`. The current schedule provides Eastern Time publication slots; the parser converts those to UTC using the `America/New_York` zone.
+2. Federal Reserve FOMC calendar: `https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm` supplies a fallback meeting date.
+3. Federal Reserve Board calendar: the current month page under `https://www.federalreserve.gov/newsevents/` can supply timed FOMC decision/statement and press-conference events. Those are converted from Eastern Time to UTC; the date-only meeting fallback is suppressed when the Board calendar provides a precise decision event.
+4. BEA release schedule: `https://www.bea.gov/news/schedule`. The current schedule provides Eastern Time publication slots; the parser converts those to UTC using the `America/New_York` zone.
 
 Calendar rows are persisted in `global_macro_calendar`; sync health and last success are persisted in `global_calendar_sync_state`. The read-only endpoint is `/calendar?limit=50`; `/health` reports calendar count and sync state.
 

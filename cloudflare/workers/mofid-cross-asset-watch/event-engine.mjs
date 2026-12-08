@@ -172,6 +172,54 @@ export function parseBlsIcsEvents(ics, nowMs = Date.now()) {
   return events;
 }
 
+
+export function parseFedBoardCalendarHtml(html, nowMs = Date.now()) {
+  const text = clean(String(html || "")).replace(/\s+/g, " ");
+  const monthMatch = text.match(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})\b/i);
+  if (!monthMatch) return [];
+  const month = MONTHS[monthMatch[1].toLowerCase()];
+  const year = Number(monthMatch[2]);
+  const start = text.indexOf("FOMC Meetings");
+  if (start < 0) return [];
+  const nextBoard = text.indexOf("Board Meetings", start);
+  const nextStats = text.indexOf("Statistical Releases", start);
+  const ends = [nextBoard, nextStats].filter(x => x >= 0);
+  const end = ends.length ? Math.min(...ends) : Math.min(text.length, start + 5000);
+  const block = text.slice(start, end);
+  const decision = block.match(/(\d{1,2}:\d{2})\s*([ap])\.m\.\s*FOMC Meeting\b[\s\S]{0,180}?Press Conference\s+(\d{1,2})/i);
+  const press = block.match(/(\d{1,2}:\d{2})\s*([ap])\.m\.\s*FOMC Press Conference\s+(\d{1,2})/i);
+  const events = [];
+  const add = (match, name) => {
+    if (!match) return;
+    const day = Number(match[3]);
+    const date = year + "-" + String(month).padStart(2, "0") + "-" + String(day).padStart(2, "0");
+    const hhmm = match[1].split(":").map(Number);
+    const hour = (hhmm[0] % 12) + (match[2].toLowerCase() === "p" ? 12 : 0);
+    const timeMs = localTimeToUtc(
+      String(year) + String(month).padStart(2, "0") + String(day).padStart(2, "0"),
+      String(hour).padStart(2, "0") + String(hhmm[1]).padStart(2, "0") + "00",
+      "America/New_York"
+    );
+    const dayMs = Date.parse(date + "T00:00:00Z");
+    if (dayMs < nowMs - 14 * 86400000 || dayMs > nowMs + 200 * 86400000) return;
+    events.push(calendarRecord(
+      "fed_board_calendar",
+      "https://www.federalreserve.gov/newsevents/calendar.htm",
+      name,
+      "MONETARY_POLICY",
+      "US",
+      date,
+      timeMs,
+      "America/New_York",
+      "MINUTE",
+      match[0]
+    ));
+  };
+  add(decision, "FOMC policy decision and statement");
+  add(press, "FOMC press conference");
+  return events;
+}
+
 export function parseFomcCalendarHtml(html, nowMs = Date.now()) {
   const plain = clean(String(html).replace(/<script\b[\s\S]*?<\/script>/gi, " ")).replace(/\s+/g, " ");
   const sections = [...plain.matchAll(/\b(20\d{2})\s+FOMC Meetings([\s\S]*?)(?=\b20\d{2}\s+FOMC Meetings|$)/gi)];
