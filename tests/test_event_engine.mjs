@@ -99,7 +99,7 @@ const now = Date.parse("2026-12-08T18:00:00Z");
     summary_fa:"شواهد فعلی برای یک جمع‌بندی محدود و محتاطانه کافی است.",
     events:[{
       headline_ids:[1,2],
-      headline:"Federal Reserve announces a policy decision",
+      headline:"Federal Reserve announces \"policy decision\" (with a JSON-escaped quotation)",
       category:"MONETARY_POLICY",
       horizon:"DAYS",
       impacts:{
