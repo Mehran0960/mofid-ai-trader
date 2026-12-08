@@ -62,6 +62,14 @@ class MarketDataSourceTests(unittest.TestCase):
             fetch_client_type_all()
 
     @patch("mofid.market_data.urlopen")
+    def test_market_watch_sends_origin_header(self, urlopen):
+        urlopen.return_value = FakeResponse(b'{"marketwatch":[{"insCode":"123"}]}')
+        fetch_market_watch()
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.headers["Origin"], "https://www.tsetmc.com")
+        self.assertEqual(request.headers["Referer"], "https://www.tsetmc.com/")
+
+    @patch("mofid.market_data.urlopen")
     def test_market_watch_retries_temporary_http_error(self, urlopen):
         urlopen.side_effect = [
             HTTPError("https://cdn.tsetmc.com/api", 503, "Busy", None, None),
