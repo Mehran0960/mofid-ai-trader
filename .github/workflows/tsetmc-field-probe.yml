@@ -33,10 +33,13 @@ jobs:
           import urllib.parse
           import urllib.request
 
-          base = "https://cdn.tsetmc.com/api"
+          import json
+          import urllib.parse
+          import urllib.request
+
           headers = {
               "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
-              "Accept": "application/json,text/plain,*/*",
+              "Accept": "application/json,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,*/*",
               "Referer": "https://www.tsetmc.com/",
               "Origin": "https://www.tsetmc.com",
           }
@@ -49,63 +52,68 @@ jobs:
               ("hEven", "0"),
               ("RefID", "0"),
           ]
-
-          def fetch_json(url):
-              request = urllib.request.Request(url, headers=headers, method="GET")
-              with urllib.request.urlopen(request, timeout=12) as response:
-                  if response.status != 200:
-                      raise RuntimeError("HTTP_" + str(response.status))
-                  return json.loads(response.read(12_000_000).decode("utf-8-sig"))
-
-          url = base + "/ClosingPrice/GetMarketWatch?" + urllib.parse.urlencode(params)
-          payload = fetch_json(url)
-          rows = payload.get("marketwatch") if isinstance(payload, dict) else None
-          if not isinstance(rows, list) or not rows:
-              print(json.dumps({"result":"NO_MARKETWATCH_ROWS","payload_keys":sorted(payload) if isinstance(payload,dict) else []}))
-              sys.exit(2)
-
-          row = next((x for x in rows if isinstance(x,dict) and str(x.get("insCode") or "").isdigit()), None)
-          if row is None:
-              print(json.dumps({"result":"NO_VALID_INSCODE","row_count":len(rows)}))
-              sys.exit(3)
-
-          required = {
-              "ins_code": ("insCode", "ins_code"),
-              "isin": ("cIsin", "isin", "instrumentID"),
-              "symbol": ("lva", "lVal18AFC", "symbol"),
-              "last_price": ("pdv", "pDrCotVal", "pl", "last_price"),
-              "close_price": ("pClosing", "pc", "close_price"),
-              "turnover": ("qtc", "qTotCap", "traded_value"),
-              "volume": ("qtj", "qTotTran5J", "traded_volume"),
-              "event_date": ("dEven", "tsetmc_event_date"),
-              "event_time": ("hEven", "tsetmc_event_time"),
-          }
-          present = {name:any(key in row and row[key] not in (None,"") for key in aliases) for name,aliases in required.items()}
-
-          identity_result = {}
-          code = str(row.get("insCode") or row.get("ins_code") or "")
-          try:
-              info_payload = fetch_json(base + "/Instrument/GetInstrumentInfo/" + urllib.parse.quote(code))
-              info = info_payload.get("instrumentInfo") if isinstance(info_payload,dict) else None
-              if not isinstance(info,dict):
-                  info = {}
-              identity_result = {
-                  "info_response_keys": sorted(info_payload) if isinstance(info_payload,dict) else [],
-                  "instrument_info_keys": sorted(info.keys()),
-                  "isin_available_in_info": any(info.get(k) for k in ("cIsin","instrumentID","isin")),
-                  "isin_field_names": [k for k in ("cIsin","instrumentID","isin") if info.get(k)],
-              }
-          except Exception as exc:
-              identity_result = {"info_probe_error":type(exc).__name__}
-
+          targets = [
+              ("cdn", "https://cdn.tsetmc.com/api/ClosingPrice/GetMarketWatch?" + urllib.parse.urlencode(params), 12),
+              ("cdn10", "https://cdn10.tsetmc.com/api/ClosingPrice/GetMarketWatch?" + urllib.parse.urlencode(params), 10),
+              ("old_excel", "https://old.tsetmc.com/tsev2/excel/MarketWatchPlus.aspx?d=0", 10),
+              ("official_webgw", "https://webgw.tse.ir/InstrumentProvider/api/v1/MarketWatch/MarketWatchEtf/fa", 10),
+          ]
+          results = []
+          identity_probe = None
+          for name, url, timeout in targets:
+              try:
+                  request = urllib.request.Request(url, headers=headers, method="GET")
+                  with urllib.request.urlopen(request, timeout=timeout) as response:
+                      body = response.read(12_000_000)
+                      item = {
+                          "source": name,
+                          "http_status": response.status,
+                          "content_type": response.headers.get("content-type", ""),
+                          "body_bytes": len(body),
+                      }
+                  if name == "old_excel":
+                      item["format"] = "xlsx" if body.startswith(b"PK\\x03\\x04") else ("xls" if body.startswith(bytes.fromhex("D0CF11E0")) else "other")
+                  else:
+                      payload = json.loads(body.decode("utf-8-sig"))
+                      item["payload_keys"] = sorted(payload.keys()) if isinstance(payload,dict) else []
+                      rows = None
+                      if isinstance(payload,dict):
+                          rows = payload.get("marketwatch") or payload.get("Items") or payload.get("items")
+                      item["row_count"] = len(rows) if isinstance(rows,list) else None
+                      if name == "cdn" and isinstance(rows,list) and rows:
+                          row = next((x for x in rows if isinstance(x,dict) and str(x.get("insCode") or "").isdigit()), None)
+                          if row:
+                              item["field_names"] = sorted(row.keys())
+                              item["isin_in_marketwatch"] = any(row.get(k) for k in ("cIsin","isin","instrumentID"))
+                              item["ins_code_present"] = bool(row.get("insCode"))
+                              item["quote_fields_present"] = {
+                                  "last": any(row.get(k) is not None for k in ("pdv","pDrCotVal","pl")),
+                                  "close": any(row.get(k) is not None for k in ("pClosing","pc")),
+                                  "turnover": any(row.get(k) is not None for k in ("qtc","qTotCap")),
+                                  "volume": any(row.get(k) is not None for k in ("qtj","qTotTran5J")),
+                                  "event_date": any(row.get(k) is not None for k in ("dEven",)),
+                                  "event_time": any(row.get(k) is not None for k in ("hEven",)),
+                              }
+                              if not item["isin_in_marketwatch"]:
+                                  try:
+                                      info_url = "https://cdn.tsetmc.com/api/Instrument/GetInstrumentInfo/" + str(row.get("insCode"))
+                                      info_request = urllib.request.Request(info_url,headers=headers,method="GET")
+                                      with urllib.request.urlopen(info_request,timeout=10) as info_response:
+                                          info_payload=json.loads(info_response.read(2_000_000).decode("utf-8-sig"))
+                                      info=info_payload.get("instrumentInfo") if isinstance(info_payload,dict) else {}
+                                      item["instrument_info_keys"]=sorted(info.keys()) if isinstance(info,dict) else []
+                                      item["isin_in_instrument_info"]=bool(isinstance(info,dict) and any(info.get(k) for k in ("cIsin","instrumentID","isin")))
+                                  except Exception as exc:
+                                      item["instrument_info_probe_error"]=type(exc).__name__
+                  item["result"]="OK"
+                  results.append(item)
+              except Exception as exc:
+                  results.append({"source":name,"result":"ERROR","error_type":type(exc).__name__})
           print(json.dumps({
-              "result":"TSETMC_SCHEMA_PROBE_OK",
-              "row_count":len(rows),
-              "sample_marketwatch_keys":sorted(row.keys()),
-              "field_presence":present,
-              "isin_available_in_marketwatch":present["isin"],
-              "identity_probe":identity_result,
+              "result":"TSETMC_ENDPOINT_FALLBACK_PROBE_COMPLETE",
+              "probes":results,
               "raw_quote_values_logged":False,
+              "account_data_read":False,
               "live_orders_enabled":False,
           },ensure_ascii=False))
           PY
