@@ -593,6 +593,19 @@ async function cleanup(env) {
 export default {
   async scheduled(controller, env, ctx) {
     const startedAt = Date.now();
+    const tehran = new Intl.DateTimeFormat("en-GB", {timeZone:"Asia/Tehran",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(startedAt));
+    const clock = Object.fromEntries(tehran.map(part => [part.type, part.value]));
+    const hour = Number(clock.hour);
+    const minute = Number(clock.minute);
+    // One small read-only Mofid session attempt per Tehran trading day.
+    // The target Worker enforces a unique daily idempotency key and does not launch a browser without its own Cloudflare Secrets.
+    if (env.READONLY_BROKER && hour === 12 && minute >= 5 && minute < 21) {
+      ctx.waitUntil((async () => {
+        try {
+          await env.READONLY_BROKER.fetch(new Request("https://internal/scheduled-readonly", {method:"POST"}));
+        } catch { /* fail closed; market-data collection must continue */ }
+      })());
+    }
     if (controller.cron === "0 10 * * sat") {
       ctx.waitUntil(cleanup(env));
       return;
