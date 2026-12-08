@@ -412,12 +412,16 @@ export function normalizeAIAnalysis(analysis) {
       ? [...new Set(event.headline_ids.map(Number).filter(x => Number.isInteger(x) && x > 0))]
       : [];
     if (ids.length < 1 || ids.length > 3) continue;
+    // Workers AI sometimes returns the seven impact fields directly on the
+    // event instead of nesting them under "impacts". Accept both shapes.
     const headline = cleanText(event.headline, 300);
     const reason = cleanText(event.reason_fa, 500);
-    if (!headline || !reason ||
+    if (!reason ||
         !CATEGORIES.has(event.category) || !HORIZONS.has(event.horizon)) continue;
+    // The final evidence validator fills an omitted headline from its cited
+    // source row, so an absent model-supplied title is not treated as evidence.
     const sourceImpacts = event.impacts && typeof event.impacts === "object" && !Array.isArray(event.impacts)
-      ? event.impacts : {};
+      ? event.impacts : event;
     const impacts = {};
     let validImpacts = true;
     for (const key of IMPACT_KEYS) {
@@ -438,9 +442,10 @@ export function normalizeAIAnalysis(analysis) {
     });
   }
   if (analysis.events.length > 0 && events.length === 0) return null;
-  const safeList = value => Array.isArray(value)
-    ? value.filter(x => typeof x === "string").map(x => cleanText(x, 300)).filter(Boolean).slice(0, 4)
-    : [];
+  const safeList = value => {
+    const values = Array.isArray(value) ? value : (typeof value === "string" ? [value] : []);
+    return values.filter(x => typeof x === "string").map(x => cleanText(x, 300)).filter(Boolean).slice(0, 4);
+  };
   return {
     summary_fa: summary,
     events,
