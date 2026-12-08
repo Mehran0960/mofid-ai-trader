@@ -21,7 +21,7 @@ permissions:
 
 concurrency:
   group: mofid-afterhours-flow-scan
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   afterhours-flow:
