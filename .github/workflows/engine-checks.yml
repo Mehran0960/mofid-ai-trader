@@ -9,6 +9,8 @@ on:
       - "cloudflare/mofid-cross-asset-watch/**"
       - "cloudflare/workers/mofid-cross-asset-watch/**"
       - "tests/**"
+      - "README.md"
+      - "docs/**"
       - ".github/workflows/engine-checks.yml"
   workflow_dispatch:
   schedule:
@@ -23,6 +25,8 @@ on:
       - "cloudflare/mofid-cross-asset-watch/**"
       - "cloudflare/workers/mofid-cross-asset-watch/**"
       - "tests/**"
+      - "README.md"
+      - "docs/**"
       - ".github/workflows/engine-checks.yml"
 
 permissions:
