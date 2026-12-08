@@ -8,7 +8,7 @@ This service adds a Tehran-listed-fund market-data path to the Mofid research st
 
 ## Schedule and scope
 
-- Existing Cloudflare account Cron slot: `*/2 5-11 * * SAT,SUN,MON,TUE,WED` (UTC); code additionally restricts collection to the Tehran fund session.
+- Existing Cloudflare account Cron slot: `*/5 5-11 * * SAT,SUN,MON,TUE,WED` (UTC), sampling once every five minutes during the fund session. This is data collection, not a trading cadence.
 - It examines up to 400 fund candidates from at most five company-catalog pages.
 - A category-balanced sample of up to 50 candidates is sent to one initial market-watch request. The final watchlist selects up to six liquid funds, subject to category caps: up to two gold, two fixed-income, one equity and one alternative fund.
 - Candidates with `session_open=false`, `is_trading_halted=true` or a halted trading state are excluded from the selected watchlist.

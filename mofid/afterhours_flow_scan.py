@@ -25,7 +25,7 @@ OUTPUT_DIR = Path("reports")
 MIN_SUCCESS_COVERAGE_PCT = 60.0
 MIN_CLASS_TURNOVER_COVERAGE_PCT = 40.0
 MIN_CLASS_INSTRUMENTS = 3
-AFTERHOURS_SCAN_START = dt_time(18, 15)
+AFTERHOURS_SCAN_START = dt_time(18, 30)
 
 
 def afterhours_scan_is_allowed(now: datetime | None = None) -> bool:

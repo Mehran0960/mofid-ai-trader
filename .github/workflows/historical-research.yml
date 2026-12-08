@@ -3,10 +3,9 @@ name: Mofid historical multi-horizon research
 on:
   workflow_dispatch:
   schedule:
-    # Run after the Tehran equity session, when the public monitor has saved the final snapshot.
-    # Full tick and multi-strategy research is weekly; the lighter scanner runs daily.
-    - cron: "45 18 * * WED"
-      timezone: "Asia/Tehran"
+    # 16:30 UTC = 20:00 Tehran on Wednesday; run after the daily and flow scans.
+    # Full multi-horizon research is weekly; the lighter scanner runs daily.
+    - cron: "30 16 * * WED"
 
 permissions:
   contents: read
