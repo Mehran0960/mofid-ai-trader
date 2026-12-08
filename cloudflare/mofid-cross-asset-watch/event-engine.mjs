@@ -161,7 +161,7 @@ export function parseBlsIcsEvents(ics, nowMs = Date.now()) {
       if (utc) zone = "UTC";
       timeMs = utc
         ? Date.UTC(p.year, p.month - 1, p.day, Number(utc[2].slice(0, 2)), Number(utc[2].slice(2, 4)), Number(utc[2].slice(4, 6)))
-        : localTimeToUtc(local[1], local[2] + (local[3] || "00") + "00", zone);
+        : localTimeToUtc(local[1], local[2] + (local[3] || ""), zone);
       if (timeMs !== null) precision = "MINUTE";
     }
     const day = Date.parse(date + "T00:00:00Z");
