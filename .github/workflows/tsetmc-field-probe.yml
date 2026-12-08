@@ -94,33 +94,33 @@ jobs:
                                   "event_date": any(row.get(k) is not None for k in ("dEven",)),
                                   "event_time": any(row.get(k) is not None for k in ("hEven",)),
                               }
-                                                             try:
-                                   history_url = "https://cdn.tsetmc.com/api/ClientType/GetClientTypeHistory/" + str(row.get("insCode"))
-                                   history_request = urllib.request.Request(history_url,headers=headers,method="GET")
-                                   with urllib.request.urlopen(history_request,timeout=10) as history_response:
-                                       history_payload=json.loads(history_response.read(2_000_000).decode("utf-8-sig"))
-                                       history_status=history_response.status
-                                   history_rows=history_payload.get("clientType") if isinstance(history_payload,dict) else None
-                                   valid_dates=[]
-                                   history_keys=[]
-                                   if isinstance(history_rows,list):
-                                       for history_row in history_rows:
-                                           if not isinstance(history_row,dict):
-                                               continue
-                                           history_keys=sorted(history_row.keys())
-                                           date=str(history_row.get("recDate") or history_row.get("dEven") or "").replace("-","").replace("/","")
-                                           if len(date)==8 and date.isdigit():
-                                               valid_dates.append(date)
-                                   item["client_type_history"]={
-                                       "http_status":history_status,
-                                       "row_count":len(history_rows) if isinstance(history_rows,list) else None,
-                                       "valid_date_rows":len(valid_dates),
-                                       "field_names":history_keys,
-                                       "has_reported_value_fields":bool(history_keys and all(k in history_keys for k in ("buy_I_Value","sell_I_Value","buy_N_Value","sell_N_Value"))),
-                                   }
-                               except Exception as exc:
-                                   item["client_type_history"]={"error_type":type(exc).__name__}
-if not item["isin_in_marketwatch"]:
+                              try:
+                                  history_url = "https://cdn.tsetmc.com/api/ClientType/GetClientTypeHistory/" + str(row.get("insCode"))
+                                  history_request = urllib.request.Request(history_url,headers=headers,method="GET")
+                                  with urllib.request.urlopen(history_request,timeout=10) as history_response:
+                                      history_payload=json.loads(history_response.read(2_000_000).decode("utf-8-sig"))
+                                      history_status=history_response.status
+                                  history_rows=history_payload.get("clientType") if isinstance(history_payload,dict) else None
+                                  valid_dates=[]
+                                  history_keys=[]
+                                  if isinstance(history_rows,list):
+                                      for history_row in history_rows:
+                                          if not isinstance(history_row,dict):
+                                              continue
+                                          history_keys=sorted(history_row.keys())
+                                          date=str(history_row.get("recDate") or history_row.get("dEven") or "").replace("-","").replace("/","")
+                                          if len(date)==8 and date.isdigit():
+                                              valid_dates.append(date)
+                                  item["client_type_history"]={
+                                      "http_status":history_status,
+                                      "row_count":len(history_rows) if isinstance(history_rows,list) else None,
+                                      "valid_date_rows":len(valid_dates),
+                                      "field_names":history_keys,
+                                      "has_reported_value_fields":bool(history_keys and all(k in history_keys for k in ("buy_I_Value","sell_I_Value","buy_N_Value","sell_N_Value"))),
+                                  }
+                              except Exception as exc:
+                                  item["client_type_history"]={"error_type":type(exc).__name__}
+                              if not item["isin_in_marketwatch"]:
                                   try:
                                       info_url = "https://cdn.tsetmc.com/api/Instrument/GetInstrumentInfo/" + str(row.get("insCode"))
                                       info_request = urllib.request.Request(info_url,headers=headers,method="GET")
