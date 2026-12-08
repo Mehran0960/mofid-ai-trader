@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { classifyMacroEvent, parseFeedXml, parseBlsIcsEvents, parseFomcCalendarHtml, parseFedBoardCalendarHtml, parseBeaScheduleHtml, parseGdeltArticles, validateAIEventAssessments, computeReleaseSurprise, toGlobalMacroNewsDbRecord } from "../cloudflare/mofid-cross-asset-watch/event-engine.mjs";
+import { classifyMacroEvent, parseFeedXml, parseBlsIcsEvents, parseFomcCalendarHtml, parseFedBoardCalendarHtml, parseBeaScheduleHtml, parseGdeltArticles, validateAIEventAssessments, computeReleaseSurprise, toGlobalMacroNewsDbRecord, decodeAIAnalysisOutput, normalizeAIAnalysis } from "../cloudflare/mofid-cross-asset-watch/event-engine.mjs";
 const now = Date.parse("2026-12-08T18:00:00Z");
 { const rss = '<rss><channel><item><title>Fed announces policy decision</title><link>https://www.federalreserve.gov/newsevents/test.htm</link><pubDate>Tue, 08 Dec 2026 17:00:00 GMT</pubDate><description><![CDATA[Policy statement]]></description></item></channel></rss>'; const rows = parseFeedXml(rss,{id:"fed_monetary",publisher:"Federal Reserve",tier:"PRIMARY",category:"MONETARY_POLICY"},now); assert.equal(rows.length,1); assert.equal(rows[0].snippet,"Policy statement"); assert.equal(rows[0].source,"Federal Reserve"); assert.equal(classifyMacroEvent("OPEC oil supply decision"),"ENERGY"); }
 { const atom = '<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Oil supply disruption</title><link href="https://eia.gov/test" rel="alternate"/><updated>2026-12-08T17:30:00Z</updated><summary>Energy supply update</summary></entry></feed>'; const rows = parseFeedXml(atom,{id:"eia_today",publisher:"EIA",tier:"PRIMARY"},now); assert.equal(rows.length,1); assert.equal(rows[0].url,"https://eia.gov/test"); }
@@ -93,4 +93,50 @@ const now = Date.parse("2026-12-08T18:00:00Z");
   assert.equal(toGlobalMacroNewsDbRecord({...rss,url:"not-a-url"}), null);
 }
 
-console.log("event-engine tests: 13 groups passed");
+
+{
+  const valid = {
+    summary_fa:"شواهد فعلی برای یک جمع‌بندی محدود و محتاطانه کافی است.",
+    events:[{
+      headline_ids:[1,2],
+      headline:"Federal Reserve announces \"policy decision\" (with a JSON-escaped quotation)",
+      category:"MONETARY_POLICY",
+      horizon:"DAYS",
+      impacts:{
+        gold:"UNCERTAIN",oil:"UNCERTAIN",usd:"UNCERTAIN",
+        risk_assets:"UNCERTAIN",iran_fx:"UNCERTAIN",
+        tehran_equities:"UNCERTAIN",crypto:"UNCERTAIN"
+      },
+      reason_fa:"این دو منبع به یک اعلامیه رسمی واحد اشاره می‌کنند؛ واکنش بازار هنوز تأیید نشده است."
+    }],
+    risks_fa:["واکنش قیمت بازار هنوز تأیید نشده است."],
+    missing_evidence_fa:["قیمت لحظه‌ای و اجماع پیش از رویداد"]
+  };
+  const encoded = JSON.stringify(valid);
+  const decoded = decodeAIAnalysisOutput({response:{response:"prefix "+encoded+" suffix"}});
+  assert.equal(decoded.analysis.events.length,1);
+  assert.equal(normalizeAIAnalysis(decoded.analysis).events.length,1);
+
+  const malformed = decodeAIAnalysisOutput({response:encoded.slice(0,-5)});
+  assert.equal(malformed.analysis,null);
+
+  const echoedSchema = normalizeAIAnalysis({
+    ...valid,
+    events:[{...valid.events[0],headline_ids:[1,2,3,4],category:"MONETARY_POLICY|GROWTH"}]
+  });
+  assert.equal(echoedSchema,null);
+
+  const placeholder = normalizeAIAnalysis({
+    ...valid,
+    events:[{...valid.events[0],headline:"...",reason_fa:"..."}]
+  });
+  assert.equal(placeholder,null);
+
+  const noEvents = normalizeAIAnalysis({
+    summary_fa:"در داده‌های فعلی رویداد قابل اتکایی تأیید نشد.",
+    events:[],risks_fa:[],missing_evidence_fa:["شاهد مستقل کافی وجود ندارد."]
+  });
+  assert.deepEqual(noEvents.events,[]);
+}
+
+console.log("event-engine tests: 14 groups passed");

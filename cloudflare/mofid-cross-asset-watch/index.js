@@ -6,7 +6,9 @@ import {
   parseBeaScheduleHtml,
   parseGdeltArticles,
   validateAIEventAssessments,
-  toGlobalMacroNewsDbRecord
+  toGlobalMacroNewsDbRecord,
+  decodeAIAnalysisOutput,
+  normalizeAIAnalysis
 } from "./event-engine.mjs";
 
 const SYMBOLS = [
@@ -84,7 +86,7 @@ const AI_MODEL="@cf/meta/llama-3.1-8b-instruct-fp8-fast";
 async function runNewsAI(env,ts){
  const latest=await env.DB.prepare("SELECT analyzed_at_ms FROM global_ai_analysis ORDER BY analyzed_at_ms DESC LIMIT 1").first();
  if(latest?.analyzed_at_ms && ts-Number(latest.analyzed_at_ms)<30*60000)return "COOLDOWN";
- const rows=await env.DB.prepare("SELECT feed_id,title,snippet,source,url,published_at_ms FROM global_macro_news WHERE COALESCE(published_at_ms,captured_at_ms)>=? ORDER BY COALESCE(published_at_ms,captured_at_ms) DESC LIMIT 16").bind(ts-36*3600000).all();
+ const rows=await env.DB.prepare("SELECT feed_id,title,snippet,source,url,published_at_ms FROM global_macro_news WHERE COALESCE(published_at_ms,captured_at_ms)>=? ORDER BY COALESCE(published_at_ms,captured_at_ms) DESC LIMIT 12").bind(ts-36*3600000).all();
  const headlines=(rows.results||[]).map((row,index)=>({...row,id:index+1}));
  if(!headlines.length)return "NO_HEADLINES";
  if(!env.AI || typeof env.AI.run!=="function"){
@@ -124,16 +126,17 @@ async function runNewsAI(env,ts){
   }))
  };
  const system=[
-  "You are a cautious cross-asset event analyst. Use only supplied headlines, snippets and market quotes.",
-  "A headline is not proof. Never claim to have read a full article. Do not invent facts, dates, prices, statistics, consensus, probabilities or source details.",
-  "Group multiple reports about the same underlying event. Cite every supporting item only by its supplied numeric headline id.",
-  "Return conditional impact hypotheses only. Distinguish an official primary-source announcement from independent multi-publisher corroboration.",
-  "A single publisher, syndicated copies, duplicate links, opinion articles and unverified social posts are not independent corroboration.",
-  "Do not infer a market-wide regime from headlines. Price-derived regime is separately measured by the deterministic market model.",
-  "Never provide an executable instruction or buy/sell/hold recommendation. Set action to NO_AUTOMATED_TRADE.",
-  "Return a compact JSON object only, with Persian summary_fa, reason_fa, risks_fa and missing_evidence_fa.",
-  "Schema: {\"summary_fa\":\"...\",\"events\":[{\"headline_ids\":[1,2],\"headline\":\"...\",\"category\":\"MONETARY_POLICY|INFLATION|GROWTH|GEOPOLITICS|ENERGY|COMMODITIES|FX|RATES|EQUITIES|CRYPTO|OTHER\",\"horizon\":\"INTRADAY|DAYS|WEEKS|UNSPECIFIED\",\"impacts\":{\"gold\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"oil\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"usd\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"risk_assets\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"iran_fx\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"tehran_equities\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"crypto\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\"},\"reason_fa\":\"...\"}],\"risks_fa\":[\"...\"],\"missing_evidence_fa\":[\"...\"]}.",
-  "Only use real headline ids. If the evidence is insufficient, omit the event or set impacts to UNCERTAIN. Never invent consensus estimates."
+  "You are a cautious cross-asset event analyst. Use only the supplied headlines, snippets and market quotes.",
+  "Return exactly one compact, syntactically valid JSON object on one line. No markdown, code fences, prose outside the object, or trailing blank lines.",
+  "Never copy placeholder text, ellipses, vertical bars, enum lists or this instruction text into the output. Choose exactly one allowed value for every category, horizon and impact.",
+  "Create at most four distinct events. Each event must cite one to three headline IDs that genuinely describe the same underlying event. Do not combine unrelated headlines into one event. If no clear event exists, return an empty events array.",
+  "Use only real supplied headline IDs. Do not invent dates, prices, statistics, consensus, probabilities, facts or source details. Do not claim to have read full articles.",
+  "A single publisher, syndicated copies, duplicate links, opinion articles and unverified social posts are not independent corroboration. Distinguish an official primary-source announcement from independent multi-publisher corroboration.",
+  "The category must be exactly one of MONETARY_POLICY, INFLATION, GROWTH, GEOPOLITICS, ENERGY, COMMODITIES, FX, RATES, EQUITIES, CRYPTO, OTHER.",
+  "The horizon must be exactly one of INTRADAY, DAYS, WEEKS, UNSPECIFIED. Each impact must be exactly one of BULLISH, BEARISH, NEUTRAL, UNCERTAIN.",
+  "Every event must include headline_ids, a real source-grounded headline, category, horizon, all seven impact keys (gold, oil, usd, risk_assets, iran_fx, tehran_equities, crypto), and a Persian reason_fa.",
+  "Use conditional impact hypotheses only. Never infer a market-wide regime from headlines; price-derived regime is separately measured. Never provide buy, sell, hold, order or allocation instructions.",
+  "Return keys summary_fa, events, risks_fa and missing_evidence_fa. If evidence is insufficient, use an empty events array and explain what is missing."
  ].join(" ");
  try{
   const result=await env.AI.run(AI_MODEL,{
@@ -141,19 +144,14 @@ async function runNewsAI(env,ts){
     {role:"system",content:system},
     {role:"user",content:"Analyze cautiously. These are source-limited inputs; no trade instruction is permitted:\n"+JSON.stringify(input)}
    ],
-   max_tokens:1200,temperature:0.1,response_format:{type:"json_object"}
+   max_tokens:1000,temperature:0,response_format:{type:"json_object"}
   });
-  let parsed=result?.response && typeof result.response==="object"?result.response:null;
-  const raw=typeof result?.response==="string"?result.response:
-   (typeof result?.choices?.[0]?.message?.content==="string"?result.choices[0].message.content:
-   (parsed?JSON.stringify(parsed):String(result?.output_text??result?.result?.response??"")));
+  const decoded=decodeAIAnalysisOutput(result);
+  const parsed=normalizeAIAnalysis(decoded.analysis);
+  const raw=decoded.raw;
   if(!parsed){
-   const first=raw.indexOf("{"),last=raw.lastIndexOf("}");
-   if(first>=0&&last>first){try{parsed=JSON.parse(raw.slice(first,last+1));}catch{}}
-  }
-  if(!parsed||typeof parsed!=="object"||!Array.isArray(parsed.events)){
-   await env.DB.prepare("INSERT INTO global_ai_analysis(analyzed_at_ms,model_id,status,headline_count,raw_excerpt,error_code) VALUES(?,?,?,?,?,'INVALID_MODEL_JSON')").bind(ts,AI_MODEL,"INVALID_OUTPUT",headlines.length,raw.slice(0,5000)).run();
-   return "INVALID_MODEL_JSON";
+   await env.DB.prepare("INSERT INTO global_ai_analysis(analyzed_at_ms,model_id,status,headline_count,raw_excerpt,error_code) VALUES(?,?,?,?,?,'INVALID_MODEL_OUTPUT')").bind(ts,AI_MODEL,"INVALID_OUTPUT",headlines.length,raw.slice(0,5000)).run();
+   return "INVALID_MODEL_OUTPUT";
   }
   const events=validateAIEventAssessments(parsed,headlines);
   const safeList=value=>Array.isArray(value)?value.filter(x=>typeof x==="string").slice(0,4).map(x=>x.trim().slice(0,300)):[];
@@ -161,7 +159,7 @@ async function runNewsAI(env,ts){
    as_of:new Date(ts).toISOString(),
    evidence_scope:"HEADLINES_SNIPPETS_AND_MARKET_QUOTES",
    news_regime:"UNCONFIRMED",
-   summary_fa:typeof parsed.summary_fa==="string"?parsed.summary_fa.trim().slice(0,800):"شواهد کافی برای جمع‌بندی معتبر وجود ندارد.",
+   summary_fa:parsed.summary_fa,
    events,
    risks_fa:safeList(parsed.risks_fa),
    missing_evidence_fa:safeList(parsed.missing_evidence_fa),
