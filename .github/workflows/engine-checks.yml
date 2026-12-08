@@ -64,6 +64,46 @@ jobs:
       - name: Check deployed Worker module syntax
         run: node --input-type=module --check < cloudflare/mofid-cross-asset-watch/index.js && node --check cloudflare/mofid-cross-asset-watch/event-engine.mjs
 
+      - name: Smoke test live cross-asset Worker endpoints (read-only)
+        if: github.event_name != 'pull_request'
+        run: |
+          python - <<'PY'
+          import json
+          import urllib.request
+
+          base = "https://mofid-cross-asset-watch.m-hoseyni-6966.workers.dev"
+
+          def read_json(path):
+              request = urllib.request.Request(
+                  base + path,
+                  headers={"Accept": "application/json", "User-Agent": "mofid-ai-trader-smoke/1.0"},
+              )
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  if response.status != 200:
+                      raise SystemExit(f"{path}: HTTP {response.status}")
+                  return json.loads(response.read().decode("utf-8"))
+
+          health = read_json("/health")
+          assert health.get("service") == "mofid-cross-asset-watch", health
+          assert health.get("liveOrdersEnabled") is False, health
+          assert isinstance(health.get("calendarSync"), dict), health
+          assert isinstance(health.get("upcomingCalendarEvents"), int), health
+
+          calendar = read_json("/calendar?limit=10")
+          assert isinstance(calendar.get("rows"), list), calendar
+
+          print(json.dumps({
+              "service": health["service"],
+              "live_orders_enabled": health["liveOrdersEnabled"],
+              "latest_quote_rows": health.get("latestQuotes"),
+              "news_count": health.get("newsCount"),
+              "upcoming_calendar_events": health["upcomingCalendarEvents"],
+              "calendar_sync": health["calendarSync"],
+              "calendar_endpoint_rows": len(calendar["rows"]),
+              "result": "LIVE_READ_ONLY_SMOKE_OK",
+          }, ensure_ascii=False))
+          PY
+
       - name: Probe public market data (read-only, scheduled/manual only)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         continue-on-error: true
