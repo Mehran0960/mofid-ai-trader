@@ -331,6 +331,124 @@ export function toGlobalMacroNewsDbRecord(row) {
   };
 }
 
+
+function parseFirstJsonObject(text) {
+  const source = String(text || "");
+  const start = source.indexOf("{");
+  if (start < 0) return null;
+  let depth = 0, inString = false, escaped = false;
+  for (let i = start; i < source.length; i++) {
+    const char = source[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') inString = true;
+    else if (char === "{") depth++;
+    else if (char === "}") {
+      depth--;
+      if (depth === 0) {
+        try {
+          const value = JSON.parse(source.slice(start, i + 1));
+          return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function decodeAIAnalysisOutput(result) {
+  const queue = [
+    result?.response,
+    result?.choices?.[0]?.message?.content,
+    result?.output_text,
+    result?.result?.response,
+    result?.result?.output_text
+  ];
+  let raw = "";
+  while (queue.length) {
+    const candidate = queue.shift();
+    if (typeof candidate === "string") {
+      if (!raw) raw = candidate;
+      const parsed = parseFirstJsonObject(candidate);
+      if (parsed) return {analysis: parsed, raw: candidate.slice(0, 5000)};
+    } else if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+      if (Array.isArray(candidate.events)) {
+        let serialized = "";
+        try { serialized = JSON.stringify(candidate); } catch {}
+        return {analysis: candidate, raw: serialized.slice(0, 5000)};
+      }
+      for (const key of ["response", "output_text", "content", "text"]) {
+        if (candidate[key] !== undefined) queue.push(candidate[key]);
+      }
+      if (!raw) {
+        try { raw = JSON.stringify(candidate); } catch {}
+      }
+    }
+  }
+  return {analysis: null, raw: String(raw || "").slice(0, 5000)};
+}
+
+export function normalizeAIAnalysis(analysis) {
+  if (!analysis || typeof analysis !== "object" || Array.isArray(analysis) ||
+      !Array.isArray(analysis.events)) return null;
+  const cleanText = (value, max) => {
+    if (typeof value !== "string") return "";
+    const text = value.trim().replace(/\\s+/g, " ");
+    if (text.length < 8 || text === "..." || text === "…" || /\\|/.test(text)) return "";
+    return text.slice(0, max);
+  };
+  const summary = cleanText(analysis.summary_fa, 800);
+  if (!summary) return null;
+  const events = [];
+  for (const event of analysis.events.slice(0, 4)) {
+    if (!event || typeof event !== "object" || Array.isArray(event)) continue;
+    const ids = Array.isArray(event.headline_ids)
+      ? [...new Set(event.headline_ids.map(Number).filter(x => Number.isInteger(x) && x > 0))]
+      : [];
+    if (ids.length < 1 || ids.length > 3) continue;
+    const headline = cleanText(event.headline, 300);
+    const reason = cleanText(event.reason_fa, 500);
+    if (!headline || !reason ||
+        !CATEGORIES.has(event.category) || !HORIZONS.has(event.horizon)) continue;
+    const sourceImpacts = event.impacts && typeof event.impacts === "object" && !Array.isArray(event.impacts)
+      ? event.impacts : {};
+    const impacts = {};
+    let validImpacts = true;
+    for (const key of IMPACT_KEYS) {
+      if (!DIRECTIONS.has(sourceImpacts[key])) {
+        validImpacts = false;
+        break;
+      }
+      impacts[key] = sourceImpacts[key];
+    }
+    if (!validImpacts) continue;
+    events.push({
+      headline_ids: ids,
+      headline,
+      category: event.category,
+      horizon: event.horizon,
+      impacts,
+      reason_fa: reason
+    });
+  }
+  if (analysis.events.length > 0 && events.length === 0) return null;
+  const safeList = value => Array.isArray(value)
+    ? value.filter(x => typeof x === "string").map(x => cleanText(x, 300)).filter(Boolean).slice(0, 4)
+    : [];
+  return {
+    summary_fa: summary,
+    events,
+    risks_fa: safeList(analysis.risks_fa),
+    missing_evidence_fa: safeList(analysis.missing_evidence_fa)
+  };
+}
+
 function publisherKey(publisher, sourceUrl) {
   try {
     const host = new URL(sourceUrl).hostname.toLowerCase().replace(/^www\./, "");
