@@ -102,8 +102,11 @@ def market_class_is_open(row: Mapping[str, object], now: datetime) -> str | None
         lowered = name.replace("ي", "ی").replace("ك", "ک")
         if any(word in lowered for word in ("زعفران", "پسته", "گندم", "جو", "ذرت", "کشمش")):
             schedule = "agriculture"
-        else:
+        elif any(word in lowered for word in ("طلا", "سکه", "شمش", "نقره", "زر", "عیار", "مثقال", "گوهر", "کهربا", "زرفام", "gold", "silver")):
             schedule = "gold_silver"
+        else:
+            # Unknown commodity instruments must not inherit another market's calendar.
+            return None
     else:
         return None
 
