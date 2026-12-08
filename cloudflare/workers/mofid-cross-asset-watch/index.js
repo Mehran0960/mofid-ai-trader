@@ -65,7 +65,7 @@ async function fetchNews(ts){
  return Array.from(dedup.values()).slice(0,200);
 }
 
-const AI_MODEL=const AI_MODEL="@cf/meta/llama-3.1-8b-instruct-fp8-fast";
+const AI_MODEL="@cf/meta/llama-3.1-8b-instruct-fp8-fast";
 async function runNewsAI(env,ts){
  const latest=await env.DB.prepare("SELECT analyzed_at_ms FROM global_ai_analysis ORDER BY analyzed_at_ms DESC LIMIT 1").first();
  if(latest?.analyzed_at_ms && ts-Number(latest.analyzed_at_ms)<30*60000)return "COOLDOWN";
