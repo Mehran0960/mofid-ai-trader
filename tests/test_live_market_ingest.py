@@ -1,0 +1,175 @@
+import unittest
+from datetime import datetime
+from unittest.mock import Mock
+
+from mofid.market_sessions import TEHRAN
+from mofid.live_market_ingest import (
+    build_live_quotes,
+    identity_from_instrument_info,
+    identity_map_from_rows,
+    market_class_is_open,
+    market_event_age_seconds,
+    valid_isin,
+)
+
+
+def market_row(code="123456", **overrides):
+    row = {
+        "insCode": code,
+        "yVal": 300,
+        "flow": 1,
+        "lva": "فولاد",
+        "lvc": "فولاد مبارکه",
+        "qtc": 5_000_000_000,
+        "qtj": 500_000,
+        "pdv": 10_000,
+        "pClosing": 9_900,
+        "dEven": 20261209,
+        "hEven": 100000,
+    }
+    row.update(overrides)
+    return row
+
+
+class LiveMarketIngestTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 12, 9, 10, 0, 30, tzinfo=TEHRAN)
+        self.identity = {
+            "tsetmc_ins_code": "123456",
+            "isin": "IRO1TEST0001",
+            "symbol": "فولاد",
+            "market_class": "equity",
+        }
+
+    def test_valid_isin_requires_ir_prefix_and_ten_alphanumeric_characters(self):
+        self.assertTrue(valid_isin("IRO1TEST0001"))
+        self.assertTrue(valid_isin("iro1test0001"))
+        self.assertFalse(valid_isin("IRO1TEST001"))
+        self.assertFalse(valid_isin("USO1TEST0001"))
+        self.assertFalse(valid_isin(None))
+
+    def test_instrument_info_must_match_exact_ins_code_and_have_isin(self):
+        payload = {
+            "instrumentInfo": {
+                "insCode": "123456",
+                "cIsin": "IRO1TEST0001",
+                "lVal18AFC": "فولاد",
+            }
+        }
+        result = identity_from_instrument_info(payload, "123456", market_row())
+        self.assertEqual(result["isin"], "IRO1TEST0001")
+        self.assertEqual(result["tsetmc_ins_code"], "123456")
+        self.assertIsNone(identity_from_instrument_info(payload, "654321", market_row()))
+        bad = {"instrumentInfo": {"insCode": "123456", "cIsin": "NOT-AN-ISIN"}}
+        self.assertIsNone(identity_from_instrument_info(bad, "123456", market_row()))
+
+    def test_identity_cache_rejects_bad_codes_and_invalid_isins(self):
+        identities = identity_map_from_rows([
+            {"tsetmc_ins_code":"123456","isin":"IRO1TEST0001","symbol":"فولاد","market_class":"equity"},
+            {"tsetmc_ins_code":"bad","isin":"IRO1TEST0002","symbol":"bad"},
+            {"tsetmc_ins_code":"123457","isin":"bad","symbol":"bad"},
+            {"tsetmc_ins_code":"123458","isin":"IRO1TEST0003","symbol":""},
+            None,
+        ])
+        self.assertEqual(list(identities), ["123456"])
+        self.assertEqual(identities["123456"]["isin"], "IRO1TEST0001")
+
+    def test_marketwatch_event_time_is_fresh_only_for_current_tehran_day(self):
+        row = market_row()
+        self.assertEqual(market_event_age_seconds(row, self.now), 30)
+        self.assertIsNone(market_event_age_seconds(
+            market_row(dEven=20261208), self.now
+        ))
+        self.assertIsNone(market_event_age_seconds(
+            market_row(hEven=95900), self.now
+        ))
+        self.assertIsNone(market_event_age_seconds(
+            market_row(hEven=250000), self.now
+        ))
+
+    def test_market_class_must_be_open_before_quote_is_built(self):
+        self.assertEqual(market_class_is_open(market_row(), self.now), "equity")
+        closed = datetime(2026, 12, 9, 14, 0, 30, tzinfo=TEHRAN)
+        self.assertIsNone(market_class_is_open(market_row(hEven=140000), closed))
+        self.assertIsNone(market_class_is_open(
+            market_row(yVal=999, flow=0), self.now
+        ))
+
+    def test_cached_identity_builds_exact_fresh_allowlisted_quote(self):
+        identities = {"123456": self.identity.copy()}
+        result = build_live_quotes(
+            [market_row()], identities, self.now,
+            identity_fetcher=Mock(side_effect=AssertionError("cache should be used")),
+            sleep_fn=Mock(),
+        )
+        self.assertEqual(len(result["quotes"]), 1)
+        quote = result["quotes"][0]
+        self.assertEqual(quote["isin"], "IRO1TEST0001")
+        self.assertEqual(quote["tsetmc_ins_code"], "123456")
+        self.assertEqual(quote["last_price"], 10_000)
+        self.assertEqual(quote["close_price"], 9_900)
+        self.assertEqual(quote["tsetmc_event_date"], 20261209)
+        self.assertEqual(quote["tsetmc_event_time"], 100000)
+        self.assertEqual(quote["market_watch_age_seconds"], 30)
+        self.assertIsNone(quote["best_buy_price"])
+        self.assertNotIn("account", quote)
+        self.assertEqual(result["identities_fetched"], 0)
+
+    def test_missing_identity_is_fetched_and_cached_once(self):
+        fetcher = Mock(return_value=self.identity.copy())
+        identities = {}
+        result = build_live_quotes(
+            [market_row()], identities, self.now,
+            identity_fetcher=fetcher, sleep_fn=Mock(),
+        )
+        self.assertEqual(fetcher.call_count, 1)
+        self.assertEqual(len(result["quotes"]), 1)
+        self.assertEqual(identities["123456"]["isin"], "IRO1TEST0001")
+        self.assertEqual(result["identities_fetched"], 1)
+
+    def test_identity_lookup_is_capped_per_run(self):
+        rows = [market_row(str(100000+i)) for i in range(25)]
+        fetcher = Mock(return_value=None)
+        result = build_live_quotes(
+            rows, {}, self.now,
+            identity_fetcher=fetcher, max_new_identities=20,
+            sleep_fn=Mock(),
+        )
+        self.assertEqual(fetcher.call_count, 20)
+        self.assertEqual(result["identities_fetched"], 20)
+        self.assertEqual(result["unmapped_count"], 25)
+        self.assertEqual(result["quotes"], [])
+
+    def test_stale_rows_are_not_fetched_or_ingested(self):
+        fetcher = Mock(return_value=self.identity.copy())
+        result = build_live_quotes(
+            [market_row(hEven=95900)], {}, self.now,
+            identity_fetcher=fetcher, sleep_fn=Mock(),
+        )
+        self.assertEqual(fetcher.call_count, 0)
+        self.assertEqual(result["quotes"], [])
+        self.assertEqual(result["selected_count"], 0)
+
+    def test_prior_day_rows_are_not_fetched_or_ingested(self):
+        fetcher = Mock(return_value=self.identity.copy())
+        result = build_live_quotes(
+            [market_row(dEven=20261208)], {}, self.now,
+            identity_fetcher=fetcher, sleep_fn=Mock(),
+        )
+        self.assertEqual(fetcher.call_count, 0)
+        self.assertEqual(result["quotes"], [])
+
+    def test_closed_market_rows_are_not_fetched_or_ingested(self):
+        closed = datetime(2026, 12, 9, 14, 0, 30, tzinfo=TEHRAN)
+        fetcher = Mock(return_value=self.identity.copy())
+        result = build_live_quotes(
+            [market_row(hEven=140000)], {}, closed,
+            identity_fetcher=fetcher, sleep_fn=Mock(),
+        )
+        self.assertEqual(fetcher.call_count, 0)
+        self.assertEqual(result["quotes"], [])
+        self.assertEqual(result["selected_count"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
