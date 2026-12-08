@@ -4,14 +4,13 @@
 
 - Worker: `mofid-cross-asset-watch`
 - Existing schedule: `*/15 * * * *` (every 15 minutes, UTC)
-- No additional Cron Trigger was added. The Cloudflare account is already at its Free-plan limit of five Cron Triggers.
-- The Worker continues to use the existing D1 database `mofid-equity-shadow` and Workers AI binding.
+- No additional Cron Trigger is used for macro-calendar refresh. The same Worker refreshes the official calendar at most every six hours.
+- D1: `mofid-equity-shadow`; Workers AI binding: `AI`.
+- Canonical deploy source: `cloudflare/mofid-cross-asset-watch/`. The `cloudflare/workers/mofid-cross-asset-watch/` copy is a source mirror and must remain identical.
 
-## Coverage
+## Cross-asset prices
 
-### Market series
-
-The monitor currently polls the following Yahoo Finance chart symbols:
+The monitor polls these Yahoo Finance chart symbols:
 
 - Gold and silver futures: `GC=F`, `SI=F`
 - WTI and Brent crude: `CL=F`, `BZ=F`
@@ -22,28 +21,42 @@ The monitor currently polls the following Yahoo Finance chart symbols:
 - EUR/USD, USD/JPY, USD/CNY: `EURUSD=X`, `USDJPY=X`, `USDCNY=X`
 - Nikkei 225 and Bitcoin: `^N225`, `BTC-USD`
 
-**Quote-source limitation:** the current quote endpoint is Yahoo Finance's unofficial public chart endpoint, not a guaranteed exchange-grade feed. Every quote retains its status and timestamp. A `CLOSED_LAST_QUOTE` or stale quote is context only and must not be interpreted as a live tradable price.
+**Quote-source limitation:** the Yahoo Finance chart endpoint is unofficial and is not an exchange-grade executable quote feed. Every quote retains its status and timestamp. A `CLOSED_LAST_QUOTE` or stale quote is context only and must not be interpreted as a live tradable price.
 
-### News and events
+## News feed coverage
 
-RSS sources are refreshed at a 15-minute cadence:
+The worker checks 10 feeds every 15 minutes, subject to successful source responses:
 
 - Federal Reserve monetary-policy press releases: `https://www.federalreserve.gov/feeds/press_monetary.xml`
-- BLS latest economic releases: `https://www.bls.gov/feed/bls_latest.rss`
-- Aggregated global monetary-policy and inflation headlines
-- Commodity headlines covering gold, silver, oil and energy
-- Geopolitical headlines covering Iran, Israel, sanctions, shipping corridors, Ukraine and Taiwan
-- Persian-language Iranian economy, currency, gold-fund and market headlines
+- BLS latest release feed: `https://www.bls.gov/feed/bls_latest.rss`
+- EIA press releases and Today in Energy: `https://www.eia.gov/rss/press_rss.xml`, `https://www.eia.gov/rss/todayinenergy.xml`
+- ECB press and statistical feeds: `https://www.ecb.europa.eu/rss/press.html`, `https://www.ecb.europa.eu/rss/statpress.html`
+- Aggregated global macro, commodity, geopolitical and Iranian-economy discovery feeds.
 
-Articles are retained with their publisher, publication time and source URL. Duplicate article URLs are ignored by the existing D1 key.
+Official feeds are marked by their source IDs. Google News is discovery/aggregation, not primary evidence. The parser supports RSS and Atom entries, retains publisher, publication time, capture time, source URL and feed ID, and deduplicates identical article URLs before storage.
 
-## Analysis
+## Official macro calendar
 
-- The AI analysis runs at most once every 30 minutes, subject to new available headlines and Workers AI quota.
-- It receives no more than eight concise headlines plus selected cross-asset market context.
-- Output is parsed and validated against a compact schema. Persisted event records are linked back to the original headline and URL. If the model response is malformed, a rules-only fallback records headline categories with all market impacts marked UNCERTAIN; it cannot set a market regime or a trade direction.
-- Unsupported effects must remain `UNCERTAIN`; old/closed market quotes are not live evidence.
-- The analysis forcibly sets `action: NO_AUTOMATED_TRADE`. It is research context, not an execution signal.
+The Worker refreshes three first-party calendars, with a six-hour D1 cooldown:
+
+1. BLS release calendar ICS: `https://www.bls.gov/schedule/news_release/bls.ics`. It can supply date-only or timed events, including the source time zone.
+2. Federal Reserve FOMC calendar: `https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm`. It supplies meeting dates; when the page does not specify the decision time, the stored record remains `DATE_ONLY` with `scheduled_at_ms=null`.
+3. BEA release schedule: `https://www.bea.gov/news/schedule`. The current schedule provides Eastern Time publication slots; the parser converts those to UTC using the `America/New_York` zone.
+
+Calendar rows are persisted in `global_macro_calendar`; sync health and last success are persisted in `global_calendar_sync_state`. The read-only endpoint is `/calendar?limit=50`; `/health` reports calendar count and sync state.
+
+## Evidence and AI assessment rules
+
+- The AI analysis runs no more often than once every 30 minutes and uses up to 16 recent headline records plus timestamped cross-asset context.
+- Model events must reference actual headline IDs. Invalid or fabricated IDs are discarded.
+- Two articles from the same publisher do not count as independent corroboration. A single-source story remains `SINGLE_SOURCE_UNCONFIRMED`.
+- A single official primary-source record can establish that the institution issued an announcement, but it does not establish how the market will react. Its asset impacts remain `UNCERTAIN`.
+- Directional impact fields are admitted only when at least two distinct publishers corroborate the event. Even then they are hypotheses, not market confirmation.
+- No numeric probability or model-confidence score is emitted. Calibration is `NOT_CALIBRATED`; the market response and the Iran transmission path still need separate confirmation.
+- News-derived regime is `UNCONFIRMED`. The deterministic price-derived cross-asset context remains a separate analytical layer.
+- Every output is forced to `NO_AUTOMATED_TRADE`.
+
+The release-surprise helper calculates only the arithmetic difference between an actual value and a supplied consensus. Consensus data is not yet sourced/ingested as a production feed, so no release-surprise direction is inferred when either side is missing.
 
 ## Execution status and gates
 

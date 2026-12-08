@@ -38,6 +38,15 @@ jobs:
             echo "available=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Apply remote D1 migrations
+        if: steps.credential.outputs.available == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: "10dc992b8d84b77f509975e21ce5499d"
+          workingDirectory: "cloudflare/mofid-cross-asset-watch"
+          command: d1 execute mofid-equity-shadow --remote --file migrations/0003_global_macro_calendar.sql --yes
+
       - name: Deploy Cloudflare Worker
         if: steps.credential.outputs.available == 'true'
         uses: cloudflare/wrangler-action@v3

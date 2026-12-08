@@ -1,0 +1,288 @@
+const MONTHS = {
+  january: 1, february: 2, march: 3, april: 4, may: 5, june: 6,
+  july: 7, august: 8, september: 9, october: 10, november: 11, december: 12
+};
+
+const RULES = [
+  ["MONETARY_POLICY", /\b(fomc|federal reserve|central bank|interest rate|rate decision|ecb|bank of england|boj|monetary policy)\b|نرخ بهره|بانک مرکزی|سیاست پولی/i],
+  ["INFLATION", /\b(cpi|pce|ppi|inflation|consumer price|producer price|wage growth)\b|تورم|شاخص قیمت/i],
+  ["GROWTH", /\b(gdp|payrolls|employment|unemployment|retail sales|industrial production|pmi|recession)\b|رشد اقتصادی|اشتغال/i],
+  ["GEOPOLITICS", /\b(war|military|missile|troops|naval|sanction|sanctions|ceasefire|invasion|conflict|strait of hormuz|red sea|taiwan|ukraine|iran|israel)\b|جنگ|تحریم|تنش|ناو|موشک|تنگه هرمز/i],
+  ["ENERGY", /\b(oil|crude|brent|wti|natural gas|opec|petroleum|energy supply|pipeline|lng)\b|نفت|گاز|انرژی|اوپک/i],
+  ["COMMODITIES", /\b(gold|silver|copper|aluminum|wheat|corn|soybean|commodity|commodities)\b|طلا|نقره|مس|آلومینیوم|کالا/i],
+  ["FX", /\b(fx|foreign exchange|currency|dollar|euro|yen|yuan|exchange rate)\b|ارز|دلار|یورو|نرخ ارز/i],
+  ["RATES", /\b(treasury yield|bond yield|yield curve|auction|government bond)\b|بازده اوراق|حراج اوراق/i],
+  ["EQUITIES", /\b(stock market|equities|shares|s&p 500|nasdaq|dow jones|equity index)\b|بورس|سهام|شاخص/i],
+  ["CRYPTO", /\b(bitcoin|crypto|cryptocurrency|ethereum|digital assets)\b|بیت.?کوین|رمزارز/i]
+];
+const PRIMARY = new Set(["fed_monetary", "bls_economic_data", "eia_press", "eia_today", "ecb_press", "ecb_stats"]);
+const IMPACT_KEYS = ["gold", "oil", "usd", "risk_assets", "iran_fx", "tehran_equities", "crypto"];
+const DIRECTIONS = new Set(["BULLISH", "BEARISH", "NEUTRAL", "UNCERTAIN"]);
+const CATEGORIES = new Set(["MONETARY_POLICY", "INFLATION", "GROWTH", "GEOPOLITICS", "ENERGY", "COMMODITIES", "FX", "RATES", "EQUITIES", "CRYPTO", "OTHER"]);
+const HORIZONS = new Set(["INTRADAY", "DAYS", "WEEKS", "UNSPECIFIED"]);
+
+function decode(value = "") {
+  return String(value).replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">").replace(/&quot;/gi, '"').replace(/&apos;/gi, "'")
+    .replace(/&#39;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
+}
+
+function clean(value = "") {
+  const text = String(value).replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]*>/g, " ");
+  return decode(text).replace(/\s+/g, " ").trim();
+}
+
+function textTag(block, tag) {
+  const re = new RegExp("<(?:[a-z0-9_-]+:)?" + tag + "(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[a-z0-9_-]+:)?" + tag + ">", "i");
+  const m = String(block).match(re);
+  return m ? clean(m[1]) : "";
+}
+
+function linkTag(block) {
+  const atom = String(block).match(/<link\b[^>]*href=["']([^"']+)["'][^>]*>/i);
+  if (atom) return decode(atom[1]).trim();
+  return textTag(block, "link");
+}
+
+function httpUrl(value) {
+  try {
+    const url = new URL(value);
+    return ["https:", "http:"].includes(url.protocol) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+export function classifyMacroEvent(value = "") {
+  const source = String(value);
+  for (const [category, pattern] of RULES) if (pattern.test(source)) return category;
+  return "OTHER";
+}
+
+export function parseFeedXml(xml, metadata, capturedAt = Date.now(), maxAgeDays = 14) {
+  const source = String(xml || "").replace(/\r\n[ \t]/g, "").replace(/\n[ \t]/g, "");
+  const blocks = [...source.matchAll(/<(item|entry)\b[^>]*>([\s\S]*?)<\/\1>/gi)];
+  const output = [];
+  for (const match of blocks.slice(0, 40)) {
+    const block = match[2];
+    const title = textTag(block, "title").slice(0, 500);
+    const url = httpUrl(linkTag(block));
+    const dateText = textTag(block, "pubDate") || textTag(block, "published") || textTag(block, "updated") || textTag(block, "date");
+    const published = Date.parse(dateText);
+    const snippet = (textTag(block, "description") || textTag(block, "summary") || textTag(block, "content")).slice(0, 1200);
+    const sourceName = (textTag(block, "source") || metadata.publisher || "").slice(0, 120);
+    if (!title || !url) continue;
+    if (Number.isFinite(published) && (published > capturedAt + 5 * 60000 || capturedAt - published > maxAgeDays * 86400000)) continue;
+    output.push({
+      feed_id: metadata.id, url, title, snippet, source: sourceName || null,
+      published_at_ms: Number.isFinite(published) ? published : null,
+      captured_at_ms: capturedAt, source_tier: metadata.tier || "AGGREGATED",
+      category: metadata.category || classifyMacroEvent(title + " " + snippet)
+    });
+  }
+  return output;
+}
+
+function unfoldIcs(value = "") {
+  return String(value).replace(/\r?\n[ \t]/g, "").replace(/\r/g, "");
+}
+
+function unescapeIcs(value = "") {
+  return String(value).replace(/\\n/gi, "\n").replace(/\\,/g, ",")
+    .replace(/\\;/g, ";").replace(/\\\\/g, "\\").trim();
+}
+
+function parseYmd(value) {
+  const match = String(value).match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (!match) return null;
+  return {year: Number(match[1]), month: Number(match[2]), day: Number(match[3])};
+}
+
+function localTimeToUtc(dateText, timeText, timeZone) {
+  const date = parseYmd(dateText);
+  const time = String(timeText).match(/^(\d{2})(\d{2})(\d{2})?$/);
+  if (!date || !time) return null;
+  const target = Date.UTC(date.year, date.month - 1, date.day, Number(time[1]), Number(time[2]), Number(time[3] || 0));
+  let guess = target;
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+  });
+  for (let i = 0; i < 3; i++) {
+    const parts = Object.fromEntries(formatter.formatToParts(new Date(guess))
+      .filter(x => x.type !== "literal").map(x => [x.type, Number(x.value)]));
+    const shown = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+    guess += target - shown;
+  }
+  return guess;
+}
+
+function calendarRecord(sourceId, sourceUrl, name, category, country, date, timeMs, zone, precision, raw) {
+  const slug = String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 70);
+  return {
+    event_id: sourceId + ":" + date + ":" + slug,
+    source_id: sourceId, source_url: sourceUrl, event_name: String(name).slice(0, 250),
+    event_category: category || classifyMacroEvent(name), country_code: country,
+    scheduled_date: date, scheduled_at_ms: Number.isFinite(timeMs) ? timeMs : null,
+    time_zone: zone, time_precision: precision, status: "SCHEDULED", raw_text: String(raw || "").slice(0, 1000)
+  };
+}
+
+export function parseBlsIcsEvents(ics, nowMs = Date.now()) {
+  const events = [];
+  const blocks = unfoldIcs(ics).split(/BEGIN:VEVENT/i).slice(1);
+  for (const block of blocks) {
+    const body = block.split(/END:VEVENT/i)[0] || "";
+    const start = body.split("\n").find(x => /^DTSTART(?:;[^:]*)?:/i.test(x));
+    const summary = body.split("\n").find(x => /^SUMMARY(?:;[^:]*)?:/i.test(x));
+    if (!start || !summary) continue;
+    const colon = start.indexOf(":");
+    const params = start.slice(0, colon);
+    const value = start.slice(colon + 1).trim();
+    const zoneMatch = params.match(/TZID=([^;:]+)/i);
+    let zone = zoneMatch ? zoneMatch[1] : "America/New_York";
+    const name = unescapeIcs(summary.slice(summary.indexOf(":") + 1));
+    let date = null, timeMs = null, precision = "DATE_ONLY";
+    if (/^\d{8}$/.test(value)) {
+      const p = parseYmd(value);
+      if (!p) continue;
+      date = p.year + "-" + String(p.month).padStart(2, "0") + "-" + String(p.day).padStart(2, "0");
+    } else {
+      const utc = value.match(/^(\d{8})T(\d{6})Z$/i);
+      const local = value.match(/^(\d{8})T(\d{4})(\d{2})?$/i);
+      const p = parseYmd(utc ? utc[1] : local && local[1]);
+      if (!p) continue;
+      date = p.year + "-" + String(p.month).padStart(2, "0") + "-" + String(p.day).padStart(2, "0");
+      if (utc) zone = "UTC";
+      timeMs = utc
+        ? Date.UTC(p.year, p.month - 1, p.day, Number(utc[2].slice(0, 2)), Number(utc[2].slice(2, 4)), Number(utc[2].slice(4, 6)))
+        : localTimeToUtc(local[1], local[2] + (local[3] || "00") + "00", zone);
+      if (timeMs !== null) precision = "MINUTE";
+    }
+    const day = Date.parse(date + "T00:00:00Z");
+    if (day < nowMs - 14 * 86400000 || day > nowMs + 200 * 86400000) continue;
+    events.push(calendarRecord("bls_calendar", "https://www.bls.gov/schedule/news_release/bls.ics",
+      name, classifyMacroEvent(name), "US", date, timeMs, zone, precision, start + " | " + summary));
+  }
+  return events;
+}
+
+export function parseFomcCalendarHtml(html, nowMs = Date.now()) {
+  const plain = clean(String(html).replace(/<script\b[\s\S]*?<\/script>/gi, " ")).replace(/\s+/g, " ");
+  const sections = [...plain.matchAll(/\b(20\d{2})\s+FOMC Meetings([\s\S]*?)(?=\b20\d{2}\s+FOMC Meetings|$)/gi)];
+  const events = [];
+  for (const section of sections) {
+    const year = Number(section[1]);
+    const pattern = /\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})\s*[-–]\s*(\d{1,2})\s*\*?/gi;
+    for (const m of section[2].matchAll(pattern)) {
+      const month = MONTHS[m[1].toLowerCase()];
+      const day = Number(m[3]);
+      const date = year + "-" + String(month).padStart(2, "0") + "-" + String(day).padStart(2, "0");
+      const dateMs = Date.parse(date + "T00:00:00Z");
+      if (dateMs < nowMs - 14 * 86400000 || dateMs > nowMs + 500 * 86400000) continue;
+      events.push(calendarRecord("fomc_calendar", "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+        "FOMC policy decision date (" + m[1] + " " + day + ", " + year + ")", "MONETARY_POLICY", "US",
+        date, null, "America/New_York", "DATE_ONLY", m[0]));
+    }
+  }
+  return events;
+}
+
+export function parseBeaScheduleHtml(html, nowMs = Date.now()) {
+  const sourceUrl = "https://www.bea.gov/news/schedule";
+  const content = String(html || "");
+  const yearMatch = clean(content).match(/\bYear\s+(20\d{2})\b/i) || content.match(/<option(?=[^>]*selected)[^>]*>(20\d{2})<\/option>/i) || content.match(/value=["'](20\d{2})["'](?=[^>]*selected)/i);
+  const defaultYear = yearMatch ? Number(yearMatch[1]) : new Date(nowMs).getUTCFullYear();
+  const events = [];
+  for (const row of content.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    const rowHtml = row[1];
+    const rowText = clean(rowHtml);
+    const m = rowText.match(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})\s+(\d{1,2}:\d{2})\s*(AM|PM)\b([\s\S]*)/i);
+    if (!m) continue;
+    const month = MONTHS[m[1].toLowerCase()];
+    const day = Number(m[2]);
+    const parts = m[3].split(":").map(Number);
+    const suffix = m[4].toUpperCase();
+    const hour = (parts[0] % 12) + (suffix === "PM" ? 12 : 0);
+    const date = defaultYear + "-" + String(month).padStart(2, "0") + "-" + String(day).padStart(2, "0");
+    const timeMs = localTimeToUtc(String(defaultYear) + String(month).padStart(2, "0") + String(day).padStart(2, "0"),
+      String(hour).padStart(2, "0") + String(parts[1]).padStart(2, "0") + "00", "America/New_York");
+    const dateMs = Date.parse(date + "T00:00:00Z");
+    if (dateMs < nowMs - 14 * 86400000 || dateMs > nowMs + 200 * 86400000) continue;
+    const links = [...rowHtml.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
+    const meaningful = links.find(x => !/^view$/i.test(clean(x[2])));
+    const url = meaningful
+      ? (meaningful[1].startsWith("http") ? meaningful[1] : new URL(meaningful[1], "https://www.bea.gov").href)
+      : sourceUrl;
+    let name = clean(meaningful ? meaningful[2] : m[5]).replace(/\s*View\s*$/i, "").trim();
+    if (!name) name = "BEA economic release";
+    events.push(calendarRecord("bea_calendar", url, name, classifyMacroEvent(name), "US", date,
+      timeMs, "America/New_York", "MINUTE", rowText));
+  }
+  return events;
+}
+
+function publisherKey(publisher, sourceUrl) {
+  const name = String(publisher || "").toLowerCase().replace(/\b(the|news|media|group|network|inc|ltd|co)\b/g, "").replace(/[^a-z0-9]+/g, "");
+  if (name && name !== "unknown" && name !== "googlenews") return name;
+  try {
+    const host = new URL(sourceUrl).hostname.toLowerCase().replace(/^www\./, "");
+    return host === "news.google.com" ? "" : host;
+  } catch {
+    return "";
+  }
+}
+
+export function validateAIEventAssessments(analysis, headlines) {
+  const byId = new Map(headlines.map(row => [Number(row.id), row]));
+  const output = [];
+  for (const event of (Array.isArray(analysis && analysis.events) ? analysis.events.slice(0, 6) : [])) {
+    let ids = Array.isArray(event.headline_ids) ? event.headline_ids :
+      (Array.isArray(event.source_headline_ids) ? event.source_headline_ids :
+        (event.headline_id !== undefined ? [event.headline_id] : []));
+    ids = [...new Set(ids.map(Number).filter(x => Number.isInteger(x) && byId.has(x)))];
+    if (!ids.length) continue;
+    const sources = ids.map(id => byId.get(id));
+    const publishers = new Set(sources.map(x => publisherKey(x.source, x.url)).filter(Boolean));
+    const official = sources.some(x => PRIMARY.has(String(x.feed_id || "")));
+    const corroborated = publishers.size >= 2;
+    const impactsIn = event.impacts || {};
+    const conditional = {}, impacts = {};
+    for (const key of IMPACT_KEYS) {
+      conditional[key] = DIRECTIONS.has(impactsIn[key]) ? impactsIn[key] : "UNCERTAIN";
+      impacts[key] = corroborated ? conditional[key] : "UNCERTAIN";
+    }
+    output.push({
+      category: CATEGORIES.has(event.category) ? event.category : "OTHER",
+      horizon: HORIZONS.has(event.horizon) ? event.horizon : "UNSPECIFIED",
+      headline_ids: ids,
+      headline: String(event.headline || sources[0].title).slice(0, 300),
+      evidence_status: corroborated ? "MULTI_PUBLISHER_CORROBORATED" : official ? "OFFICIAL_PRIMARY_SOURCE" : "SINGLE_SOURCE_UNCONFIRMED",
+      evidence_strength: corroborated ? "HIGHER_BUT_UNCALIBRATED" : official ? "PRIMARY_SOURCE_FACT_ONLY" : "LOW",
+      independent_publisher_count: publishers.size,
+      sources: sources.map(x => ({feed_id:x.feed_id, publisher:x.source || "unknown", url:x.url, published_at_ms:x.published_at_ms || null})),
+      impacts, conditional_impacts: conditional,
+      impact_status: "HYPOTHESIS_ONLY_NOT_MARKET_CONFIRMED",
+      interpretation_fa: typeof event.reason_fa === "string" ? event.reason_fa.slice(0, 500) : "",
+      model_confidence: "NOT_CALIBRATED", probability: null,
+      action_gate: "BLOCKED_PENDING_MARKET_AND_PORTFOLIO_CONFIRMATION"
+    });
+  }
+  return output;
+}
+
+export function computeReleaseSurprise(actual, consensus, tolerance = 0) {
+  const a = Number(actual), e = Number(consensus), t = Number(tolerance);
+  if (!Number.isFinite(a) || !Number.isFinite(e) || !Number.isFinite(t) || t < 0) {
+    return {status:"NOT_CALCULABLE", direction:"UNKNOWN", difference:null, reason:"ACTUAL_OR_CONSENSUS_MISSING_OR_INVALID"};
+  }
+  const difference = a - e;
+  const direction = Math.abs(difference) <= t ? "IN_LINE" : difference > 0 ? "ABOVE_EXPECTATION" : "BELOW_EXPECTATION";
+  return {status:"CALCULATED", direction, difference:Number(difference.toFixed(8)), actual:a, consensus:e,
+    tolerance:t, interpretation:"RAW_SURPRISE_ONLY_NO_ASSET_DIRECTION_OR_TRADE_SIGNAL"};
+}

@@ -6,6 +6,8 @@ on:
       - main
     paths:
       - "mofid/**"
+      - "cloudflare/mofid-cross-asset-watch/**"
+      - "cloudflare/workers/mofid-cross-asset-watch/**"
       - "tests/**"
       - ".github/workflows/engine-checks.yml"
   workflow_dispatch:
@@ -18,6 +20,8 @@ on:
       - main
     paths:
       - "mofid/**"
+      - "cloudflare/mofid-cross-asset-watch/**"
+      - "cloudflare/workers/mofid-cross-asset-watch/**"
       - "tests/**"
       - ".github/workflows/engine-checks.yml"
 
@@ -48,6 +52,17 @@ jobs:
 
       - name: Run safety and native TSETMC tick tests
         run: python -m unittest discover -s tests -v
+
+      - name: Set up Node.js for macro event engine tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Test event calendar, news evidence and release surprise engine
+        run: node tests/test_event_engine.mjs
+
+      - name: Check deployed Worker module syntax
+        run: node --input-type=module --check < cloudflare/mofid-cross-asset-watch/index.js && node --check cloudflare/mofid-cross-asset-watch/event-engine.mjs
 
       - name: Probe public market data (read-only, scheduled/manual only)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

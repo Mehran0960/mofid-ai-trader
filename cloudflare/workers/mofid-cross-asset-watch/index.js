@@ -1,3 +1,11 @@
+import {
+  parseFeedXml,
+  parseBlsIcsEvents,
+  parseFomcCalendarHtml,
+  parseBeaScheduleHtml,
+  validateAIEventAssessments
+} from "./event-engine.mjs";
+
 const SYMBOLS = [
 ["GC=F","Gold futures","precious_metals"],["SI=F","Silver futures","precious_metals"],
 ["CL=F","WTI crude","energy"],["BZ=F","Brent crude","energy"],["HG=F","Copper futures","metals"],
@@ -6,14 +14,18 @@ const SYMBOLS = [
 ["USDJPY=X","USD/JPY","fx"],["USDCNY=X","USD/CNY","fx"],["^N225","Nikkei 225","equities"],["BTC-USD","Bitcoin","crypto"]
 ];
 const FEEDS=[
-["fed_monetary","https://www.federalreserve.gov/feeds/press_monetary.xml"],
-["bls_economic_data","https://www.bls.gov/feed/bls_latest.rss"],
-["global_macro","https://news.google.com/rss/search?q=%22Federal+Reserve%22+OR+FOMC+OR+%22interest+rate%22+OR+CPI+OR+PCE+OR+%22Treasury+yield%22+OR+payrolls&hl=en-US&gl=US&ceid=US:en"],
-["commodities","https://news.google.com/rss/search?q=gold+OR+bullion+OR+XAU+OR+silver+OR+%22crude+oil%22+OR+OPEC+OR+Brent+OR+WTI+OR+%22natural+gas%22&hl=en-US&gl=US&ceid=US:en"],
-["geopolitics","https://news.google.com/rss/search?q=Iran+OR+Israel+OR+%22Strait+of+Hormuz%22+OR+%22Red+Sea%22+OR+sanctions+OR+Ukraine+OR+Taiwan+OR+%22military+escalation%22&hl=en-US&gl=US&ceid=US:en"],
-["iran_economy","https://news.google.com/rss/search?q=%D8%A8%D9%88%D8%B1%D8%B3+%D8%A7%DB%8C%D8%B1%D8%A7%D9%86+OR+%D9%82%DB%8C%D9%85%D8%AA+%D8%AF%D9%84%D8%A7%D8%B1+OR+%D9%86%D8%B1%D8%AE+%D8%A7%D8%B1%D8%B2+OR+%D8%B5%D9%86%D8%AF%D9%88%D9%82+%D8%B7%D9%84%D8%A7+OR+%D8%A8%D8%A7%D9%86%DA%A9+%D9%85%D8%B1%DA%A9%D8%B2%DB%8C+OR+%D8%AA%D8%AD%D8%B1%DB%8C%D9%85+OR+%D8%AA%D9%86%D8%B4+%D9%86%D8%B8%D8%A7%D9%85%DB%8C&hl=fa&gl=IR&ceid=IR:fa"]
+["fed_monetary","https://www.federalreserve.gov/feeds/press_monetary.xml","Federal Reserve","PRIMARY","MONETARY_POLICY"],
+["bls_economic_data","https://www.bls.gov/feed/bls_latest.rss","Bureau of Labor Statistics","PRIMARY","GROWTH"],
+["eia_press","https://www.eia.gov/rss/press_rss.xml","U.S. Energy Information Administration","PRIMARY","ENERGY"],
+["eia_today","https://www.eia.gov/rss/todayinenergy.xml","U.S. Energy Information Administration","PRIMARY","ENERGY"],
+["ecb_press","https://www.ecb.europa.eu/rss/press.html","European Central Bank","PRIMARY","MONETARY_POLICY"],
+["ecb_stats","https://www.ecb.europa.eu/rss/statpress.html","European Central Bank","PRIMARY","INFLATION"],
+["global_macro","https://news.google.com/rss/search?q=%22Federal+Reserve%22+OR+FOMC+OR+%22interest+rate%22+OR+CPI+OR+PCE+OR+%22Treasury+yield%22+OR+payrolls&hl=en-US&gl=US&ceid=US:en","Google News","AGGREGATED","OTHER"],
+["commodities","https://news.google.com/rss/search?q=gold+OR+bullion+OR+XAU+OR+silver+OR+%22crude+oil%22+OR+OPEC+OR+Brent+OR+WTI+OR+%22natural+gas%22&hl=en-US&gl=US&ceid=US:en","Google News","AGGREGATED","COMMODITIES"],
+["geopolitics","https://news.google.com/rss/search?q=Iran+OR+Israel+OR+%22Strait+of+Hormuz%22+OR+%22Red+Sea%22+OR+sanctions+OR+Ukraine+OR+Taiwan+OR+%22military+escalation%22&hl=en-US&gl=US&ceid=US:en","Google News","AGGREGATED","GEOPOLITICS"],
+["iran_economy","https://news.google.com/rss/search?q=%D8%A8%D9%88%D8%B1%D8%B3+%D8%A7%DB%8C%D8%B1%D8%A7%D9%86+OR+%D9%82%DB%8C%D9%85%D8%AA+%D8%AF%D9%84%D8%A7%D8%B1+OR+%D9%86%D8%B1%D8%AE+%D8%A7%D8%B1%D8%B2+OR+%D8%B5%D9%86%D8%AF%D9%88%D9%82+%D8%B7%D9%84%D8%A7+OR+%D8%A8%D8%A7%D9%86%DA%A9+%D9%85%D8%B1%D8%AC%D8%B2%D9%8A+OR+%D8%AA%D8%AD%D8%B1%D9%8A%D9%85+OR+%D8%AA%D9%86%D8%B4+%D9%86%D8%B8%D8%A7%D9%85%D9%8A&hl=fa&gl=IR&ceid=IR:fa","Iran economy","AGGREGATED","OTHER"]
 ];
-const SOURCE="Yahoo Finance chart (unofficial public endpoint)";
+const SOURCE=const SOURCE="Yahoo Finance chart (unofficial public endpoint)";
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","access-control-allow-origin":"*"}});
 const num=x=>{const n=Number(x);return Number.isFinite(n)?n:null;};
 const dec=s=>String(s||"").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"').replace(/&#39;/g,"'").trim();
@@ -40,32 +52,40 @@ async function daily(item,ts){
  if(out.length<60)throw Error("HISTORY_LT_60");return out;
 }
 async function fetchNews(ts){
- const out=[];
- for(const [id,url] of FEEDS){try{const body=await (await get(url)).text();const items=body.split("<item>").slice(1,26);for(const block of items){const x=block.split("</item>")[0],title=getTag(x,"title"),link=getTag(x,"link"),p=Date.parse(getTag(x,"pubDate")),source=getTag(x,"source"),snippet=dec(getTag(x,"description").replace(/<[^>]*>/g," ").replace(/\s+/g," ")).slice(0,1200);if(!title||!/^https?:\/\//i.test(link))continue;if(Number.isFinite(p)&&(p>ts+300000||ts-p>14*86400000))continue;out.push({id,link,title:title.slice(0,500),snippet,source:source.slice(0,100)||null,published:Number.isFinite(p)?p:null,captured:ts});}}catch{}}
- return out;
+ const results=await Promise.all(FEEDS.map(async ([id,url,publisher,tier,category])=>{
+  try{
+   const body=await (await get(url,12000)).text();
+   return parseFeedXml(body,{id,publisher,tier,category},ts,14);
+  }catch{return [];}
+ }));
+ const dedup=new Map();
+ for(const row of results.flat()){
+  if(!dedup.has(row.url))dedup.set(row.url,row);
+ }
+ return Array.from(dedup.values()).slice(0,200);
 }
-const AI_MODEL="@cf/meta/llama-3.1-8b-instruct-fp8-fast";
+
+const AI_MODEL=const AI_MODEL="@cf/meta/llama-3.1-8b-instruct-fp8-fast";
 async function runNewsAI(env,ts){
  const latest=await env.DB.prepare("SELECT analyzed_at_ms FROM global_ai_analysis ORDER BY analyzed_at_ms DESC LIMIT 1").first();
  if(latest?.analyzed_at_ms && ts-Number(latest.analyzed_at_ms)<30*60000)return "COOLDOWN";
- const rows=await env.DB.prepare("SELECT title,snippet,source,url,published_at_ms FROM global_macro_news WHERE COALESCE(published_at_ms,captured_at_ms)>=? ORDER BY COALESCE(published_at_ms,captured_at_ms) DESC LIMIT 12").bind(ts-36*3600000).all();
- const headlines=rows.results||[];
+ const rows=await env.DB.prepare("SELECT feed_id,title,snippet,source,url,published_at_ms FROM global_macro_news WHERE COALESCE(published_at_ms,captured_at_ms)>=? ORDER BY COALESCE(published_at_ms,captured_at_ms) DESC LIMIT 16").bind(ts-36*3600000).all();
+ const headlines=(rows.results||[]).map((row,index)=>({...row,id:index+1}));
  if(!headlines.length)return "NO_HEADLINES";
  if(!env.AI || typeof env.AI.run!=="function"){
   await env.DB.prepare("INSERT INTO global_ai_analysis(analyzed_at_ms,model_id,status,headline_count,error_code) VALUES(?,?,?,?,'AI_BINDING_MISSING')").bind(ts,AI_MODEL,"UNAVAILABLE",headlines.length).run();
   return "AI_BINDING_MISSING";
  }
  const context=await getAnalysis(env).catch(()=>({status:"UNCONFIRMED",globalRegime:"UNCONFIRMED",assets:{}}));
- const selectedSymbols=["GC=F","SI=F","CL=F","BZ=F","DX-Y.NYB","^GSPC","^NDX","^VIX","^TNX","BTC-USD"];
+ const symbols=["GC=F","SI=F","CL=F","BZ=F","HG=F","DX-Y.NYB","^GSPC","^NDX","^VIX","^TNX","EURUSD=X","USDJPY=X","USDCNY=X","^N225","BTC-USD"];
  const marketQuotes=await env.DB.prepare("SELECT symbol,price,previous_close,change_pct,currency,market_state,status,quote_time_ms FROM global_market_snapshots WHERE captured_at_ms=(SELECT MAX(captured_at_ms) FROM global_market_snapshots)").all();
  const quoteMap=new Map((marketQuotes.results||[]).map(x=>[x.symbol,x]));
  const assets={};
- for(const symbol of selectedSymbols){
-  const item=context.assets?.[symbol];
-  const q=quoteMap.get(symbol);
+ for(const symbol of symbols){
+  const item=context.assets?.[symbol],q=quoteMap.get(symbol);
   assets[symbol]={
    name:item?.name||q?.display_name||symbol,
-   group:item?.group||"OTHER",
+   group:item?.group||q?.group_name||"OTHER",
    quote_status:q?.status||"UNCONFIRMED",
    quote_age_minutes:q?.quote_time_ms?Math.round((ts-Number(q.quote_time_ms))/60000):null,
    change_pct:q?.change_pct??null,
@@ -76,96 +96,61 @@ async function runNewsAI(env,ts){
  }
  const input={
   as_of:new Date(ts).toISOString(),
-  global_regime:context.globalRegime||"UNCONFIRMED",
+  price_context_status:context.status||"UNCONFIRMED",
   price_context:assets,
-  headlines:headlines.slice(0,8).map((x,i)=>({
-   id:i+1,
-   title:String(x.title||"").slice(0,220),
-   publisher:String(x.source||"unknown").slice(0,70),
-   published_at:x.published_at_ms?new Date(Number(x.published_at_ms)).toISOString():null,
-   snippet:String(x.snippet||"").replace(/<[^>]*>/g," ").slice(0,180)
+  headlines:headlines.map(row=>({
+   id:row.id,
+   feed_id:row.feed_id,
+   publisher:String(row.source||"unknown").slice(0,80),
+   title:String(row.title||"").slice(0,220),
+   published_at:row.published_at_ms?new Date(Number(row.published_at_ms)).toISOString():null,
+   snippet:String(row.snippet||"").replace(/<[^>]*>/g," ").slice(0,220),
+   source_url:row.url
   }))
  };
  const system=[
-  "You are a cautious cross-asset event analyst. Use only the supplied headlines, snippets and market data.",
-  "Never invent facts, values, release outcomes, probabilities, dates or source details. A headline is not proof.",
-  "Separate confirmed facts from conditional interpretation. A market quote marked CLOSED_LAST_QUOTE or old by more than 90 minutes is not live evidence.",
-  "For any headline that lacks enough detail, set all unsupported impacts to UNCERTAIN and confidence below 0.4.",
-  "Require independent corroboration before calling a geopolitical report confirmed. Distinguish an opinion/prediction from an official central-bank decision.",
-  "Return one compact JSON object only. Use Persian for summary_fa, reason_fa, risks_fa and missing_evidence_fa.",
-  "Required schema: {\"market_regime\":\"RISK_ON|RISK_OFF|MIXED|UNCONFIRMED\",\"summary_fa\":\"short Persian summary\",\"events\":[{\"headline_id\":1,\"category\":\"MONETARY_POLICY|INFLATION|GROWTH|GEOPOLITICS|ENERGY|COMMODITIES|FX|RATES|EQUITIES|CRYPTO|OTHER\",\"horizon\":\"INTRADAY|DAYS|WEEKS|UNSPECIFIED\",\"impacts\":{\"gold\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"oil\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"usd\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"risk_assets\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"iran_fx\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"tehran_equities\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"crypto\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\"},\"confidence\":0.0,\"reason_fa\":\"brief evidence-based interpretation\"}],\"risks_fa\":[\"...\"],\"missing_evidence_fa\":[\"...\"],\"action\":\"NO_AUTOMATED_TRADE\"}.",
-  "Use at most 4 events and at most 3 risks/missing-evidence items. Refer only to supplied headline_id values. Do not output URLs or repeat full headlines."
+  "You are a cautious cross-asset event analyst. Use only supplied headlines, snippets and market quotes.",
+  "A headline is not proof. Never claim to have read a full article. Do not invent facts, dates, prices, statistics, consensus, probabilities or source details.",
+  "Group multiple reports about the same underlying event. Cite every supporting item only by its supplied numeric headline id.",
+  "Return conditional impact hypotheses only. Distinguish an official primary-source announcement from independent multi-publisher corroboration.",
+  "A single publisher, syndicated copies, duplicate links, opinion articles and unverified social posts are not independent corroboration.",
+  "Do not infer a market-wide regime from headlines. Price-derived regime is separately measured by the deterministic market model.",
+  "Never provide an executable instruction or buy/sell/hold recommendation. Set action to NO_AUTOMATED_TRADE.",
+  "Return a compact JSON object only, with Persian summary_fa, reason_fa, risks_fa and missing_evidence_fa.",
+  "Schema: {\"summary_fa\":\"...\",\"events\":[{\"headline_ids\":[1,2],\"headline\":\"...\",\"category\":\"MONETARY_POLICY|INFLATION|GROWTH|GEOPOLITICS|ENERGY|COMMODITIES|FX|RATES|EQUITIES|CRYPTO|OTHER\",\"horizon\":\"INTRADAY|DAYS|WEEKS|UNSPECIFIED\",\"impacts\":{\"gold\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"oil\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"usd\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"risk_assets\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"iran_fx\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"tehran_equities\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\",\"crypto\":\"BULLISH|BEARISH|NEUTRAL|UNCERTAIN\"},\"reason_fa\":\"...\"}],\"risks_fa\":[\"...\"],\"missing_evidence_fa\":[\"...\"]}.",
+  "Only use real headline ids. If the evidence is insufficient, omit the event or set impacts to UNCERTAIN. Never invent consensus estimates."
  ].join(" ");
  try{
-  const result=await env.AI.run(AI_MODEL,{messages:[{role:"system",content:system},{role:"user",content:"Analyze cautiously. This is monitoring context only, not an order instruction:\n"+JSON.stringify(input)}],max_tokens:700,temperature:0.1,response_format:{type:"json_object"}});
-  let parsed=result?.response && typeof result.response==="object" ? result.response : null;
-  const raw=typeof result?.response==="string" ? result.response : (typeof result?.choices?.[0]?.message?.content==="string" ? result.choices[0].message.content : (parsed?JSON.stringify(parsed):String(result?.output_text??result?.result?.response??"")));
+  const result=await env.AI.run(AI_MODEL,{
+   messages:[
+    {role:"system",content:system},
+    {role:"user",content:"Analyze cautiously. These are source-limited inputs; no trade instruction is permitted:\n"+JSON.stringify(input)}
+   ],
+   max_tokens:1200,temperature:0.1,response_format:{type:"json_object"}
+  });
+  let parsed=result?.response && typeof result.response==="object"?result.response:null;
+  const raw=typeof result?.response==="string"?result.response:
+   (typeof result?.choices?.[0]?.message?.content==="string"?result.choices[0].message.content:
+   (parsed?JSON.stringify(parsed):String(result?.output_text??result?.result?.response??"")));
   if(!parsed){
    const first=raw.indexOf("{"),last=raw.lastIndexOf("}");
    if(first>=0&&last>first){try{parsed=JSON.parse(raw.slice(first,last+1));}catch{}}
   }
   if(!parsed||typeof parsed!=="object"||!Array.isArray(parsed.events)){
-   const fallbackEvents=headlines.slice(0,4).map(row=>{
-    const headlineText=String(row.title||"")+" "+String(row.snippet||"");
-    const category=/(Fed|Federal Reserve|FOMC|ECB|central bank|interest rate|rate hike|rate cut)/i.test(headlineText)?"MONETARY_POLICY":
-      /(CPI|PCE|inflation|consumer prices|producer prices|payrolls|employment)/i.test(headlineText)?"INFLATION":
-      /(Iran|Israel|military|missile|war|sanction|Hormuz|Red Sea|Ukraine|Taiwan|escalation)/i.test(headlineText)?"GEOPOLITICS":
-      /(OPEC|Brent|WTI|crude|oil|gas)/i.test(headlineText)?"ENERGY":
-      /(gold|bullion|silver|copper|commodity|commodities|طلا|سکه|زر|نقره)/i.test(headlineText)?"COMMODITIES":
-      /(currency|dollar|euro|yen|yuan|FX|forex|ارز|دلار)/i.test(headlineText)?"FX":
-      /(stock|equities|Nasdaq|S&P|shares|market index|بورس|سهام|شاخص)/i.test(headlineText)?"EQUITIES":"OTHER";
-    return {headline:row.title,source:row.source||"unknown",source_url:row.url,published_at_ms:row.published_at_ms??null,category,horizon:"UNSPECIFIED",
-      impacts:{gold:"UNCERTAIN",oil:"UNCERTAIN",usd:"UNCERTAIN",risk_assets:"UNCERTAIN",iran_fx:"UNCERTAIN",tehran_equities:"UNCERTAIN",crypto:"UNCERTAIN"},
-      confidence:0,interpretation_fa:"خروجی تحلیلی معتبر تولید نشد؛ این مورد فقط از روی تیتر دسته‌بندی شده و اثر بازار آن تأیید نشده است."};
-   });
-   const fallback={as_of:new Date(ts).toISOString(),evidence_scope:"HEADLINES_ONLY_RULES_FALLBACK",market_regime:"UNCONFIRMED",
-    summary_fa:"مدل تحلیل خروجی ساختاریافته و معتبر نداد. تیترهای اخیر فقط برای پایش و دسته‌بندی ثبت شدند؛ هیچ اثر قیمتی یا اقدام معاملاتی از آنها استنتاج نشده است.",
-    events:fallbackEvents,risks_fa:["تیتر خبر به‌تنهایی وقوع رویداد یا شدت آن را اثبات نمی‌کند.","جهت اثر بر دارایی‌ها تا تأیید با داده مستقل نامشخص است."],
-    missing_evidence_fa:["متن کامل و تأیید مستقل خبر","واکنش قیمت و حجم در بازار مرتبط و ابزار معاملاتی ایران"],action:"NO_AUTOMATED_TRADE"};
-   await env.DB.prepare("INSERT INTO global_ai_analysis(analyzed_at_ms,model_id,status,headline_count,analysis_json,error_code) VALUES(?,?,?,?,?,?)")
-    .bind(ts,AI_MODEL,"FALLBACK_RULES",headlines.length,JSON.stringify(fallback),"MODEL_OUTPUT_INVALID_RULES_FALLBACK").run();
-   return "FALLBACK_RULES";
+   await env.DB.prepare("INSERT INTO global_ai_analysis(analyzed_at_ms,model_id,status,headline_count,raw_excerpt,error_code) VALUES(?,?,?,?,?,'INVALID_MODEL_JSON')").bind(ts,AI_MODEL,"INVALID_OUTPUT",headlines.length,raw.slice(0,5000)).run();
+   return "INVALID_MODEL_JSON";
   }
-  const categories=["MONETARY_POLICY","INFLATION","GROWTH","GEOPOLITICS","ENERGY","COMMODITIES","FX","RATES","EQUITIES","CRYPTO","OTHER"];
-  const directions=["BULLISH","BEARISH","NEUTRAL","UNCERTAIN"];
-  const horizons=["INTRADAY","DAYS","WEEKS","UNSPECIFIED"];
-  const events=parsed.events.slice(0,4).map(event=>{
-   const id=Number(event?.headline_id);
-   const eventUrl=String(event?.source_url||"");
-   const eventTitle=String(event?.headline||event?.title||"").trim();
-   const source=(Number.isInteger(id)&&id>=1&&id<=Math.min(headlines.length,8))?headlines[id-1]:
-    (headlines.find(row=>eventUrl&&String(row.url||"")===eventUrl)||
-     headlines.find(row=>eventTitle&&(String(row.title||"").trim()===eventTitle||
-       String(row.title||"").includes(eventTitle)||eventTitle.includes(String(row.title||"")))));
-   if(!source)return null;
-   const rawImpacts=event?.impacts||{};
-   const impacts={};
-   for(const key of ["gold","oil","usd","risk_assets","iran_fx","tehran_equities","crypto"]){
-    impacts[key]=directions.includes(rawImpacts[key])?rawImpacts[key]:"UNCERTAIN";
-   }
-   const confidence=Number(event?.confidence);
-   return {
-    headline:source.title,
-    source:source.source||"unknown",
-    source_url:source.url,
-    published_at_ms:source.published_at_ms??null,
-    category:categories.includes(event?.category)?event.category:"OTHER",
-    horizon:horizons.includes(event?.horizon)?event.horizon:"UNSPECIFIED",
-    impacts,
-    confidence:Number.isFinite(confidence)?Math.max(0,Math.min(1,confidence)):0,
-    interpretation_fa:typeof event?.reason_fa==="string"?event.reason_fa.trim().slice(0,350):"شواهد کافی برای تفسیر دقیق وجود ندارد."
-   };
-  }).filter(Boolean);
-  const regime=["RISK_ON","RISK_OFF","MIXED","UNCONFIRMED"].includes(parsed.market_regime)?parsed.market_regime:"UNCONFIRMED";
-  const list=(value)=>Array.isArray(value)?value.filter(x=>typeof x==="string").slice(0,3).map(x=>x.trim().slice(0,240)):[];
+  const events=validateAIEventAssessments(parsed,headlines);
+  const safeList=value=>Array.isArray(value)?value.filter(x=>typeof x==="string").slice(0,4).map(x=>x.trim().slice(0,300)):[];
   const safe={
    as_of:new Date(ts).toISOString(),
    evidence_scope:"HEADLINES_SNIPPETS_AND_MARKET_QUOTES",
-   market_regime:regime,
-   summary_fa:typeof parsed.summary_fa==="string"?parsed.summary_fa.trim().slice(0,700):"داده کافی برای جمع‌بندی معتبر وجود ندارد.",
+   news_regime:"UNCONFIRMED",
+   summary_fa:typeof parsed.summary_fa==="string"?parsed.summary_fa.trim().slice(0,800):"شواهد کافی برای جمع‌بندی معتبر وجود ندارد.",
    events,
-   risks_fa:list(parsed.risks_fa),
-   missing_evidence_fa:list(parsed.missing_evidence_fa),
+   risks_fa:safeList(parsed.risks_fa),
+   missing_evidence_fa:safeList(parsed.missing_evidence_fa),
+   calibration_status:"NOT_CALIBRATED",
    action:"NO_AUTOMATED_TRADE"
   };
   await env.DB.prepare("INSERT INTO global_ai_analysis(analyzed_at_ms,model_id,status,headline_count,analysis_json) VALUES(?,?,?,?,?)").bind(ts,AI_MODEL,"OK",headlines.length,JSON.stringify(safe).slice(0,30000)).run();
@@ -175,8 +160,51 @@ async function runNewsAI(env,ts){
   await env.DB.prepare("INSERT INTO global_ai_analysis(analyzed_at_ms,model_id,status,headline_count,error_code) VALUES(?,?,?,?,?)").bind(ts,AI_MODEL,"ERROR",headlines.length,code).run();
   return "ERROR_"+code;
  }
-}async function collect(env,ts){
+}
+
+async function refreshMacroCalendar(env,ts){
+ const state=await env.DB.prepare("SELECT last_attempt_ms,last_success_ms FROM global_calendar_sync_state WHERE id=1").first();
+ const sixHours=6*3600000;
+ if(state?.last_success_ms && ts-Number(state.last_success_ms)<sixHours)return {status:"COOLDOWN"};
+ const lock=await env.DB.prepare(
+  "UPDATE global_calendar_sync_state SET last_attempt_ms=? WHERE id=1 AND last_attempt_ms<=? AND (last_success_ms IS NULL OR last_success_ms<=?)"
+ ).bind(ts,ts-5*60000,ts-sixHours).run();
+ if(Number(lock?.meta?.changes||0)!==1)return {status:"LOCKED"};
+ const specs=[
+  {id:"bls",url:"https://www.bls.gov/schedule/news_release/bls.ics",parse:body=>parseBlsIcsEvents(body,ts)},
+  {id:"fomc",url:"https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",parse:body=>parseFomcCalendarHtml(body,ts)},
+  {id:"bea",url:"https://www.bea.gov/news/schedule",parse:body=>parseBeaScheduleHtml(body,ts)}
+ ];
+ const fetched=await Promise.all(specs.map(async spec=>{
+  try{
+   const response=await get(spec.url,15000);
+   const body=await response.text();
+   return {id:spec.id,ok:true,events:spec.parse(body)};
+  }catch(error){
+   return {id:spec.id,ok:false,error:String(error?.message||"FETCH_FAILED").replace(/[^A-Z0-9_.-]/gi,"").slice(0,80)};
+  }
+ }));
+ const successful=fetched.filter(x=>x.ok);
+ if(!successful.length){
+  const code=fetched.map(x=>x.id+":"+x.error).join("|").slice(0,180);
+  await env.DB.prepare("UPDATE global_calendar_sync_state SET error_code=? WHERE id=1").bind(code).run();
+  return {status:"FAILED",error:code};
+ }
+ const events=successful.flatMap(x=>x.events);
+ const statements=events.map(event=>env.DB.prepare(
+  "INSERT INTO global_macro_calendar(event_id,source_id,source_url,event_name,event_category,country_code,scheduled_date,scheduled_at_ms,time_zone,time_precision,status,captured_at_ms,raw_text) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_id) DO UPDATE SET source_url=excluded.source_url,event_name=excluded.event_name,event_category=excluded.event_category,scheduled_date=excluded.scheduled_date,scheduled_at_ms=excluded.scheduled_at_ms,time_zone=excluded.time_zone,time_precision=excluded.time_precision,status=excluded.status,captured_at_ms=excluded.captured_at_ms,raw_text=excluded.raw_text"
+ ).bind(event.event_id,event.source_id,event.source_url,event.event_name,event.event_category,event.country_code,event.scheduled_date,event.scheduled_at_ms,event.time_zone,event.time_precision,event.status,ts,event.raw_text));
+ for(let i=0;i<statements.length;i+=80)await env.DB.batch(statements.slice(i,i+80));
+ const errors=fetched.filter(x=>!x.ok).map(x=>x.id+":"+x.error);
+ const status=errors.length?"PARTIAL":"OK";
+ const code=errors.length?("PARTIAL:"+errors.join("|")).slice(0,180):null;
+ await env.DB.prepare("DELETE FROM global_macro_calendar WHERE scheduled_date < strftime('%Y-%m-%d','now','-30 days') OR scheduled_date > strftime('%Y-%m-%d','now','+250 days')").run();
+ await env.DB.prepare("UPDATE global_calendar_sync_state SET last_success_ms=?,last_event_count=?,error_code=? WHERE id=1").bind(errors.length?ts-5*3600000:ts,events.length,code).run();
+ return {status,eventCount:events.length,successfulSources:successful.map(x=>x.id),failedSources:errors};
+}
+async function collect(env,ts){
  const run=String(ts);
+ const calendarStatus=await refreshMacroCalendar(env,ts).catch(error=>({status:"ERROR",error:String(error?.message||"CALENDAR_SYNC_FAILED").slice(0,100)}));
  await env.DB.prepare("INSERT OR REPLACE INTO global_monitor_runs(run_id,started_at_ms,status,requested_symbols) VALUES(?,?,'RUNNING',?)").bind(run,ts,SYMBOLS.length).run();
  const quotes=[];
  for(let i=0;i<SYMBOLS.length;i+=5)quotes.push(...await Promise.all(SYMBOLS.slice(i,i+5).map(x=>quote(x,ts))));
@@ -190,7 +218,7 @@ async function runNewsAI(env,ts){
  await env.DB.prepare("UPDATE global_monitor_runs SET completed_at_ms=?,status=?,successful_symbols=?,failed_symbols=?,daily_bars_updated=?,news_items=?,note_code=? WHERE run_id=?").bind(Date.now(),status,ok,failed,bars,headlines.length,"daily_history_ok_"+historyOK+"_of_"+due.length,run).run();
  let aiStatus="NOT_RUN";try{aiStatus=await runNewsAI(env,ts);}catch{aiStatus="FAILED";}
  if(new Date(ts).getUTCHours()===3&&new Date(ts).getUTCMinutes()<15){const cut=ts-180*86400000;await env.DB.batch([env.DB.prepare("DELETE FROM global_market_snapshots WHERE captured_at_ms<?").bind(cut),env.DB.prepare("DELETE FROM global_monitor_runs WHERE started_at_ms<?").bind(cut),env.DB.prepare("DELETE FROM global_macro_news WHERE captured_at_ms<?").bind(ts-90*86400000)]);}
- return {status,ok,failed,historyOK,historyDue:due.length,bars,headlines:headlines.length,aiStatus};
+ return {status,ok,failed,historyOK,historyDue:due.length,bars,headlines:headlines.length,aiStatus,calendarStatus};
 }
 function metrics(rows){
  const a=rows.map(x=>Number(x.close)).filter(x=>Number.isFinite(x)&&x>0),n=a.length;if(n<20)return {status:"INSUFFICIENT_HISTORY",n};
@@ -209,8 +237,9 @@ async function getAnalysis(env){
 export default {
  async scheduled(controller,env,ctx){const ts=Date.now(),run=String(ts);ctx.waitUntil(collect(env,ts).catch(async error=>{const code=String(error?.message||"COLLECT_FAILED").replace(/[^A-Z0-9_.-]/gi,"").slice(0,100)||"COLLECT_FAILED";try{await env.DB.prepare("UPDATE global_monitor_runs SET completed_at_ms=?,status='FAILED',note_code=? WHERE run_id=?").bind(Date.now(),code,run).run();}catch{}}));},
  async fetch(req,env){const u=new URL(req.url);if(req.method!=="GET")return json({error:"METHOD_NOT_ALLOWED"},405);
- if(u.pathname==="/health"){const [run,cnt,h,n,ai]=await Promise.all([env.DB.prepare("SELECT * FROM global_monitor_runs ORDER BY started_at_ms DESC LIMIT 1").first(),env.DB.prepare("SELECT COUNT(*) n FROM global_market_snapshots WHERE captured_at_ms=(SELECT MAX(captured_at_ms) FROM global_market_snapshots)").first(),env.DB.prepare("SELECT COUNT(DISTINCT symbol) n,MAX(captured_at_ms) t FROM global_daily_bars").first(),env.DB.prepare("SELECT COUNT(*) n,MAX(captured_at_ms) t FROM global_macro_news").first(),env.DB.prepare("SELECT analyzed_at_ms,status,model_id,headline_count,error_code FROM global_ai_analysis ORDER BY analyzed_at_ms DESC LIMIT 1").first()]);return json({service:"mofid-cross-asset-watch",schedule:"*/15 * * * *",lastRun:run||null,latestQuotes:cnt?.n||0,dailyHistorySymbols:h?.n||0,dailyHistoryUpdatedAt:h?.t||null,newsCount:n?.n||0,newsUpdatedAt:n?.t||null,lastAIAnalysis:ai||null,liveOrdersEnabled:false});}
+ if(u.pathname==="/health"){const [run,cnt,h,n,ai,calendar,sync]=await Promise.all([env.DB.prepare("SELECT * FROM global_monitor_runs ORDER BY started_at_ms DESC LIMIT 1").first(),env.DB.prepare("SELECT COUNT(*) n FROM global_market_snapshots WHERE captured_at_ms=(SELECT MAX(captured_at_ms) FROM global_market_snapshots)").first(),env.DB.prepare("SELECT COUNT(DISTINCT symbol) n,MAX(captured_at_ms) t FROM global_daily_bars").first(),env.DB.prepare("SELECT COUNT(*) n,MAX(captured_at_ms) t FROM global_macro_news").first(),env.DB.prepare("SELECT analyzed_at_ms,status,model_id,headline_count,error_code FROM global_ai_analysis ORDER BY analyzed_at_ms DESC LIMIT 1").first(),env.DB.prepare("SELECT COUNT(*) n FROM global_macro_calendar WHERE scheduled_date>=date('now','-1 day')").first(),env.DB.prepare("SELECT last_attempt_ms,last_success_ms,last_event_count,error_code FROM global_calendar_sync_state WHERE id=1").first()]);return json({service:"mofid-cross-asset-watch",schedule:"*/15 * * * *",lastRun:run||null,latestQuotes:cnt?.n||0,dailyHistorySymbols:h?.n||0,dailyHistoryUpdatedAt:h?.t||null,newsCount:n?.n||0,newsUpdatedAt:n?.t||null,lastAIAnalysis:ai||null,upcomingCalendarEvents:calendar?.n||0,calendarSync:sync||null,liveOrdersEnabled:false});}
  if(u.pathname==="/latest"){const r=await env.DB.prepare("SELECT * FROM global_market_snapshots WHERE captured_at_ms=(SELECT MAX(captured_at_ms) FROM global_market_snapshots) ORDER BY symbol").all();return json({rows:r.results||[]});}
+ if(u.pathname==="/calendar"){const limit=Math.max(1,Math.min(100,Number(u.searchParams.get("limit"))||50));const rows=await env.DB.prepare("SELECT event_id,source_id,source_url,event_name,event_category,country_code,scheduled_date,scheduled_at_ms,time_zone,time_precision,status,captured_at_ms FROM global_macro_calendar WHERE scheduled_date>=date('now','-1 day') ORDER BY scheduled_date,CASE WHEN scheduled_at_ms IS NULL THEN 1 ELSE 0 END,scheduled_at_ms LIMIT ?").bind(limit).all();return json({rows:rows.results||[]});}
  if(u.pathname==="/news"){const n=Math.max(1,Math.min(100,Number(u.searchParams.get("limit"))||50)),r=await env.DB.prepare("SELECT * FROM global_macro_news ORDER BY COALESCE(published_at_ms,captured_at_ms) DESC LIMIT ?").bind(n).all();return json({rows:r.results||[]});}
  if(u.pathname==="/ai-analysis"){const r=await env.DB.prepare("SELECT * FROM global_ai_analysis ORDER BY analyzed_at_ms DESC LIMIT 1").first();return json(r||{status:"NOT_ANALYZED_YET"});}
  if(u.pathname==="/analysis")return json(await getAnalysis(env));
