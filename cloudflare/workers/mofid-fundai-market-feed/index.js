@@ -78,19 +78,22 @@ function payloadData(payload) {
 function classifyFund(row) {
   const name = String(row.name || row.company_name || row.title || "");
   const symbol = String(row.symbol || "");
-  const text = name + " " + symbol;
+  const fundType = String(row.fund_type || row.asset_class || "");
+  const industry = String(row.industry && (row.industry.name || row.industry.name_en) || "");
+  const text = name + " " + symbol + " " + fundType + " " + industry;
   if (/طلا|سکه|زر|عیار|نقره|gold/i.test(text)) return "gold";
-  if (/درآمد\s*ثابت|درآمدثابت|سپرده|اوراق|fixed\s*income/i.test(text)) return "fixed_income";
-  if (/شاخص|سهامی|سهام|اهرم|شتاب|index|equity/i.test(text)) return "equity";
-  if (/کالا|زراعت|انرژی|کشاورزی|مستغلات|املاک|commodity|real\s*estate/i.test(text)) return "alternative";
+  if (/درآمد\\s*ثابت|درآمدثابت|سپرده|اوراق|fixed\\s*income/i.test(text)) return "fixed_income";
+  if (/سهامی|سهام|مختلط|شاخصی|اهرم|index|equity|leveraged/i.test(text)) return "equity";
+  if (/مبتنی\\s*بر\\s*کالا|کالا|زراعت|انرژی|کشاورزی|مستغلات|املاک|commodity|real\\s*estate/i.test(text)) return "alternative";
   return "other_fund";
 }
 
 function isFundCandidate(row) {
   const name = String(row.name || row.company_name || row.title || "");
   const board = String(row.board || row.market || "");
+  const fundType = String(row.fund_type || "").trim();
   const text = name + " " + board + " " + String(row.symbol || "");
-  return /صندوق|ETF|exchange.?traded.?fund|investment.?fund/i.test(text);
+  return Boolean(fundType) || /صندوق|ETF|exchange.?traded.?fund|investment.?fund/i.test(text);
 }
 
 function sampleCandidates(rows, max = MAX_CANDIDATES) {
@@ -350,7 +353,7 @@ async function selectAndPersistWatchlist(env, tehranDate, creditsBefore) {
   if (!catalog.ok) { await updateControl(env,{bootstrapDate:tehranDate,bootstrapStatus:catalog.code}); return {ok:false,code:catalog.code,candidates:catalog.rows.length,watchlist:0,credits:creditsBefore}; }
   const candidates = sampleCandidates(catalog.rows,MAX_CANDIDATES);
   if (candidates.length < 6) { await updateControl(env,{bootstrapDate:tehranDate,bootstrapStatus:"TOO_FEW_SAMPLE_CANDIDATES"}); return {ok:false,code:"TOO_FEW_SAMPLE_CANDIDATES",candidates:candidates.length,watchlist:0,credits:creditsBefore}; }
-  if (creditsBefore !== null && creditsBefore < 70) {
+  if (creditsBefore === null || creditsBefore < 70) {
     await updateControl(env,{bootstrapDate:tehranDate,bootstrapStatus:"CREDITS_BELOW_BOOTSTRAP_GUARD"});
     return {ok:false,code:"CREDITS_BELOW_BOOTSTRAP_GUARD",candidates:candidates.length,watchlist:0,credits:creditsBefore};
   }
@@ -673,7 +676,7 @@ async function runScheduled(env, controller) {
 
     const creditsBeforeStreams = numberOrNull(run.credits);
     const expectedDailyStreamCost = watchlist.length * 3 * 0.2;
-    if (creditsBeforeStreams !== null && creditsBeforeStreams < expectedDailyStreamCost + 1) {
+    if (creditsBeforeStreams === null || creditsBeforeStreams < expectedDailyStreamCost + 1) {
       run.code = "LOW_CREDITS_STREAM_GUARD";
       run.status = "BLOCKED";
       await logRun(env,runId,{...run,completedAt:Date.now(),durationMs:Date.now()-startedAt});
