@@ -132,6 +132,40 @@ const now = Date.parse("2026-12-08T18:00:00Z");
   });
   assert.equal(placeholder,null);
 
+  // Cloudflare Workers AI's deployed model may emit impact keys at the
+  // event root and singular strings for risks/missing-evidence.
+  const workerAiShape = {
+    summary_fa:"Limited evidence for market-moving events; further evidence is required.",
+    events:[{
+      headline_ids:[1,2],
+      category:"MONETARY_POLICY",
+      horizon:"UNSPECIFIED",
+      gold:"NEUTRAL",
+      oil:"NEUTRAL",
+      usd:"BEARISH",
+      risk_assets:"BEARISH",
+      iran_fx:"NEUTRAL",
+      tehran_equities:"NEUTRAL",
+      crypto:"NEUTRAL",
+      reason_fa:"دو منبع به احتمال تغییر سیاست پولی اشاره دارند؛ واکنش بازار هنوز تأیید نشده است."
+    }],
+    risks_fa:"Potential rate hike and inflation impact on commodities and currencies.",
+    missing_evidence_fa:"Clear evidence for equities, crypto, and geopolitics."
+  };
+  const workerAiNormalized=normalizeAIAnalysis(workerAiShape);
+  assert.ok(workerAiNormalized);
+  assert.equal(workerAiNormalized.events.length,1);
+  assert.equal(workerAiNormalized.events[0].headline,"");
+  assert.equal(workerAiNormalized.events[0].impacts.usd,"BEARISH");
+  assert.deepEqual(workerAiNormalized.risks_fa,["Potential rate hike and inflation impact on commodities and currencies."]);
+  assert.deepEqual(workerAiNormalized.missing_evidence_fa,["Clear evidence for equities, crypto, and geopolitics."]);
+
+  const invalidWorkerAiShape=normalizeAIAnalysis({
+    ...workerAiShape,
+    events:[{...workerAiShape.events[0],crypto:"UNKNOWN"}]
+  });
+  assert.equal(invalidWorkerAiShape,null);
+
   const noEvents = normalizeAIAnalysis({
     summary_fa:"در داده‌های فعلی رویداد قابل اتکایی تأیید نشد.",
     events:[],risks_fa:[],missing_evidence_fa:["شاهد مستقل کافی وجود ندارد."]
