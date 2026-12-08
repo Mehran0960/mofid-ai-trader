@@ -1,7 +1,8 @@
 const API_BASE = "https://fundai.ir/api/data/v1";
 const USER_AGENT = "mofid-fundai-market-feed/1.0";
 const WATCHLIST_SIZE = 6;
-const MAX_CANDIDATES = 50;
+const MAX_CANDIDATES = 400;
+const MARKET_WATCH_CANDIDATES = 50;
 const COMPANY_PAGES_MAX = 5;
 const HISTORY_DAYS = 60;
 const STREAM_TIMEOUT_MS = 6500;
@@ -351,9 +352,9 @@ async function loadCompanyCandidates(env, tehranDate) {
 async function selectAndPersistWatchlist(env, tehranDate, creditsBefore) {
   const catalog = await loadCompanyCandidates(env,tehranDate);
   if (!catalog.ok) { await updateControl(env,{bootstrapDate:tehranDate,bootstrapStatus:catalog.code}); return {ok:false,code:catalog.code,candidates:catalog.rows.length,watchlist:0,credits:creditsBefore}; }
-  const candidates = sampleCandidates(catalog.rows,MAX_CANDIDATES);
+  const candidates = sampleCandidates(catalog.rows,MARKET_WATCH_CANDIDATES);
   if (candidates.length < 6) { await updateControl(env,{bootstrapDate:tehranDate,bootstrapStatus:"TOO_FEW_SAMPLE_CANDIDATES"}); return {ok:false,code:"TOO_FEW_SAMPLE_CANDIDATES",candidates:candidates.length,watchlist:0,credits:creditsBefore}; }
-  if (creditsBefore === null || creditsBefore < 70) {
+  if (creditsBefore === null || creditsBefore < 73) {
     await updateControl(env,{bootstrapDate:tehranDate,bootstrapStatus:"CREDITS_BELOW_BOOTSTRAP_GUARD"});
     return {ok:false,code:"CREDITS_BELOW_BOOTSTRAP_GUARD",candidates:candidates.length,watchlist:0,credits:creditsBefore};
   }
