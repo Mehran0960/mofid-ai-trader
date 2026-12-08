@@ -41,7 +41,7 @@ Articles are retained with their publisher, publication time and source URL. Dup
 
 - The AI analysis runs at most once every 30 minutes, subject to new available headlines and Workers AI quota.
 - It receives no more than eight concise headlines plus selected cross-asset market context.
-- Output is parsed and validated against a compact schema. Persisted event records are linked back to the original headline and URL.
+- Output is parsed and validated against a compact schema. Persisted event records are linked back to the original headline and URL. If the model response is malformed, a rules-only fallback records headline categories with all market impacts marked UNCERTAIN; it cannot set a market regime or a trade direction.
 - Unsupported effects must remain `UNCERTAIN`; old/closed market quotes are not live evidence.
 - The analysis forcibly sets `action: NO_AUTOMATED_TRADE`. It is research context, not an execution signal.
 
