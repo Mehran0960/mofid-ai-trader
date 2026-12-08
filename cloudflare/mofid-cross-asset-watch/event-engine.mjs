@@ -275,15 +275,65 @@ export function parseBeaScheduleHtml(html, nowMs = Date.now()) {
   return events;
 }
 
+
+export function parseGdeltArticles(payload, capturedAt = Date.now(), maxAgeHours = 24) {
+  const articles = Array.isArray(payload?.articles) ? payload.articles : [];
+  const output = [];
+  for (const article of articles.slice(0, 100)) {
+    const url = httpUrl(article?.url || "");
+    const title = String(article?.title || "").trim().slice(0, 500);
+    const stamp = String(article?.seendate || "").match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/i);
+    if (!url || !title || !stamp) continue;
+    const published = Date.UTC(
+      Number(stamp[1]), Number(stamp[2]) - 1, Number(stamp[3]),
+      Number(stamp[4]), Number(stamp[5]), Number(stamp[6])
+    );
+    if (!Number.isFinite(published) || published > capturedAt + 5 * 60000 ||
+        capturedAt - published > maxAgeHours * 3600000) continue;
+    let domain = String(article?.domain || "");
+    if (!domain) {
+      try { domain = new URL(url).hostname; } catch {}
+    }
+    domain = domain.toLowerCase().replace(/^www\./, "").slice(0, 120);
+    output.push({
+      feed_id: "gdelt_global",
+      url,
+      title,
+      snippet: "",
+      source: domain || null,
+      published_at_ms: published,
+      captured_at_ms: capturedAt,
+      source_tier: "AGGREGATED",
+      category: classifyMacroEvent(title)
+    });
+  }
+  return output;
+}
+
 function publisherKey(publisher, sourceUrl) {
-  const name = String(publisher || "").toLowerCase().replace(/\b(the|news|media|group|network|inc|ltd|co)\b/g, "").replace(/[^a-z0-9]+/g, "");
-  if (name && name !== "unknown" && name !== "googlenews") return name;
   try {
     const host = new URL(sourceUrl).hostname.toLowerCase().replace(/^www\./, "");
-    return host === "news.google.com" ? "" : host;
-  } catch {
-    return "";
-  }
+    if (host && host !== "news.google.com" && host !== "google.com") {
+      if (host === "wsj.com" || host.endsWith(".wsj.com")) return "wsj";
+      if (host === "reuters.com" || host.endsWith(".reuters.com")) return "reuters";
+      if (host === "apnews.com" || host.endsWith(".apnews.com")) return "associatedpress";
+      if (host === "bbc.com" || host.endsWith(".bbc.com") || host === "bbc.co.uk" || host.endsWith(".bbc.co.uk")) return "bbc";
+      if (host === "bloomberg.com" || host.endsWith(".bloomberg.com")) return "bloomberg";
+      if (host === "ft.com" || host.endsWith(".ft.com")) return "financialtimes";
+      return host;
+    }
+  } catch {}
+  const name = String(publisher || "").toLowerCase()
+    .replace(/\b(the|news|media|group|network|inc|ltd|co)\b/g, "")
+    .replace(/[^a-z0-9]+/g, "");
+  if (!name || name === "unknown" || name === "googlenews") return "";
+  if (name === "wsj" || name === "wallstreetjournal") return "wsj";
+  if (name.startsWith("reuters")) return "reuters";
+  if (name === "ap" || name === "associatedpress") return "associatedpress";
+  if (name === "bbc" || name === "bbcnews") return "bbc";
+  if (name.startsWith("bloomberg")) return "bloomberg";
+  if (name === "ft" || name === "financialtimes") return "financialtimes";
+  return name;
 }
 
 export function validateAIEventAssessments(analysis, headlines) {

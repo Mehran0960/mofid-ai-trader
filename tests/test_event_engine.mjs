@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { classifyMacroEvent, parseFeedXml, parseBlsIcsEvents, parseFomcCalendarHtml, parseFedBoardCalendarHtml, parseBeaScheduleHtml, validateAIEventAssessments, computeReleaseSurprise } from "../cloudflare/mofid-cross-asset-watch/event-engine.mjs";
+import { classifyMacroEvent, parseFeedXml, parseBlsIcsEvents, parseFomcCalendarHtml, parseFedBoardCalendarHtml, parseBeaScheduleHtml, parseGdeltArticles, validateAIEventAssessments, computeReleaseSurprise } from "../cloudflare/mofid-cross-asset-watch/event-engine.mjs";
 const now = Date.parse("2026-12-08T18:00:00Z");
 { const rss = '<rss><channel><item><title>Fed announces policy decision</title><link>https://www.federalreserve.gov/newsevents/test.htm</link><pubDate>Tue, 08 Dec 2026 17:00:00 GMT</pubDate><description><![CDATA[Policy statement]]></description></item></channel></rss>'; const rows = parseFeedXml(rss,{id:"fed_monetary",publisher:"Federal Reserve",tier:"PRIMARY",category:"MONETARY_POLICY"},now); assert.equal(rows.length,1); assert.equal(rows[0].snippet,"Policy statement"); assert.equal(rows[0].source,"Federal Reserve"); assert.equal(classifyMacroEvent("OPEC oil supply decision"),"ENERGY"); }
 { const atom = '<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Oil supply disruption</title><link href="https://eia.gov/test" rel="alternate"/><updated>2026-12-08T17:30:00Z</updated><summary>Energy supply update</summary></entry></feed>'; const rows = parseFeedXml(atom,{id:"eia_today",publisher:"EIA",tier:"PRIMARY"},now); assert.equal(rows.length,1); assert.equal(rows[0].url,"https://eia.gov/test"); }
@@ -23,4 +23,36 @@ const now = Date.parse("2026-12-08T18:00:00Z");
   assert.equal(decision.time_zone, "America/New_York");
 }
 
-console.log("event-engine tests: 10 groups passed");
+
+{
+  const payload = {articles:[
+    {url:"https://reuters.com/world/2026/12/08/test",title:"Iran-related geopolitical event",domain:"reuters.com",seendate:"20261208T175500Z"},
+    {url:"https://example.com/old",title:"Old oil news",domain:"example.com",seendate:"20261207T160000Z"},
+    {url:"javascript:alert(1)",title:"Unsafe link",domain:"bad.example",seendate:"20261208T175500Z"},
+    {url:"https://example.com/no-date",title:"Missing date",domain:"example.com"}
+  ]};
+  const rows = parseGdeltArticles(payload, now, 24);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].feed_id, "gdelt_global");
+  assert.equal(rows[0].source, "reuters.com");
+  assert.equal(rows[0].category, "GEOPOLITICS");
+  assert.equal(rows[0].published_at_ms, Date.parse("2026-12-08T17:55:00Z"));
+}
+{
+  const rows = [
+    {id:1,source:"The Wall Street Journal",url:"https://news.google.com/rss/articles/one",title:"A"},
+    {id:2,source:"WSJ",url:"https://news.google.com/rss/articles/two",title:"B"}
+  ];
+  const checked = validateAIEventAssessments({events:[{headline_ids:[1,2],category:"GEOPOLITICS",impacts:{oil:"BULLISH"}}]},rows);
+  assert.equal(checked[0].evidence_status,"SINGLE_SOURCE_UNCONFIRMED");
+  assert.equal(checked[0].impacts.oil,"UNCERTAIN");
+  const crossLinkRows = [
+    {id:1,source:"WSJ",url:"https://news.google.com/rss/articles/one",title:"A"},
+    {id:2,source:"Wall Street Journal",url:"https://www.wsj.com/articles/two",title:"B"}
+  ];
+  const crossLink = validateAIEventAssessments({events:[{headline_ids:[1,2],category:"GEOPOLITICS",impacts:{oil:"BULLISH"}}]},crossLinkRows);
+  assert.equal(crossLink[0].independent_publisher_count,1);
+  assert.equal(crossLink[0].impacts.oil,"UNCERTAIN");
+}
+
+console.log("event-engine tests: 12 groups passed");

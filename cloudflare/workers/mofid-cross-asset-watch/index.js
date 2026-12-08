@@ -4,6 +4,7 @@ import {
   parseFomcCalendarHtml,
   parseFedBoardCalendarHtml,
   parseBeaScheduleHtml,
+  parseGdeltArticles,
   validateAIEventAssessments
 } from "./event-engine.mjs";
 
@@ -52,6 +53,17 @@ async function daily(item,ts){
  for(let i=0;i<times.length;i++){const c=num(q.close?.[i]);if(!(c>0))continue;const t=Number(times[i])*1000;if(!t||t>ts+86400000)continue;out.push({symbol,time:t,date:new Date(t).toISOString().slice(0,10),o:num(q.open?.[i]),h:num(q.high?.[i]),l:num(q.low?.[i]),c,v:num(q.volume?.[i]),captured:ts});}
  if(out.length<60)throw Error("HISTORY_LT_60");return out;
 }
+async function fetchGdeltNews(ts){
+ const query='("Federal Reserve" OR FOMC OR CPI OR PCE OR inflation OR "central bank" OR sanctions OR Iran OR Israel OR "Strait of Hormuz" OR OPEC OR oil OR gold OR Bitcoin OR "military deployment" OR Ukraine OR Taiwan)';
+ const params=new URLSearchParams({query,mode:"ArtList",format:"json",maxrecords:"75",timespan:"24h",sort:"DateDesc"});
+ try{
+  const response=await get("https://api.gdeltproject.org/api/v2/doc/doc?"+params.toString(),12000);
+  const contentType=String(response.headers.get("content-type")||"").toLowerCase();
+  if(!contentType.includes("json"))return [];
+  const payload=await response.json();
+  return parseGdeltArticles(payload,ts,24);
+ }catch{return [];}
+}
 async function fetchNews(ts){
  const results=await Promise.all(FEEDS.map(async ([id,url,publisher,tier,category])=>{
   try{
@@ -59,8 +71,9 @@ async function fetchNews(ts){
    return parseFeedXml(body,{id,publisher,tier,category},ts,14);
   }catch{return [];}
  }));
+ const gdelt=await fetchGdeltNews(ts);
  const dedup=new Map();
- for(const row of results.flat()){
+ for(const row of [...results.flat(),...gdelt]){
   if(!dedup.has(row.url))dedup.set(row.url,row);
  }
  return Array.from(dedup.values()).slice(0,200);
