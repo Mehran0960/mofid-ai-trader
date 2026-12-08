@@ -143,6 +143,7 @@ def fetch_client_type_all(timeout: float = 20.0) -> dict:
             "User-Agent": USER_AGENT,
             "Accept": "application/json,text/plain,*/*",
             "Referer": "https://www.tsetmc.com/",
+            "Origin": "https://www.tsetmc.com",
         },
         method="GET",
     )
@@ -190,6 +191,7 @@ def fetch_client_type_snapshot(ins_code: str, timeout: float = 8.0) -> dict:
             "User-Agent": USER_AGENT,
             "Accept": "application/json,text/plain,*/*",
             "Referer": "https://www.tsetmc.com/",
+            "Origin": "https://www.tsetmc.com",
         },
         method="GET",
     )
@@ -299,6 +301,7 @@ def fetch_client_type_history_day(
             "User-Agent": USER_AGENT,
             "Accept": "application/json,text/plain,*/*",
             "Referer": "https://www.tsetmc.com/",
+            "Origin": "https://www.tsetmc.com",
         },
         method="GET",
     )
@@ -415,6 +418,7 @@ def fetch_client_type_history(
             "User-Agent": USER_AGENT,
             "Accept": "application/json,text/plain,*/*",
             "Referer": "https://www.tsetmc.com/",
+            "Origin": "https://www.tsetmc.com",
         },
         method="GET",
     )

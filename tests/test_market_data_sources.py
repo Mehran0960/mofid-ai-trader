@@ -54,6 +54,7 @@ class MarketDataSourceTests(unittest.TestCase):
         request = urlopen.call_args.args[0]
         self.assertIn("/api/ClientType/GetClientTypeAll", request.full_url)
         self.assertIn("Mozilla", request.headers["User-agent"])
+        self.assertEqual(request.headers["Origin"], "https://www.tsetmc.com")
 
     @patch("mofid.market_data.urlopen")
     def test_client_type_empty_payload_fails_closed(self, urlopen):
@@ -201,6 +202,7 @@ class HistoricalClientTypeSourceTests(unittest.TestCase):
         self.assertEqual(result["buy_N_Value"], 60_000)
         request = urlopen.call_args.args[0]
         self.assertIn("/api/ClientType/GetClientTypeHistory/123456789/20261206", request.full_url)
+        self.assertEqual(request.headers["Origin"], "https://www.tsetmc.com")
 
     @patch("mofid.market_data.urlopen")
     def test_history_day_rejects_instrument_or_date_mismatch(self, urlopen):
@@ -263,6 +265,7 @@ class HistoricalClientTypeSeriesTests(unittest.TestCase):
         self.assertEqual(result["row_count"], 2)
         self.assertEqual([r["recDate"] for r in result["rows"]], [20261205, 20261206])
         self.assertIn("/api/ClientType/GetClientTypeHistory/123456789", urlopen.call_args.args[0].full_url)
+        self.assertEqual(urlopen.call_args.args[0].headers["Origin"], "https://www.tsetmc.com")
 
     @patch("mofid.market_data.urlopen")
     def test_history_series_fails_on_wrong_instrument_or_schema(self, urlopen):
