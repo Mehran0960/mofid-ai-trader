@@ -53,6 +53,42 @@ jobs:
           python -m py_compile mofid/live_market_ingest.py
           python -m unittest discover -s tests -p "test_live_market_ingest.py" -v
 
+      - name: Check public market-feed health and identity cache (read-only)
+        env:
+          MOFID_MARKET_FEED_URL: "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from urllib.request import Request, urlopen
+
+          base = os.environ["MOFID_MARKET_FEED_URL"].rstrip("/")
+          headers = {"Accept":"application/json","User-Agent":"mofid-market-feed-health/1.0"}
+
+          def read(path):
+              request = Request(base + path, headers=headers, method="GET")
+              with urlopen(request, timeout=12) as response:
+                  if response.status != 200:
+                      raise SystemExit(path + ": HTTP_" + str(response.status))
+                  return json.loads(response.read(500_000).decode("utf-8"))
+
+          health = read("/health")
+          identities = read("/identities?limit=1")
+          assert health.get("service") == "mofid-broker-market-feed", health
+          assert health.get("live_orders_enabled") is False, health
+          assert isinstance(identities.get("rows"), list), identities
+          assert identities.get("purpose") == "PUBLIC_INSTRUMENT_IDENTITY_CACHE_ONLY", identities
+
+          print(json.dumps({
+              "service":health["service"],
+              "market_snapshot_rows":health.get("rows"),
+              "known_instruments":health.get("instruments"),
+              "identity_cache_rows_returned":len(identities["rows"]),
+              "live_orders_enabled":health["live_orders_enabled"],
+              "result":"MARKET_FEED_READ_ONLY_HEALTH_OK"
+          }))
+          PY
+
       - name: Fetch current TSETMC quotes and ingest via one-time GitHub OIDC
         env:
           MOFID_MARKET_FEED_URL: "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
