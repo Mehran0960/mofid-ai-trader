@@ -277,8 +277,9 @@ export function validateAIEventAssessments(analysis, headlines) {
 }
 
 export function computeReleaseSurprise(actual, consensus, tolerance = 0) {
+  const present = value => value !== null && value !== undefined && String(value).trim() !== "";
   const a = Number(actual), e = Number(consensus), t = Number(tolerance);
-  if (!Number.isFinite(a) || !Number.isFinite(e) || !Number.isFinite(t) || t < 0) {
+  if (!present(actual) || !present(consensus) || !present(tolerance) || !Number.isFinite(a) || !Number.isFinite(e) || !Number.isFinite(t) || t < 0) {
     return {status:"NOT_CALCULABLE", direction:"UNKNOWN", difference:null, reason:"ACTUAL_OR_CONSENSUS_MISSING_OR_INVALID"};
   }
   const difference = a - e;
