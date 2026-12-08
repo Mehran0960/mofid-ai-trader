@@ -9,7 +9,9 @@ This service adds a Tehran-listed-fund market-data path to the Mofid research st
 ## Schedule and scope
 
 - Existing Cloudflare account Cron slot: `*/2 5-11 * * SAT,SUN,MON,TUE,WED` (UTC); code additionally restricts collection to the Tehran fund session.
-- It selects up to six liquid listed-fund candidates, using turnover and category caps.
+- It examines up to 400 fund candidates from at most five company-catalog pages.
+- A category-balanced sample of up to 50 candidates is sent to one initial market-watch request. The final watchlist selects up to six liquid funds, subject to category caps: up to two gold, two fixed-income, one equity and one alternative fund.
+- Candidates with `session_open=false`, `is_trading_halted=true` or a halted trading state are excluded from the selected watchlist.
 - It consumes Fundai SSE streams for quotes, order-book depth and individual net flow.
 - It persists source timestamps, stale flags, prices, turnover, volume, trade count, and net-flow values to the existing `mofid-equity-shadow` D1 database.
 - Initial bootstrap also stores up to 60 daily observations per selected fund when the available credit balance permits.
@@ -28,11 +30,13 @@ The Worker first reads `/me/` to verify key status, credits and sandbox/live-dat
 
 ## Cost controls
 
-The collector requires at least 70 remaining credits before its initial `/market/watch/` bootstrap. The current bootstrap is capped at up to 50 fund candidates, a single 25-credit market-watch request, up to 60 daily bars for six selected funds, and a minimum credit reserve. It selects no more than six funds for ongoing streams.
+- The initial bootstrap requires at least 73 credits reported by `/me/`; if the balance is lower or unknown, the collector blocks the bootstrap.
+- The maximum planned bootstrap is approximately 67 credits: up to five company-catalog credits, one trading-state request, one 25-credit market-watch request, and up to 36 credits for 60 daily bars across six funds.
+- The planned bootstrap therefore leaves at least six credits at the minimum threshold. A newly issued key currently receives 100 trial credits according to Fundai's developer documentation.
+- For six funds, the three streaming channels (quote, depth and flow) are expected to cost 3.6 credits per trading day in total (six symbols × three streams × 0.2 credits). The stream balance guard blocks subscriptions when the remaining/known balance is below the estimated daily cost plus a one-credit reserve.
+- The collector reads Fundai's actual response credit headers and updates the D1 balance record when the service provides them.
 
-For six funds, the three streaming channels (quote, depth and flow) are expected to cost 3.6 credits per trading day in total (six symbols × three streams × 0.2 credits). A preflight balance guard prevents stream setup when the remaining credit estimate is too low. The actual charged/remaining values are read from Fundai response headers and stored in D1 when provided.
-
-These are API documentation rates and preflight estimates, not a guarantee of Fundai billing outcomes. Confirm actual balances in the Worker health/run state after the first authenticated call.
+These are API documentation rates and preflight estimates, not a guarantee of Fundai billing outcomes. Confirm actual balances in the Worker run state after the first authenticated call.
 
 ## Endpoints / status
 
