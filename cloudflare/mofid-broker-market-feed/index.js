@@ -219,6 +219,14 @@ export default {
         live_orders_enabled:false,rows:row?.rows||0,instruments:row?.instruments||0,
         latest_snapshot_ms:row?.latest_ms??null});
     }
+    if (url.pathname === "/identities") {
+      const limit = Math.max(1,Math.min(1000,Number(url.searchParams.get("limit"))||500));
+      // Public instrument identity crosswalk only; this endpoint never returns account or order data.
+      const rows = await env.DB.prepare(
+        "SELECT tsetmc_ins_code,isin,symbol,market_class,captured_at_ms FROM (SELECT tsetmc_ins_code,isin,symbol,market_class,captured_at_ms,ROW_NUMBER() OVER (PARTITION BY tsetmc_ins_code ORDER BY captured_at_ms DESC) AS identity_rank FROM broker_market_snapshots WHERE tsetmc_ins_code IS NOT NULL) WHERE identity_rank=1 ORDER BY captured_at_ms DESC LIMIT ?"
+      ).bind(limit).all();
+      return json({rows:rows.results||[],purpose:"PUBLIC_INSTRUMENT_IDENTITY_CACHE_ONLY",live_orders_enabled:false});
+    }
     if (url.pathname === "/latest") {
       const limit = Math.max(1,Math.min(1000,Number(url.searchParams.get("limit"))||500));
       const freshness = Math.max(60,Math.min(1800,Number(url.searchParams.get("freshness_seconds"))||900));
