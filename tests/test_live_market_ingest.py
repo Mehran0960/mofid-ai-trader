@@ -99,7 +99,8 @@ class LiveMarketIngestTests(unittest.TestCase):
         gold = market_row(yVal=308, flow=7, lva="صندوق طلا")
         agriculture = market_row(yVal=308, flow=7, lva="گواهی زعفران")
         unknown = market_row(yVal=308, flow=7, lva="گواهی کالای ناشناخته")
-        self.assertEqual(market_class_is_open(gold, self.now), "commodity")
+        gold_session = datetime(2026, 12, 9, 12, 1, 30, tzinfo=TEHRAN)
+        self.assertEqual(market_class_is_open(gold, gold_session), "commodity")
         self.assertEqual(market_class_is_open(agriculture, self.now), "commodity")
         self.assertIsNone(market_class_is_open(unknown, self.now))
 
