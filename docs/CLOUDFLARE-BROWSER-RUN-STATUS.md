@@ -12,7 +12,7 @@ Last checked: 2026-12-08
 - A private Worker named mofid-dry-run-gateway is deployed with a D1 binding and Browser Run binding. Its workers.dev subdomain and preview URLs are disabled.
 - The existing mofid-market-monitor Cron Worker has an internal Service Binding to mofid-dry-run-gateway. The trigger is not exposed as a public route and no extra Cron schedule was added.
 - The current mofid-market-monitor schedule is unchanged: * 5-9 * * SAT,SUN,MON,TUE,WED. Its code invokes one read-only login attempt only during 12:05–12:20 Asia/Tehran; the target Worker enforces a unique per-Tehran-day key.
-- The private Worker currently has no MOFID_USERNAME or MOFID_PASSWORD secrets. Therefore, the scheduled login attempt returns CREDENTIALS_NOT_CONFIGURED without launching a browser.
+- The private Worker now has Worker Secrets named MOFID_USERNAME and MOFID_PASSWORD. Only their presence was verified; secret values were not read or exposed. The private audit table still contains zero login attempts, so successful authentication remains unverified.
 - No Mofid credentials are connected to GitHub Actions, GitHub Secrets, the public repository, or public execution.
 - The public local-market feed currently returns upstream timeout/530 and stale-data results. It must not be used to produce actionable TSE orders until a trustworthy local feed is restored.
 
@@ -36,25 +36,22 @@ mofid-dry-run-gateway:
 - Uses the isolated EU D1 database mofid-dry-run-control.
 - Uses the Browser Run binding only for the scheduled read-only login check.
 - Its POST /scheduled-readonly handler is called only via the internal Service Binding from mofid-market-monitor.
-- Requires two Cloudflare Worker Secrets for the login check: MOFID_USERNAME and MOFID_PASSWORD. They are not configured yet.
+- Requires the MOFID_USERNAME and MOFID_PASSWORD Cloudflare Worker Secrets; both secret bindings are currently present on the private Worker.
 - On a scheduled attempt, it navigates only to the official https://login.emofid.com/Login origin, verifies the expected login fields, submits the credentials from private Worker Secrets, and checks whether the browser moves to an allowed Mofid application hostname.
 - It detects OTP/CAPTCHA/manual challenges and stops. It does not attempt to bypass them.
 - It does not read account balances, holdings, order lists, or any broker trading data.
 - It does not contain a broker order adapter or a live order submission route.
 - Its /intents endpoints are dry-run only and separately require COMMAND_TOKEN; this token is not needed for the scheduled read-only login check.
 
-## User action required — add two Cloudflare Worker Secrets
+## Current credential status
 
-The read-only login routine is deployed but will not run until these two Secrets are set on the private Worker:
+The read-only login routine is deployed and both required secret bindings are present. No successful login attempt is recorded yet; the next scheduled attempt is limited to the configured Tehran session window.
 
-- MOFID_USERNAME
-- MOFID_PASSWORD
+No further credential entry is required at this stage. Keep both values stored only as Cloudflare Worker Secrets; do not copy them into GitHub, repository files, logs or chat.
 
-In Cloudflare Dashboard: **Workers & Pages → mofid-dry-run-gateway → Settings → Variables and Secrets → Add**. Add each as a **Secret**, not a plain-text variable.
+The secret values were not retrieved during verification. The login result must still be confirmed from the private readonly_session_runs audit table after the next eligible attempt.
 
-Do not send either value in chat. Do not place them in GitHub, repository files, GitHub Actions, or public Worker variables. No COMMAND_TOKEN, Replit subscription, new GitHub account, or new Cloudflare account is needed for this next step.
-
-After the two Secrets are configured, the existing scheduled Worker will attempt one read-only login in the next 12:05–12:20 Asia/Tehran window on a scheduled trading day.
+With both secret bindings present, the existing scheduled Worker will attempt one read-only login in the next 12:05–12:20 Asia/Tehran window on a scheduled trading day, subject to its daily idempotency guard.
 
 ## Remaining gates
 
