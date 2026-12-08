@@ -580,4 +580,117 @@ async function collectMarketWatch(env, startedAt) {
   }));
 }
 
-async function cleanup(en --- TRUNCATED --- 29,512 chars
+async function cleanup(env) {
+  const cutoff = Date.now() - RETENTION_DAYS * 86400000;
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM market_snapshots WHERE captured_at_ms < ?").bind(cutoff),
+    env.DB.prepare("DELETE FROM market_context WHERE captured_at_ms < ?").bind(cutoff),
+    env.DB.prepare("DELETE FROM monitor_runs WHERE started_at_ms < ?").bind(cutoff),
+    env.DB.prepare("DELETE FROM risk_events WHERE event_at_ms < ?").bind(cutoff)
+  ]);
+}
+
+export default {
+  async scheduled(controller, env, ctx) {
+    const startedAt = Date.now();
+    const tehran = new Intl.DateTimeFormat("en-GB", {timeZone:"Asia/Tehran",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(startedAt));
+    const clock = Object.fromEntries(tehran.map(part => [part.type, part.value]));
+    const hour = Number(clock.hour);
+    const minute = Number(clock.minute);
+    // One small read-only Mofid session attempt per Tehran trading day.
+    // The target Worker enforces a unique daily idempotency key and does not launch a browser without its own Cloudflare Secrets.
+    if (env.READONLY_BROKER && hour === 12 && minute >= 5 && minute < 21) {
+      ctx.waitUntil((async () => {
+        try {
+          await env.READONLY_BROKER.fetch(new Request("https://internal/scheduled-readonly", {method:"POST"}));
+        } catch { /* fail closed; market-data collection must continue */ }
+      })());
+    }
+    if (controller.cron === "0 10 * * sat") {
+      ctx.waitUntil(cleanup(env));
+      return;
+    }
+    ctx.waitUntil(collectMarketWatch(env, startedAt));
+  },
+
+  async fetch(request, env) {
+    if (request.method === "OPTIONS") return response({}, 204);
+
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    if (path === "/refresh") {
+      if (request.method !== "POST") return response({error: "METHOD_NOT_ALLOWED"}, 405);
+      const startedAt = Date.now();
+      const clock = tehranClock(new Date(startedAt));
+      if (!clock.dayAllowed || !clock.sessionAllowed) {
+        return response({accepted: false, code: "OUTSIDE_TEHRAN_EQUITY_SESSION", live_orders_enabled: false}, 409);
+      }
+      const lock = await env.DB.prepare(
+        "UPDATE refresh_state SET last_started_ms=? WHERE id=1 AND last_started_ms<=?"
+      ).bind(startedAt, startedAt - 55000).run();
+      if (Number(lock?.meta?.changes || 0) !== 1) {
+        return response({accepted: false, code: "RATE_LIMITED", live_orders_enabled: false}, 429);
+      }
+      await collectMarketWatch(env, startedAt);
+      const run = await env.DB.prepare(
+        "SELECT status,source_rows,selected_rows,max_event_time,max_event_date,freshness_seconds,note_code FROM monitor_runs WHERE run_id=?"
+      ).bind(String(startedAt)).first();
+      return response({accepted: true, run: run || null, live_orders_enabled: false});
+    }
+
+    if (request.method !== "GET") return response({error: "METHOD_NOT_ALLOWED"}, 405);
+    if (path === "/health") {
+      const [run, snapshot, count] = await Promise.all([
+        env.DB.prepare("SELECT started_at_ms,tehran_date,tehran_time,status,source_rows,selected_rows,max_event_time,max_event_date,freshness_seconds,note_code FROM monitor_runs ORDER BY started_at_ms DESC LIMIT 1").first(),
+        env.DB.prepare("SELECT MAX(captured_at_ms) AS captured_at_ms FROM market_snapshots").first(),
+        // Count only the most recent minute, not the entire rolling history.
+        // This keeps the 60-second health poll well within D1 Free read quotas.
+        env.DB.prepare("SELECT COUNT(*) AS rows FROM market_snapshots WHERE snapshot_slot_ms=(SELECT MAX(snapshot_slot_ms) FROM market_snapshots)").first()
+      ]);
+      return response({
+        service: "mofid-equity-shadow",
+        mode: "market-data-and-paper-research-only",
+        live_orders_enabled: false,
+        last_run: run || null,
+        latest_snapshot_ms: snapshot?.captured_at_ms ?? null,
+        latest_snapshot_rows: count?.rows ?? 0
+      });
+    }
+
+    if (path === "/latest") {
+      const requested = Math.max(1, Math.min(500, Number(url.searchParams.get("limit")) || 100));
+      const rows = await env.DB.prepare(
+        "SELECT snapshot_slot_ms,captured_at_ms,trade_date,event_time,ins_code,symbol,instrument_name,flow,close_price,last_price,open_price,high_price,low_price,previous_close,change_pct,traded_volume,traded_value,trade_count,is_closed FROM market_snapshots WHERE snapshot_slot_ms=(SELECT MAX(snapshot_slot_ms) FROM market_snapshots) ORDER BY traded_value DESC LIMIT ?"
+      ).bind(requested).all();
+      return response({rows: rows.results || []});
+    }
+
+    if (path === "/context") {
+      const row = await env.DB.prepare(
+        "SELECT snapshot_slot_ms,captured_at_ms,trade_date,event_time,source_rows,valid_rows,advancers,decliners,unchanged,advance_ratio,total_traded_value,index_value,index_change,equal_weighted_index_value,equal_weighted_index_change,market_state,market_state_title,overview_event_date,overview_event_time,market_overview_fresh FROM market_context ORDER BY snapshot_slot_ms DESC LIMIT 1"
+      ).first();
+      return response({context: row || null});
+    }
+
+    if (path === "/context-history") {
+      const requested = Math.max(1, Math.min(5000, Number(url.searchParams.get("limit")) || 500));
+      const rows = await env.DB.prepare(
+        "SELECT snapshot_slot_ms,captured_at_ms,trade_date,event_time,source_rows,valid_rows,advancers,decliners,unchanged,advance_ratio,total_traded_value,index_value,index_change,equal_weighted_index_value,equal_weighted_index_change,market_state,overview_event_date,overview_event_time,market_overview_fresh FROM market_context ORDER BY snapshot_slot_ms DESC LIMIT ?"
+      ).bind(requested).all();
+      return response({rows: rows.results || []});
+    }
+
+    if (path === "/history") {
+      const code = url.searchParams.get("ins_code") || "";
+      if (!/^\d{5,24}$/.test(code)) return response({error: "INVALID_INSTRUMENT_CODE"}, 400);
+      const requested = Math.max(1, Math.min(5000, Number(url.searchParams.get("limit")) || 500));
+      const rows = await env.DB.prepare(
+        "SELECT snapshot_slot_ms,captured_at_ms,trade_date,event_time,ins_code,symbol,close_price,last_price,open_price,high_price,low_price,previous_close,change_pct,traded_volume,traded_value,trade_count FROM market_snapshots WHERE ins_code=? ORDER BY snapshot_slot_ms DESC LIMIT ?"
+      ).bind(code, requested).all();
+      return response({rows: rows.results || []});
+    }
+
+    return response({error: "NOT_FOUND"}, 404);
+  }
+};
