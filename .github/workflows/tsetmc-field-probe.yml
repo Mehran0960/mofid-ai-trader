@@ -1,0 +1,111 @@
+name: TSETMC read-only market-data schema probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/tsetmc-field-probe.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tsetmc-field-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Probe public TSETMC market-watch and one instrument identity (read-only)
+        run: |
+          python - <<'PY'
+          import json
+          import sys
+          import urllib.parse
+          import urllib.request
+
+          base = "https://cdn.tsetmc.com/api"
+          headers = {
+              "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+              "Accept": "application/json,text/plain,*/*",
+              "Referer": "https://www.tsetmc.com/",
+              "Origin": "https://www.tsetmc.com",
+          }
+          params = [
+              ("market", "0"),
+              ("industrialGroup", ""),
+              *[(f"paperTypes[{i}]", str(i + 1)) for i in range(9)],
+              ("showTraded", "false"),
+              ("withBestLimits", "false"),
+              ("hEven", "0"),
+              ("RefID", "0"),
+          ]
+
+          def fetch_json(url):
+              request = urllib.request.Request(url, headers=headers, method="GET")
+              with urllib.request.urlopen(request, timeout=12) as response:
+                  if response.status != 200:
+                      raise RuntimeError("HTTP_" + str(response.status))
+                  return json.loads(response.read(12_000_000).decode("utf-8-sig"))
+
+          url = base + "/ClosingPrice/GetMarketWatch?" + urllib.parse.urlencode(params)
+          payload = fetch_json(url)
+          rows = payload.get("marketwatch") if isinstance(payload, dict) else None
+          if not isinstance(rows, list) or not rows:
+              print(json.dumps({"result":"NO_MARKETWATCH_ROWS","payload_keys":sorted(payload) if isinstance(payload,dict) else []}))
+              sys.exit(2)
+
+          row = next((x for x in rows if isinstance(x,dict) and str(x.get("insCode") or "").isdigit()), None)
+          if row is None:
+              print(json.dumps({"result":"NO_VALID_INSCODE","row_count":len(rows)}))
+              sys.exit(3)
+
+          required = {
+              "ins_code": ("insCode", "ins_code"),
+              "isin": ("cIsin", "isin", "instrumentID"),
+              "symbol": ("lva", "lVal18AFC", "symbol"),
+              "last_price": ("pdv", "pDrCotVal", "pl", "last_price"),
+              "close_price": ("pClosing", "pc", "close_price"),
+              "turnover": ("qtc", "qTotCap", "traded_value"),
+              "volume": ("qtj", "qTotTran5J", "traded_volume"),
+              "event_date": ("dEven", "tsetmc_event_date"),
+              "event_time": ("hEven", "tsetmc_event_time"),
+          }
+          present = {name:any(key in row and row[key] not in (None,"") for key in aliases) for name,aliases in required.items()}
+
+          identity_result = {}
+          code = str(row.get("insCode") or row.get("ins_code") or "")
+          try:
+              info_payload = fetch_json(base + "/Instrument/GetInstrumentInfo/" + urllib.parse.quote(code))
+              info = info_payload.get("instrumentInfo") if isinstance(info_payload,dict) else None
+              if not isinstance(info,dict):
+                  info = {}
+              identity_result = {
+                  "info_response_keys": sorted(info_payload) if isinstance(info_payload,dict) else [],
+                  "instrument_info_keys": sorted(info.keys()),
+                  "isin_available_in_info": any(info.get(k) for k in ("cIsin","instrumentID","isin")),
+                  "isin_field_names": [k for k in ("cIsin","instrumentID","isin") if info.get(k)],
+              }
+          except Exception as exc:
+              identity_result = {"info_probe_error":type(exc).__name__}
+
+          print(json.dumps({
+              "result":"TSETMC_SCHEMA_PROBE_OK",
+              "row_count":len(rows),
+              "sample_marketwatch_keys":sorted(row.keys()),
+              "field_presence":present,
+              "isin_available_in_marketwatch":present["isin"],
+              "identity_probe":identity_result,
+              "raw_quote_values_logged":False,
+              "live_orders_enabled":False,
+          },ensure_ascii=False))
+          PY
