@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from collections import defaultdict
 from datetime import datetime, time as dt_time
 from pathlib import Path
@@ -174,9 +175,12 @@ def build_afterhours_flow_report(
     request_delay_seconds: float = 1.0,
     now: datetime | None = None,
     limits: Mapping[str, int] | None = None,
+    max_workers: int = 4,
 ) -> dict:
     if not 0 <= request_delay_seconds <= 5:
         raise ValueError("request_delay_seconds must be between 0 and 5")
+    if not 1 <= max_workers <= 8:
+        raise ValueError("max_workers must be between 1 and 8")
     freshness = market_watch_freshness(market_rows, now=now)
     if freshness.get("status") == "FRESH":
         raise RuntimeError("MARKET_STILL_ACTIVE: after-hours flow scan refuses a live/partial session")
@@ -184,7 +188,8 @@ def build_afterhours_flow_report(
     universe = select_historical_flow_universe(market_rows, limits=limits)
     observations: list[dict] = []
     failed: list[dict] = []
-    for index, candidate in enumerate(universe["rows"]):
+
+    def fetch_one(candidate: Mapping[str, object]) -> tuple[str, dict | None, str | None]:
         code = str(candidate["ins_code"])
         try:
             response = history_fetcher(code)
@@ -200,11 +205,29 @@ def build_afterhours_flow_report(
                 min_sessions=3,
             )
             result["market_turnover_rial"] = round(float(candidate["market_turnover_rial"]))
-            observations.append(result)
+            return code, result, None
         except Exception as exc:
-            failed.append({"ins_code": code, "error": type(exc).__name__})
-        if request_delay_seconds and index + 1 < len(universe["rows"]):
-            time.sleep(request_delay_seconds)
+            return code, None, type(exc).__name__
+
+    candidates = universe["rows"]
+    if candidates:
+        # Keep concurrency tightly bounded. Requests are staggered so a slow
+        # upstream does not turn the sample into a burst against TSETMC.
+        with ThreadPoolExecutor(max_workers=min(max_workers, len(candidates))) as executor:
+            futures = []
+            for index, candidate in enumerate(candidates):
+                futures.append(executor.submit(fetch_one, candidate))
+                if request_delay_seconds and index + 1 < len(candidates):
+                    time.sleep(request_delay_seconds)
+            for future in as_completed(futures):
+                code, result, error = future.result()
+                if result is not None:
+                    observations.append(result)
+                else:
+                    failed.append({"ins_code": code, "error": error or "HISTORY_FAILED"})
+
+    observations.sort(key=lambda item: str(item.get("ins_code") or ""))
+    failed.sort(key=lambda item: str(item.get("ins_code") or ""))
 
     requested = int(universe["selected_count"])
     successful = len(observations)

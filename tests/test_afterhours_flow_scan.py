@@ -89,6 +89,50 @@ class AfterHoursFlowScanTests(unittest.TestCase):
         self.assertFalse(report["broker_orders_submitted"])
         self.assertEqual(report["asset_flows"]["equity"]["market_flow_state"], "LEGAL_INFLOW")
 
+    def test_historical_requests_use_a_bounded_concurrency_pool(self):
+        import threading
+        import time
+
+        now = datetime(2026, 12, 6, 17, 0, 0, tzinfo=timezone(timedelta(hours=3, minutes=30)))
+        rows = [market(f"{100000000+i}", at=120000) for i in range(6)]
+        lock = threading.Lock()
+        active = 0
+        maximum_active = 0
+
+        def fetcher(code):
+            nonlocal active, maximum_active
+            with lock:
+                active += 1
+                maximum_active = max(maximum_active, active)
+            try:
+                time.sleep(0.03)
+                return {"rows": flow_history(code)}
+            finally:
+                with lock:
+                    active -= 1
+
+        report = build_afterhours_flow_report(
+            rows,
+            fetcher,
+            limits={"equity": 6},
+            now=now,
+            request_delay_seconds=0,
+            max_workers=2,
+        )
+        self.assertEqual(report["market_universe"]["successful_history_requests"], 6)
+        self.assertLessEqual(maximum_active, 2)
+        self.assertGreaterEqual(maximum_active, 2)
+
+    def test_historical_request_worker_limit_is_validated(self):
+        with self.assertRaises(ValueError):
+            build_afterhours_flow_report(
+                [market("123456789", at=120000)],
+                lambda code: {"rows": flow_history(code)},
+                now=datetime(2026, 12, 6, 17, 0, 0, tzinfo=timezone(timedelta(hours=3, minutes=30))),
+                request_delay_seconds=0,
+                max_workers=0,
+            )
+
     def test_mixed_or_missing_flow_history_never_becomes_an_order(self):
         now = datetime(2026, 12, 6, 17, 0, 0, tzinfo=timezone(timedelta(hours=3, minutes=30)))
         rows = [market("123456789", at=120000)]
