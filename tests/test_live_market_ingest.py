@@ -95,6 +95,14 @@ class LiveMarketIngestTests(unittest.TestCase):
             market_row(yVal=999, flow=0), self.now
         ))
 
+    def test_commodity_instruments_require_a_known_market_calendar(self):
+        gold = market_row(yVal=308, flow=7, lva="صندوق طلا")
+        agriculture = market_row(yVal=308, flow=7, lva="گواهی زعفران")
+        unknown = market_row(yVal=308, flow=7, lva="گواهی کالای ناشناخته")
+        self.assertEqual(market_class_is_open(gold, self.now), "commodity")
+        self.assertEqual(market_class_is_open(agriculture, self.now), "commodity")
+        self.assertIsNone(market_class_is_open(unknown, self.now))
+
     def test_cached_identity_builds_exact_fresh_allowlisted_quote(self):
         identities = {"123456": self.identity.copy()}
         result = build_live_quotes(
