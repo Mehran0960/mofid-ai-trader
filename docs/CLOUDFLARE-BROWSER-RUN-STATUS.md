@@ -65,6 +65,16 @@ Do not send credentials or tokens in chat. No account or plan change is needed a
 
 When the separate read-only broker-login stage is ready, the account owner will need to add the broker username and password directly through Cloudflare's Worker Secrets UI. A separate command token and private invocation method will be configured independently. These steps must not involve GitHub Actions, repository files, public workflows, or source-code literals.
 
+## Private read-only session trigger
+
+- The private `mofid-dry-run-gateway` Worker now uses the Browser Run `BROWSER.script()` binding for a single read-only login check. It uses the official `https://login.emofid.com/Login` origin and the selectors verified from the live login page.
+- The Worker has no public `workers.dev` or preview endpoint. It stores only non-sensitive session outcome metadata in `readonly_session_runs`; it does not read or store account balances, holdings, order data, cookies, or page text.
+- The existing `mofid-market-monitor` Cron Worker has an internal Service binding to the private Worker. It triggers one read-only attempt during 12:05–12:20 Asia/Tehran on trading days, with a unique per-day key in D1. No extra Cron schedule was added.
+- A manual trigger on the market-monitor Worker is protected by a 256-bit random Cloudflare Secret named `INTERNAL_TRIGGER_TOKEN`. Its value is not in GitHub, Worker source, or this document.
+- The private Worker has not been given `MOFID_USERNAME` or `MOFID_PASSWORD` yet. If those Secrets are absent, it does not launch a browser.
+- The first login attempt never reads account data. It reports only whether the login form was submitted, whether the page moved to an allowed Mofid hostname, and whether OTP/CAPTCHA/manual challenge intervention is needed. It never bypasses challenges.
+- No broker order or account-data endpoint is present in this workflow.
+
 ## Remaining gates
 
 1. Measure Browser Run consumption and session stability using a broker-authorized read-only session.
