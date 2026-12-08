@@ -81,7 +81,7 @@ class LiveMarketIngestTests(unittest.TestCase):
             market_row(dEven=20261208), self.now
         ))
         self.assertIsNone(market_event_age_seconds(
-            market_row(hEven=95900), self.now
+            market_row(hEven=95400), self.now
         ))
         self.assertIsNone(market_event_age_seconds(
             market_row(hEven=250000), self.now
@@ -143,7 +143,7 @@ class LiveMarketIngestTests(unittest.TestCase):
     def test_stale_rows_are_not_fetched_or_ingested(self):
         fetcher = Mock(return_value=self.identity.copy())
         result = build_live_quotes(
-            [market_row(hEven=95900)], {}, self.now,
+            [market_row(hEven=95400)], {}, self.now,
             identity_fetcher=fetcher, sleep_fn=Mock(),
         )
         self.assertEqual(fetcher.call_count, 0)
