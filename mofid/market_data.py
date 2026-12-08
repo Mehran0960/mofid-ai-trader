@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
@@ -26,7 +27,13 @@ class MarketDataUnavailable(RuntimeError):
     """Raised when the public market-data source is unavailable or malformed."""
 
 
-def fetch_market_watch(timeout: float = 20.0, *, with_best_limits: bool = False) -> dict:
+def fetch_market_watch(
+    timeout: float = 20.0,
+    *,
+    with_best_limits: bool = False,
+    retries: int = 2,
+    retry_delay_seconds: float = 1.5,
+) -> dict:
     """Fetch one market-wide snapshot; never logs or persists raw rows.
 
     When true, also requests the five-level public order book, needed for
@@ -34,6 +41,10 @@ def fetch_market_watch(timeout: float = 20.0, *, with_best_limits: bool = False)
     """
     if timeout <= 0 or timeout > 30:
         raise ValueError("timeout must be between 0 and 30 seconds")
+    if not isinstance(retries, int) or isinstance(retries, bool) or not 0 <= retries <= 3:
+        raise ValueError("retries must be an integer between 0 and 3")
+    if not 0 <= retry_delay_seconds <= 5:
+        raise ValueError("retry_delay_seconds must be between 0 and 5 seconds")
 
     params: list[tuple[str, str]] = [
         ("market", "0"),
@@ -55,14 +66,36 @@ def fetch_market_watch(timeout: float = 20.0, *, with_best_limits: bool = False)
         method="GET",
     )
 
-    try:
-        with urlopen(request, timeout=timeout) as response:
-            status = getattr(response, "status", 200)
-            body = response.read(12_000_000)
-    except (HTTPError, URLError, TimeoutError, OSError) as exc:
-        raise MarketDataUnavailable(
-            f"market-data request failed ({type(exc).__name__})"
-        ) from None
+    body = b""
+    status = 0
+    for attempt in range(retries + 1):
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                status = getattr(response, "status", 200)
+                body = response.read(12_000_000)
+            break
+        except HTTPError as exc:
+            # Retry only temporary upstream throttling/server errors.
+            if exc.code not in (429, 500, 502, 503, 504) or attempt >= retries:
+                raise MarketDataUnavailable(
+                    f"market-data HTTP status {exc.code}"
+                ) from None
+            retry_after = None
+            try:
+                retry_after = float(exc.headers.get("Retry-After"))
+            except (TypeError, ValueError, AttributeError):
+                pass
+            delay = min(5.0, max(0.0, retry_after)) if retry_after is not None else retry_delay_seconds * (attempt + 1)
+            if delay:
+                time.sleep(min(5.0, delay))
+        except (URLError, TimeoutError, OSError) as exc:
+            if attempt >= retries:
+                raise MarketDataUnavailable(
+                    f"market-data request failed ({type(exc).__name__})"
+                ) from None
+            delay = min(5.0, retry_delay_seconds * (attempt + 1))
+            if delay:
+                time.sleep(delay)
 
     if status != 200:
         raise MarketDataUnavailable(f"market-data HTTP status {status}")

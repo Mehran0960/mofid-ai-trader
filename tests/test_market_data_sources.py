@@ -1,6 +1,7 @@
 import json
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 
 from mofid.market_data import (
@@ -59,6 +60,37 @@ class MarketDataSourceTests(unittest.TestCase):
         urlopen.return_value = FakeResponse(b'{"clientTypeAllDto":[]}')
         with self.assertRaises(MarketDataUnavailable):
             fetch_client_type_all()
+
+    @patch("mofid.market_data.urlopen")
+    def test_market_watch_retries_temporary_http_error(self, urlopen):
+        urlopen.side_effect = [
+            HTTPError("https://cdn.tsetmc.com/api", 503, "Busy", None, None),
+            FakeResponse(b'{"marketwatch":[{"insCode":"123"}]}'),
+        ]
+        with patch("mofid.market_data.time.sleep") as sleep:
+            result = fetch_market_watch(retries=2, retry_delay_seconds=0)
+        self.assertEqual(result["row_count"], 1)
+        self.assertEqual(urlopen.call_count, 2)
+        sleep.assert_not_called()
+
+    @patch("mofid.market_data.urlopen")
+    def test_market_watch_does_not_retry_forbidden_http_error(self, urlopen):
+        urlopen.side_effect = HTTPError("https://cdn.tsetmc.com/api", 403, "Forbidden", None, None)
+        with self.assertRaisesRegex(MarketDataUnavailable, "HTTP status 403"):
+            fetch_market_watch(retries=2, retry_delay_seconds=0)
+        self.assertEqual(urlopen.call_count, 1)
+
+    @patch("mofid.market_data.urlopen")
+    def test_market_watch_retries_a_transient_timeout(self, urlopen):
+        urlopen.side_effect = [
+            TimeoutError("temporary timeout"),
+            FakeResponse(b'{"marketwatch":[{"insCode":"123"}]}'),
+        ]
+        with patch("mofid.market_data.time.sleep") as sleep:
+            result = fetch_market_watch(retries=2, retry_delay_seconds=0.25)
+        self.assertEqual(result["row_count"], 1)
+        self.assertEqual(urlopen.call_count, 2)
+        sleep.assert_called_once_with(0.25)
 
     @patch("mofid.market_data.urlopen")
     def test_market_watch_can_request_five_level_book(self, urlopen):
