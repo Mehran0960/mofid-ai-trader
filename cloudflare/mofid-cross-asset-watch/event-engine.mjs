@@ -341,7 +341,7 @@ function parseFirstJsonObject(text) {
     const char = source[i];
     if (inString) {
       if (escaped) escaped = false;
-      else if (char === "\\\\") escaped = true;
+      else if (char === "\\") escaped = true;
       else if (char === '"') inString = false;
       continue;
     }
@@ -399,8 +399,8 @@ export function normalizeAIAnalysis(analysis) {
       !Array.isArray(analysis.events)) return null;
   const cleanText = (value, max) => {
     if (typeof value !== "string") return "";
-    const text = value.trim().replace(/\\s+/g, " ");
-    if (text.length < 8 || text === "..." || text === "…" || /\\|/.test(text)) return "";
+    const text = value.trim().replace(/\s+/g, " ");
+    if (text.length < 8 || text === "..." || text === "…" || /\|/.test(text)) return "";
     return text.slice(0, max);
   };
   const summary = cleanText(analysis.summary_fa, 800);
