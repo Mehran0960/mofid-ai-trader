@@ -1,38 +1,60 @@
-# Cross-asset market monitor
+# Cross-Asset Monitoring
 
-This Cloudflare Worker is a scheduled public-market research collector. It runs every 15 minutes and is not an autonomous broker or a guaranteed real-time market terminal.
+## Deployment
+
+- Worker: `mofid-cross-asset-watch`
+- Existing schedule: `*/15 * * * *` (every 15 minutes, UTC)
+- No additional Cron Trigger was added. The Cloudflare account is already at its Free-plan limit of five Cron Triggers.
+- The Worker continues to use the existing D1 database `mofid-equity-shadow` and Workers AI binding.
 
 ## Coverage
-- Gold and silver futures; WTI and Brent crude; copper
-- US Dollar Index, EUR/USD, USD/JPY, USD/CNY
-- S&P 500, Nasdaq 100, VIX, US 10-year yield, Nikkei 225
-- Bitcoin
-- Google News RSS searches for global macro, Iran economy/markets, and geopolitics
 
-## AI-assisted news review
-- RSS headlines and available snippets are analyzed approximately once per hour using Cloudflare Workers AI model `@cf/meta/llama-3.1-8b-instruct-fp8-fast`.
-- The model sees only the stored headline/snippet and price-derived context. It must state evidence limits, mark ambiguous effects as uncertain, and cannot return a trade instruction.
-- The analysis is research context, not a financial recommendation or order signal.
-- On Workers Free, Cloudflare currently includes 10,000 Neurons/day; after that allowance is exceeded, inference calls fail until reset rather than incurring paid overage on the Free plan. See Cloudflare's current pricing page.
+### Market series
 
-## Storage and endpoints
-Data is stored in the research database `mofid-equity-shadow`:
-- `global_market_snapshots`: 15-minute quotes with source timestamps and freshness status
-- `global_daily_bars`: up to two years of daily history, refreshed gradually (two assets per scheduled run)
-- `global_macro_news`: deduplicated headlines, snippets, publisher, timestamp and source URL
-- `global_monitor_runs`: collection health and diagnostics
-- `global_ai_analysis`: hourly AI news-review output and status
+The monitor currently polls the following Yahoo Finance chart symbols:
 
-Public read-only endpoints:
-- `/health`
-- `/latest`
-- `/news?limit=50`
-- `/analysis`
-- `/ai-analysis`
+- Gold and silver futures: `GC=F`, `SI=F`
+- WTI and Brent crude: `CL=F`, `BZ=F`
+- Copper: `HG=F`
+- US Dollar Index: `DX-Y.NYB`
+- S&P 500 and Nasdaq 100: `^GSPC`, `^NDX`
+- VIX and US 10-year yield: `^VIX`, `^TNX`
+- EUR/USD, USD/JPY, USD/CNY: `EURUSD=X`, `USDJPY=X`, `USDCNY=X`
+- Nikkei 225 and Bitcoin: `^N225`, `BTC-USD`
 
-## Reliability and limitations
-Yahoo Finance chart endpoints are unofficial public endpoints and are not an exchange-authoritative or guaranteed real-time feed. Each quote records its source timestamp; market-closed observations are labelled separately and stale prices are flagged. Google News RSS is used for discovery; this Worker does not claim to fetch or verify the full text of every article or economic report.
+**Quote-source limitation:** the current quote endpoint is Yahoo Finance's unofficial public chart endpoint, not a guaranteed exchange-grade feed. Every quote retains its status and timestamp. A `CLOSED_LAST_QUOTE` or stale quote is context only and must not be interpreted as a live tradable price.
 
-The local Tehran stock market is deliberately marked as not connected in the analysis response while TSETMC's Cloudflare egress path is failing. Fundai is not called until a server-side API key and a bounded credit budget are configured.
+### News and events
 
-This monitor is research context only. It does not send broker orders. `liveOrdersEnabled=false` remains in effect.
+RSS sources are refreshed at a 15-minute cadence:
+
+- Federal Reserve monetary-policy press releases: `https://www.federalreserve.gov/feeds/press_monetary.xml`
+- BLS latest economic releases: `https://www.bls.gov/feed/bls_latest.rss`
+- Aggregated global monetary-policy and inflation headlines
+- Commodity headlines covering gold, silver, oil and energy
+- Geopolitical headlines covering Iran, Israel, sanctions, shipping corridors, Ukraine and Taiwan
+- Persian-language Iranian economy, currency, gold-fund and market headlines
+
+Articles are retained with their publisher, publication time and source URL. Duplicate article URLs are ignored by the existing D1 key.
+
+## Analysis
+
+- The AI analysis runs at most once every 30 minutes, subject to new available headlines and Workers AI quota.
+- It receives no more than eight concise headlines plus selected cross-asset market context.
+- Output is parsed and validated against a compact schema. Persisted event records are linked back to the original headline and URL.
+- Unsupported effects must remain `UNCERTAIN`; old/closed market quotes are not live evidence.
+- The analysis forcibly sets `action: NO_AUTOMATED_TRADE`. It is research context, not an execution signal.
+
+## Execution status and gates
+
+No live or offline broker order is submitted by this Worker.
+
+Before any Mofid order can be considered, the system still needs:
+
+1. A working and timestamp-validated Iranian market-data source for the destination instrument.
+2. A confirmed authenticated Mofid session and read-only account snapshot (buying power, holdings and open orders).
+3. A deterministic rule engine that maps independently corroborated events and price confirmation to a specific eligible fund/instrument.
+4. Pre-trade risk checks, exposure and liquidity limits, duplicate-order protection and reconciliation.
+5. A separately enabled, tested Mofid UI order route. The current dry-run gateway remains explicitly locked to `DRY_RUN`.
+
+The global monitor must never infer a Tehran ETF order directly from a headline or a stale global quote.
