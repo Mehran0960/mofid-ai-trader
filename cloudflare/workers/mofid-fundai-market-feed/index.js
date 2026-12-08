@@ -137,7 +137,12 @@ function chooseLiquidFunds(rows) {
       symbol: String(row.symbol || "").trim(),
       name: String(row.name || row.company_name || row.symbol || "").trim()
     };
-  }).filter(x => x.slug && x.symbol && x.value !== null && x.value > 0);
+  }).filter(x =>
+    x.slug && x.symbol && x.value !== null && x.value > 0 &&
+    x.row.session_open !== false &&
+    x.row.is_trading_halted !== true &&
+    String(x.row.trading_state || "").toLowerCase() !== "halted"
+  );
   candidates.sort((a, b) => b.value - a.value);
   const selected = [];
   const selectedSlugs = new Set();
@@ -403,7 +408,16 @@ async function selectAndPersistWatchlist(env, tehranDate, creditsBefore) {
     return {ok:false,code:"MARKET_WATCH_NOT_FRESH",candidates:candidates.length,watchlist:0,credits:watch.credits ?? creditsBefore};
   }
 
-  const selected = chooseLiquidFunds(payloadRows(watch.body));
+  const candidateMap = new Map(candidates.map(row => [String(row.slug),row]));
+  const marketRows = payloadRows(watch.body).map(row => {
+    const candidate = candidateMap.get(String(row.slug || ""));
+    return {
+      ...row,
+      asset_class: candidate?.asset_class || row.asset_class,
+      fund_type: candidate?.fund_type || row.fund_type
+    };
+  });
+  const selected = chooseLiquidFunds(marketRows);
   if (selected.length < 3) {
     await updateControl(env,{bootstrapStatus:"MARKET_WATCH_TOO_FEW_LIQUID_FUNDS"});
     return {ok:false,code:"TOO_FEW_LIQUID_FUNDS",candidates:candidates.length,watchlist:selected.length,credits:watch.credits ?? creditsBefore};
