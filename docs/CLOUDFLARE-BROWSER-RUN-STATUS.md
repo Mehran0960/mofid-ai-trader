@@ -7,22 +7,32 @@ Last checked: 2026-12-08
 - The existing Cloudflare account connection is working; no new account was created.
 - Browser Run custom scripts successfully ran using the Playwright runner.
 - The broker's own login page loaded at the exact domain `https://login.emofid.com/Login` (HTTP 200).
-- The page exposed the expected username and password controls and a login button. No credentials were entered, no form was submitted, and no account data or cookies were read or stored.
+- Playwright identified the username and password controls and the login button. No credentials were entered, no form was submitted, and no account data or cookies were read or stored.
 - The account-state Worker remains separate from public GitHub execution and has no Mofid credentials bound to it.
 - A separate D1 database named `mofid-dry-run-control` was created with EU jurisdiction. It stores only dry-run intent metadata and sanitized audit events.
+- A separate Worker named `mofid-dry-run-gateway` was deployed. It is bound to the dry-run D1 database and a Browser Run binding.
+- The new Worker has no secrets configured. Its `workers.dev` subdomain and preview URLs are both disabled; no public route was added.
+- The new Worker exposes only `GET /health`, authenticated `POST /intents`, and authenticated `GET /intents` handlers in its code. It has no Mofid login, account-read, order-submit, buy, sell, amend, or cancel capability.
+- The new Worker's API-side command token is intentionally not configured yet. Authenticated intent endpoints fail closed until a 32-character-or-longer token is set as a Cloudflare Worker Secret and a private invocation path is established.
+- The dry-run database currently contains zero intent rows and zero event rows.
 
 ## Browser Run budget and operating model
 
 Cloudflare's published Workers Free limits currently include:
 - 10 minutes of Browser Run time per UTC day;
 - up to 3 concurrent Browser Sessions;
-- one new Browser Session every 20 seconds;
-- 60-second default browser inactivity timeout (extendable up to 10 minutes);
+- one new browser instance every 20 seconds;
+- 60-second default inactivity timeout, extendable with `keep_alive` up to 20 minutes;
 - Quick Actions rate-limited to one request every 10 seconds.
 
 Browser Run is therefore not suitable for continuously polling the broker or running a browser all day. The system should collect public market data using ordinary Workers and broker-independent feeds, perform strategy/risk analysis without a browser, and invoke Browser Run only for occasional account/UI checks or a single approved UI action. The 10-minute free allowance may be adequate for low-frequency use, but this must be measured from actual authenticated read-only sessions before it is treated as sufficient.
 
-Workers Paid currently includes 10 browser hours per month, with additional browser time billed separately. Do not upgrade until actual consumption is measured and there is a demonstrated need.
+Workers Paid includes 10 browser hours per month, then additional browser time is billed at $0.09 per hour. Do not upgrade until actual consumption is measured and there is a demonstrated need.
+
+Official references:
+- https://developers.cloudflare.com/browser-run/limits/
+- https://developers.cloudflare.com/browser-run/pricing/
+- https://developers.cloudflare.com/browser-run/quick-actions/
 
 ## Dry-run persistence
 
@@ -37,12 +47,30 @@ The D1 schema is intentionally fail-closed:
 
 The schema is versioned in `migrations/20261208_mofid_dry_run_control.sql`.
 
+## Dedicated Worker behavior
+
+`mofid-dry-run-gateway`:
+- Uses the isolated `mofid-dry-run-control` D1 database.
+- Has a Browser Run binding available for a future, separately reviewed read-only workflow.
+- Requires a dedicated `COMMAND_TOKEN` Worker Secret for all intent reads/writes; until then those routes return a configuration error.
+- Accepts only strictly validated dry-run intents, with freshness and expiry checks.
+- Uses a unique idempotency key and records one event only for a newly inserted intent.
+- Hardcodes `mode='DRY_RUN'` and `live_execution_allowed=0`; the database schema independently enforces the same rule.
+- Has no broker credentials or broker order adapter.
+- Is not reachable through workers.dev or preview URLs.
+
+## User action required — none yet
+
+Do not send credentials or tokens in chat. No account or plan change is needed at this stage.
+
+When the separate read-only broker-login stage is ready, the account owner will need to add the broker username and password directly through Cloudflare's Worker Secrets UI. A separate command token and private invocation method will be configured independently. These steps must not involve GitHub Actions, repository files, public workflows, or source-code literals.
+
 ## Remaining gates
 
-1. Measure browser consumption and session stability using a broker-authorized read-only session.
+1. Measure Browser Run consumption and session stability using a broker-authorized read-only session.
 2. Confirm current account route eligibility and order-ticket behavior without submitting an order.
-3. Put Mofid credentials only into a separately controlled Cloudflare Worker secret store, after the account owner sets them there. Never put them into GitHub Actions, repository files, public workflows, or source code.
-4. Implement request authentication, strict allowlists, an idempotency ledger, one-shot UI handling, and broker-side reconciliation.
-5. Keep real order submission disabled until all checks are passed and the account owner separately authorizes a tiny pilot.
+3. Establish private triggering and audit controls; keep all Secrets outside GitHub.
+4. Only then add a separately reviewed read-only login routine. Do not store raw account payloads, cookies, or credential values in D1 or logs.
+5. Keep real order submission disabled until all checks pass and a separate explicit authorization for a tiny pilot is obtained.
 
 No real order was submitted by this work.
