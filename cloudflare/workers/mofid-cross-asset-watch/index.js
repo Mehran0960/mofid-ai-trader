@@ -5,7 +5,8 @@ import {
   parseFedBoardCalendarHtml,
   parseBeaScheduleHtml,
   parseGdeltArticles,
-  validateAIEventAssessments
+  validateAIEventAssessments,
+  toGlobalMacroNewsDbRecord
 } from "./event-engine.mjs";
 
 const SYMBOLS = [
@@ -232,7 +233,7 @@ async function collect(env,ts){
  const due=SYMBOLS.filter(x=>!m.has(x[0])||ts-m.get(x[0])>20*3600000).slice(0,2);let bars=0,historyOK=0;
  for(let i=0;i<due.length;i+=4){const chunk=await Promise.all(due.slice(i,i+4).map(async item=>{try{return await daily(item,ts);}catch{return [];}}));for(const rows of chunk){if(!rows.length)continue;historyOK++;bars+=rows.length;const stmts=rows.map(x=>env.DB.prepare("INSERT INTO global_daily_bars(symbol,bar_time_ms,trade_date,open,high,low,close,volume,captured_at_ms,source) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(symbol,bar_time_ms) DO UPDATE SET open=excluded.open,high=excluded.high,low=excluded.low,close=excluded.close,volume=excluded.volume,captured_at_ms=excluded.captured_at_ms,source=excluded.source").bind(x.symbol,x.time,x.date,x.o,x.h,x.l,x.c,x.v,x.captured,SOURCE));for(let j=0;j<stmts.length;j+=80)await env.DB.batch(stmts.slice(j,j+80));}}
  const lastNews=await env.DB.prepare("SELECT MAX(captured_at_ms) t FROM global_macro_news").first();let headlines=[];
- if(!lastNews?.t||ts-Number(lastNews.t)>15*60000){headlines=await fetchNews(ts);const stmts=headlines.map(x=>env.DB.prepare("INSERT OR IGNORE INTO global_macro_news(article_id,feed_id,title,source,url,published_at_ms,captured_at_ms,snippet) VALUES(?,?,?,?,?,?,?,?)").bind(x.link,x.id,x.title,x.source,x.link,x.published,x.captured,x.snippet));for(let i=0;i<stmts.length;i+=80)await env.DB.batch(stmts.slice(i,i+80));}
+ if(!lastNews?.t||ts-Number(lastNews.t)>15*60000){headlines=await fetchNews(ts);const newsRows=headlines.map(toGlobalMacroNewsDbRecord).filter(Boolean);const stmts=newsRows.map(x=>env.DB.prepare("INSERT OR IGNORE INTO global_macro_news(article_id,feed_id,title,source,url,published_at_ms,captured_at_ms,snippet) VALUES(?,?,?,?,?,?,?,?)").bind(x.article_id,x.feed_id,x.title,x.source,x.url,x.published_at_ms,x.captured_at_ms,x.snippet));for(let i=0;i<stmts.length;i+=80)await env.DB.batch(stmts.slice(i,i+80));}
  const ok=quotes.filter(x=>["FRESH","CLOSED_LAST_QUOTE"].includes(x.status)).length,failed=quotes.length-ok,status=ok>=Math.ceil(SYMBOLS.length*.7)?"OK":"DEGRADED";
  await env.DB.prepare("UPDATE global_monitor_runs SET completed_at_ms=?,status=?,successful_symbols=?,failed_symbols=?,daily_bars_updated=?,news_items=?,note_code=? WHERE run_id=?").bind(Date.now(),status,ok,failed,bars,headlines.length,"daily_history_ok_"+historyOK+"_of_"+due.length,run).run();
  let aiStatus="NOT_RUN";try{aiStatus=await runNewsAI(env,ts);}catch{aiStatus="FAILED";}

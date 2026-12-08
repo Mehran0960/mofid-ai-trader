@@ -310,6 +310,27 @@ export function parseGdeltArticles(payload, capturedAt = Date.now(), maxAgeHours
   return output;
 }
 
+
+export function toGlobalMacroNewsDbRecord(row) {
+  const url = httpUrl(row?.url);
+  const feedId = typeof row?.feed_id === "string" ? row.feed_id.trim() : "";
+  const title = typeof row?.title === "string" ? row.title.trim() : "";
+  const capturedAt = row?.captured_at_ms == null ? NaN : Number(row.captured_at_ms);
+  if (!url || !feedId || !title || !Number.isSafeInteger(capturedAt) || capturedAt <= 0) return null;
+
+  const publishedAt = row?.published_at_ms == null ? null : Number(row.published_at_ms);
+  return {
+    article_id: url,
+    feed_id: feedId.slice(0, 120),
+    title: title.slice(0, 500),
+    source: typeof row?.source === "string" && row.source.trim() ? row.source.trim().slice(0, 120) : null,
+    url,
+    published_at_ms: Number.isFinite(publishedAt) ? Math.trunc(publishedAt) : null,
+    captured_at_ms: capturedAt,
+    snippet: typeof row?.snippet === "string" ? row.snippet.slice(0, 1200) : null
+  };
+}
+
 function publisherKey(publisher, sourceUrl) {
   try {
     const host = new URL(sourceUrl).hostname.toLowerCase().replace(/^www\./, "");

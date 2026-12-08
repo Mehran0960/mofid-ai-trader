@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { classifyMacroEvent, parseFeedXml, parseBlsIcsEvents, parseFomcCalendarHtml, parseFedBoardCalendarHtml, parseBeaScheduleHtml, parseGdeltArticles, validateAIEventAssessments, computeReleaseSurprise } from "../cloudflare/mofid-cross-asset-watch/event-engine.mjs";
+import { classifyMacroEvent, parseFeedXml, parseBlsIcsEvents, parseFomcCalendarHtml, parseFedBoardCalendarHtml, parseBeaScheduleHtml, parseGdeltArticles, validateAIEventAssessments, computeReleaseSurprise, toGlobalMacroNewsDbRecord } from "../cloudflare/mofid-cross-asset-watch/event-engine.mjs";
 const now = Date.parse("2026-12-08T18:00:00Z");
 { const rss = '<rss><channel><item><title>Fed announces policy decision</title><link>https://www.federalreserve.gov/newsevents/test.htm</link><pubDate>Tue, 08 Dec 2026 17:00:00 GMT</pubDate><description><![CDATA[Policy statement]]></description></item></channel></rss>'; const rows = parseFeedXml(rss,{id:"fed_monetary",publisher:"Federal Reserve",tier:"PRIMARY",category:"MONETARY_POLICY"},now); assert.equal(rows.length,1); assert.equal(rows[0].snippet,"Policy statement"); assert.equal(rows[0].source,"Federal Reserve"); assert.equal(classifyMacroEvent("OPEC oil supply decision"),"ENERGY"); }
 { const atom = '<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Oil supply disruption</title><link href="https://eia.gov/test" rel="alternate"/><updated>2026-12-08T17:30:00Z</updated><summary>Energy supply update</summary></entry></feed>'; const rows = parseFeedXml(atom,{id:"eia_today",publisher:"EIA",tier:"PRIMARY"},now); assert.equal(rows.length,1); assert.equal(rows[0].url,"https://eia.gov/test"); }
@@ -55,4 +55,42 @@ const now = Date.parse("2026-12-08T18:00:00Z");
   assert.equal(crossLink[0].impacts.oil,"UNCERTAIN");
 }
 
-console.log("event-engine tests: 12 groups passed");
+
+{
+  const rss = parseFeedXml(
+    '<rss><channel><item><title>Fed policy update</title><link>https://www.federalreserve.gov/newsevents/test.htm</link><pubDate>Tue, 08 Dec 2026 17:00:00 GMT</pubDate><description>Policy statement</description></item></channel></rss>',
+    {id:"fed_monetary",publisher:"Federal Reserve",tier:"PRIMARY"},
+    now
+  )[0];
+  const rssRecord = toGlobalMacroNewsDbRecord(rss);
+  assert.equal(rssRecord.article_id, rss.url);
+  assert.equal(rssRecord.feed_id, "fed_monetary");
+  assert.equal(rssRecord.title, "Fed policy update");
+  assert.equal(rssRecord.published_at_ms, Date.parse("2026-12-08T17:00:00Z"));
+  assert.equal(rssRecord.captured_at_ms, now);
+  assert.ok(Object.values(rssRecord).every(value => value !== undefined));
+
+  const gdelt = parseGdeltArticles({articles:[{
+    url:"https://reuters.com/world/2026/12/08/test",
+    title:"Iran-related geopolitical event",
+    domain:"reuters.com",
+    seendate:"20261208T175500Z"
+  }]}, now, 24)[0];
+  const gdeltRecord = toGlobalMacroNewsDbRecord(gdelt);
+  assert.equal(gdeltRecord.article_id, gdelt.url);
+  assert.equal(gdeltRecord.feed_id, "gdelt_global");
+  assert.equal(gdeltRecord.published_at_ms, Date.parse("2026-12-08T17:55:00Z"));
+  assert.ok(Object.values(gdeltRecord).every(value => value !== undefined));
+
+  const optionalFields = toGlobalMacroNewsDbRecord({
+    ...rss, source:null, published_at_ms:null, snippet:undefined
+  });
+  assert.equal(optionalFields.source, null);
+  assert.equal(optionalFields.published_at_ms, null);
+  assert.equal(optionalFields.snippet, null);
+  assert.ok(Object.values(optionalFields).every(value => value !== undefined));
+  assert.equal(toGlobalMacroNewsDbRecord({link:"https://example.com",id:"feed",title:"bad",captured:now}), null);
+  assert.equal(toGlobalMacroNewsDbRecord({...rss,url:"not-a-url"}), null);
+}
+
+console.log("event-engine tests: 13 groups passed");
