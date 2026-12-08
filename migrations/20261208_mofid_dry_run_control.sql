@@ -38,3 +38,17 @@ CREATE TABLE IF NOT EXISTS dry_run_events (
 
 CREATE INDEX IF NOT EXISTS idx_dry_run_events_intent_time
   ON dry_run_events(intent_id, event_at_ms);
+
+-- Non-sensitive audit only. No account data, cookies, credentials, or orders.
+CREATE TABLE IF NOT EXISTS readonly_session_runs (
+  run_key TEXT PRIMARY KEY,
+  attempted_at_ms INTEGER NOT NULL,
+  completed_at_ms INTEGER,
+  status TEXT NOT NULL CHECK (status IN ('RUNNING', 'COMPLETED', 'FAILED')),
+  result_code TEXT NOT NULL,
+  login_title TEXT,
+  final_host TEXT,
+  browser_duration_ms INTEGER,
+  challenge_detected INTEGER NOT NULL DEFAULT 0 CHECK (challenge_detected IN (0,1)),
+  account_data_read INTEGER NOT NULL DEFAULT 0 CHECK (account_data_read = 0)
+);
