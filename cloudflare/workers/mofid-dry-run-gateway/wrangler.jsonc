@@ -1,0 +1,28 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "mofid-dry-run-gateway",
+  "main": "index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 0.1,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true,
+      "persist": false,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "browser": {
+    "binding": "BROWSER"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "mofid-dry-run-control",
+      "database_id": "f24173bc-e735-4f65-8d6e-fabcba983aee"
+    }
+  ]
+}
