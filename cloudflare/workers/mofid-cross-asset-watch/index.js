@@ -105,16 +105,39 @@ async function runNewsAI(env,ts){
    if(first>=0&&last>first){try{parsed=JSON.parse(raw.slice(first,last+1));}catch{}}
   }
   if(!parsed||typeof parsed!=="object"||!Array.isArray(parsed.events)){
-   await env.DB.prepare("INSERT INTO global_ai_analysis(analyzed_at_ms,model_id,status,headline_count,raw_excerpt,error_code) VALUES(?,?,?,?,?,'INVALID_MODEL_JSON')").bind(ts,AI_MODEL,"INVALID_OUTPUT",headlines.length,raw.slice(0,1800)).run();
-   return "INVALID_MODEL_JSON";
+   const fallbackEvents=headlines.slice(0,4).map(row=>{
+    const headlineText=String(row.title||"")+" "+String(row.snippet||"");
+    const category=/\\b(Fed|Federal Reserve|FOMC|ECB|central bank|interest rate|rate hike|rate cut)\\b/i.test(headlineText)?"MONETARY_POLICY":
+      /\\b(CPI|PCE|inflation|consumer prices|producer prices|payrolls|employment)\\b/i.test(headlineText)?"INFLATION":
+      /\\b(Iran|Israel|military|missile|war|sanction|Hormuz|Red Sea|Ukraine|Taiwan|escalation)\\b/i.test(headlineText)?"GEOPOLITICS":
+      /\\b(OPEC|Brent|WTI|crude|oil|gas)\\b/i.test(headlineText)?"ENERGY":
+      /\\b(gold|bullion|silver|copper|commodity|commodities)\\b/i.test(headlineText)?"COMMODITIES":
+      /\\b(currency|dollar|euro|yen|yuan|FX|forex)\\b/i.test(headlineText)?"FX":
+      /\\b(stock|equities|Nasdaq|S&P|shares|market index)\\b/i.test(headlineText)?"EQUITIES":"OTHER";
+    return {headline:row.title,source:row.source||"unknown",source_url:row.url,published_at_ms:row.published_at_ms??null,category,horizon:"UNSPECIFIED",
+      impacts:{gold:"UNCERTAIN",oil:"UNCERTAIN",usd:"UNCERTAIN",risk_assets:"UNCERTAIN",iran_fx:"UNCERTAIN",tehran_equities:"UNCERTAIN",crypto:"UNCERTAIN"},
+      confidence:0,interpretation_fa:"خروجی تحلیلی معتبر تولید نشد؛ این مورد فقط از روی تیتر دسته‌بندی شده و اثر بازار آن تأیید نشده است."};
+   });
+   const fallback={as_of:new Date(ts).toISOString(),evidence_scope:"HEADLINES_ONLY_RULES_FALLBACK",market_regime:"UNCONFIRMED",
+    summary_fa:"مدل تحلیل خروجی ساختاریافته و معتبر نداد. تیترهای اخیر فقط برای پایش و دسته‌بندی ثبت شدند؛ هیچ اثر قیمتی یا اقدام معاملاتی از آنها استنتاج نشده است.",
+    events:fallbackEvents,risks_fa:["تیتر خبر به‌تنهایی وقوع رویداد یا شدت آن را اثبات نمی‌کند.","جهت اثر بر دارایی‌ها تا تأیید با داده مستقل نامشخص است."],
+    missing_evidence_fa:["متن کامل و تأیید مستقل خبر","واکنش قیمت و حجم در بازار مرتبط و ابزار معاملاتی ایران"],action:"NO_AUTOMATED_TRADE"};
+   await env.DB.prepare("INSERT INTO global_ai_analysis(analyzed_at_ms,model_id,status,headline_count,analysis_json,error_code) VALUES(?,?,?,?,?,?)")
+    .bind(ts,AI_MODEL,"FALLBACK_RULES",headlines.length,JSON.stringify(fallback),"MODEL_OUTPUT_INVALID_RULES_FALLBACK").run();
+   return "FALLBACK_RULES";
   }
   const categories=["MONETARY_POLICY","INFLATION","GROWTH","GEOPOLITICS","ENERGY","COMMODITIES","FX","RATES","EQUITIES","CRYPTO","OTHER"];
   const directions=["BULLISH","BEARISH","NEUTRAL","UNCERTAIN"];
   const horizons=["INTRADAY","DAYS","WEEKS","UNSPECIFIED"];
   const events=parsed.events.slice(0,4).map(event=>{
    const id=Number(event?.headline_id);
-   if(!Number.isInteger(id)||id<1||id>Math.min(headlines.length,8))return null;
-   const source=headlines[id-1];
+   const eventUrl=String(event?.source_url||"");
+   const eventTitle=String(event?.headline||event?.title||"").trim();
+   const source=(Number.isInteger(id)&&id>=1&&id<=Math.min(headlines.length,8))?headlines[id-1]:
+    (headlines.find(row=>eventUrl&&String(row.url||"")===eventUrl)||
+     headlines.find(row=>eventTitle&&(String(row.title||"").trim()===eventTitle||
+       String(row.title||"").includes(eventTitle)||eventTitle.includes(String(row.title||"")))));
+   if(!source)return null;
    const rawImpacts=event?.impacts||{};
    const impacts={};
    for(const key of ["gold","oil","usd","risk_assets","iran_fx","tehran_equities","crypto"]){
