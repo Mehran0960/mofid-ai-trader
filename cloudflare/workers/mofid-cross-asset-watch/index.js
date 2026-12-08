@@ -107,13 +107,13 @@ async function runNewsAI(env,ts){
   if(!parsed||typeof parsed!=="object"||!Array.isArray(parsed.events)){
    const fallbackEvents=headlines.slice(0,4).map(row=>{
     const headlineText=String(row.title||"")+" "+String(row.snippet||"");
-    const category=/\\b(Fed|Federal Reserve|FOMC|ECB|central bank|interest rate|rate hike|rate cut)\\b/i.test(headlineText)?"MONETARY_POLICY":
-      /\\b(CPI|PCE|inflation|consumer prices|producer prices|payrolls|employment)\\b/i.test(headlineText)?"INFLATION":
-      /\\b(Iran|Israel|military|missile|war|sanction|Hormuz|Red Sea|Ukraine|Taiwan|escalation)\\b/i.test(headlineText)?"GEOPOLITICS":
-      /\\b(OPEC|Brent|WTI|crude|oil|gas)\\b/i.test(headlineText)?"ENERGY":
-      /\\b(gold|bullion|silver|copper|commodity|commodities)\\b/i.test(headlineText)?"COMMODITIES":
-      /\\b(currency|dollar|euro|yen|yuan|FX|forex)\\b/i.test(headlineText)?"FX":
-      /\\b(stock|equities|Nasdaq|S&P|shares|market index)\\b/i.test(headlineText)?"EQUITIES":"OTHER";
+    const category=/(Fed|Federal Reserve|FOMC|ECB|central bank|interest rate|rate hike|rate cut)/i.test(headlineText)?"MONETARY_POLICY":
+      /(CPI|PCE|inflation|consumer prices|producer prices|payrolls|employment)/i.test(headlineText)?"INFLATION":
+      /(Iran|Israel|military|missile|war|sanction|Hormuz|Red Sea|Ukraine|Taiwan|escalation)/i.test(headlineText)?"GEOPOLITICS":
+      /(OPEC|Brent|WTI|crude|oil|gas)/i.test(headlineText)?"ENERGY":
+      /(gold|bullion|silver|copper|commodity|commodities|طلا|سکه|زر|نقره)/i.test(headlineText)?"COMMODITIES":
+      /(currency|dollar|euro|yen|yuan|FX|forex|ارز|دلار)/i.test(headlineText)?"FX":
+      /(stock|equities|Nasdaq|S&P|shares|market index|بورس|سهام|شاخص)/i.test(headlineText)?"EQUITIES":"OTHER";
     return {headline:row.title,source:row.source||"unknown",source_url:row.url,published_at_ms:row.published_at_ms??null,category,horizon:"UNSPECIFIED",
       impacts:{gold:"UNCERTAIN",oil:"UNCERTAIN",usd:"UNCERTAIN",risk_assets:"UNCERTAIN",iran_fx:"UNCERTAIN",tehran_equities:"UNCERTAIN",crypto:"UNCERTAIN"},
       confidence:0,interpretation_fa:"خروجی تحلیلی معتبر تولید نشد؛ این مورد فقط از روی تیتر دسته‌بندی شده و اثر بازار آن تأیید نشده است."};
