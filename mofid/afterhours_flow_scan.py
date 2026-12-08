@@ -36,7 +36,10 @@ def afterhours_scan_is_allowed(now: datetime | None = None) -> bool:
         current = current.replace(tzinfo=TEHRAN)
     else:
         current = current.astimezone(TEHRAN)
-    return current.timetz().replace(tzinfo=None) >= AFTERHOURS_SCAN_START
+    local_time = current.timetz().replace(tzinfo=None)
+    # Allow a scan that started after close to finish/retry shortly after
+    # midnight, while keeping it outside every regular market session.
+    return local_time >= AFTERHOURS_SCAN_START or local_time < dt_time(2, 0)
 
 
 def select_historical_flow_universe(

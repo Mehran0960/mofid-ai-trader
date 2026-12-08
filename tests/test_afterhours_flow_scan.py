@@ -40,6 +40,12 @@ class AfterHoursFlowScanTests(unittest.TestCase):
         after_close = datetime(2026, 12, 7, 18, 30, 0, tzinfo=timezone(timedelta(hours=3, minutes=30)))
         self.assertTrue(afterhours_scan_is_allowed(after_close))
 
+    def test_afterhours_scan_remains_allowed_shortly_after_midnight(self):
+        overnight = datetime(2026, 12, 9, 0, 15, 0, tzinfo=timezone(timedelta(hours=3, minutes=30)))
+        cutoff = datetime(2026, 12, 9, 2, 0, 0, tzinfo=timezone(timedelta(hours=3, minutes=30)))
+        self.assertTrue(afterhours_scan_is_allowed(overnight))
+        self.assertFalse(afterhours_scan_is_allowed(cutoff))
+
     def test_push_scan_converts_utc_to_tehran_time(self):
         after_close_utc = datetime(2026, 12, 7, 15, 0, 0, tzinfo=timezone.utc)
         self.assertTrue(afterhours_scan_is_allowed(after_close_utc))
