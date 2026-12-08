@@ -62,6 +62,7 @@ def fetch_market_watch(
             "User-Agent": USER_AGENT,
             "Accept": "application/json,text/plain,*/*",
             "Referer": "https://www.tsetmc.com/",
+            "Origin": "https://www.tsetmc.com",
         },
         method="GET",
     )
