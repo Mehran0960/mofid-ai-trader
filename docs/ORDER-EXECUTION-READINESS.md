@@ -10,6 +10,16 @@ The offline helper also requires a verified release context, a fresh active-orde
 
 Therefore both live order channels remain disabled. A successful Python test or a populated order form is not a broker order.
 
+## Offline-ticket findings and remaining live blockers (9 December 2026)
+
+A broker-authenticated, read-only probe on 8 December 2026 confirmed that both the ordinary BUY and SELL tickets expose a distinct `آفلاین` tab for a regular instrument. The probe switched each tab only for inspection and intercepted/blocked every non-GET request; this proves the tab exists, **not** that an order was submitted.
+
+The same probe received HTTP 200 from `GET /algo/api/offline/order/active`. Its response had an `orderItemDto` list containing one row at that time, with fields including `draftId`, `draftState`, `symbolIsin`, `side`, `price`, `volume`, and `volumeDone`. No row identity or order values were written to the public log. The ordinary active-order list returned zero rows. The offline-list observation is historical and must not be treated as today's baseline; a fresh private read is required before any submission.
+
+The offline submit adapter was corrected so it selects the exact broker symbol, switches to the offline tab **before** entering price and quantity, re-checks active mode and broker min/max bounds, and then allows only one submit click followed by unique new-draft reconciliation. Its tests use a mocked broker page; they do not prove a live submit or cancellation.
+
+**Live offline submission remains blocked.** No verified offline cancel action/route, no verified handling of partial fills/cancellation races, and no operational pre-open revalidation workflow exist. The policy therefore continues to reject live offline submission until those three controls are independently confirmed. No new broker order was created by this update.
+
 ## Safe next step: manual read-only preflight
 
 The workflow **Mofid read-only private account snapshot** can now be manually dispatched outside the normal 12:05–12:20 Tehran snapshot window. The exception is explicitly restricted to `workflow_dispatch` and `MOFID_MANUAL_READONLY_PREFLIGHT=true`.
