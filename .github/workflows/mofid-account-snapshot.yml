@@ -51,11 +51,11 @@ jobs:
       - name: Verify broker secrets are configured
         if: steps.window.outputs.allowed == 'true'
         env:
-          MOFID_USERNAME: ${{ secrets.MOFID_USERNAME }}
-          MOFID_PASSWORD: ${{ secrets.MOFID_PASSWORD }}
+          MOFID_USERNAME: ${{ secrets.USERNAME }}
+          MOFID_PASSWORD: ${{ secrets.PASSWORD }}
         run: |
-          test -n "$MOFID_USERNAME" || { echo "::error::MOFID_USERNAME secret is missing"; exit 1; }
-          test -n "$MOFID_PASSWORD" || { echo "::error::MOFID_PASSWORD secret is missing"; exit 1; }
+          test -n "$MOFID_USERNAME" || { echo "::error::USERNAME secret is missing"; exit 1; }
+          test -n "$MOFID_PASSWORD" || { echo "::error::PASSWORD secret is missing"; exit 1; }
 
       - name: Install browser dependencies
         if: steps.window.outputs.allowed == 'true'
@@ -67,8 +67,8 @@ jobs:
       - name: Read broker balance and existing orders only
         if: steps.window.outputs.allowed == 'true'
         env:
-          MOFID_USERNAME: ${{ secrets.MOFID_USERNAME }}
-          MOFID_PASSWORD: ${{ secrets.MOFID_PASSWORD }}
+          MOFID_USERNAME: ${{ secrets.USERNAME }}
+          MOFID_PASSWORD: ${{ secrets.PASSWORD }}
           PYTHONUNBUFFERED: "1"
         run: python -m mofid.account_snapshot
 
