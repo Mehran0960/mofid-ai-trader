@@ -64,24 +64,28 @@ def valid_isin(value: object) -> bool:
     return isinstance(value, str) and bool(ISIN_PATTERN.fullmatch(value.strip().upper()))
 
 
-def market_event_age_seconds(
+def market_event_age_diagnostic(
     row: Mapping[str, object],
     now: datetime,
-) -> int | None:
-    """Return a verified age for today's TSETMC event time; reject stale rows."""
+    *,
+    max_age_seconds: int = 240,
+) -> tuple[int | None, str | None]:
+    """Return a verified event age or a non-sensitive primary rejection code."""
+    if max_age_seconds < 1:
+        raise ValueError("max_age_seconds must be positive")
     current = now.astimezone(TEHRAN) if now.tzinfo else now.replace(tzinfo=TEHRAN)
     trade_date = int(current.strftime("%Y%m%d"))
     event_date = _integer(row, "dEven", "trade_date")
     if event_date not in (0, trade_date):
-        return None
+        return None, "wrong_or_prior_trade_date"
 
     event_time = _integer(row, "hEven", "last_update")
     if event_time is None or event_time <= 0:
-        return None
+        return None, "missing_event_time"
     hhmmss = f"{event_time:06d}"
     hour, minute, second = int(hhmmss[:2]), int(hhmmss[2:4]), int(hhmmss[4:6])
     if hour > 23 or minute > 59 or second > 59:
-        return None
+        return None, "invalid_event_time"
 
     age = current.hour * 3600 + current.minute * 60 + current.second
     age -= hour * 3600 + minute * 60 + second
@@ -89,9 +93,20 @@ def market_event_age_seconds(
         age += 24 * 3600
     elif age > 12 * 3600:
         age -= 24 * 3600
-    if age < -60 or age > 240:
-        return None
-    return int(round(age))
+    if age < -60:
+        return None, "future_event_time"
+    if age > max_age_seconds:
+        return None, "stale_event_over_age_limit"
+    return int(round(age)), None
+
+
+def market_event_age_seconds(
+    row: Mapping[str, object],
+    now: datetime,
+) -> int | None:
+    """Return a verified age for today's TSETMC event time; reject stale rows."""
+    age, _reason = market_event_age_diagnostic(row, now, max_age_seconds=240)
+    return age
 
 
 def market_class_is_open(row: Mapping[str, object], now: datetime) -> str | None:
@@ -214,6 +229,11 @@ def select_fresh_open_quote_rows(
         "non_mapping_rows": 0,
         "invalid_or_duplicate_codes": 0,
         "stale_or_invalid_event_timestamps": 0,
+        "wrong_or_prior_trade_date": 0,
+        "missing_event_time": 0,
+        "invalid_event_time": 0,
+        "future_event_time": 0,
+        "stale_event_over_age_limit": 0,
         "unsupported_asset_classes": 0,
         "markets_closed_or_unknown_hours": 0,
         "invalid_last_or_close_prices": 0,
@@ -232,9 +252,13 @@ def select_fresh_open_quote_rows(
 
         # Count exactly one primary rejection reason per input row. This makes
         # empty ingests diagnosable without logging raw prices or identifiers.
-        age = market_event_age_seconds(row, now)
-        if age is None or age < -60 or age > max_age_seconds:
+        age, timestamp_reason = market_event_age_diagnostic(
+            row, now, max_age_seconds=max_age_seconds
+        )
+        if age is None:
             diagnostics["stale_or_invalid_event_timestamps"] += 1
+            if timestamp_reason in diagnostics:
+                diagnostics[timestamp_reason] += 1
             continue
 
         raw_asset_class = _asset_class(row)

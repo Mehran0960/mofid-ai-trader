@@ -8,6 +8,7 @@ from mofid.live_market_ingest import (
     identity_from_instrument_info,
     identity_map_from_rows,
     market_class_is_open,
+    market_event_age_diagnostic,
     market_event_age_seconds,
     valid_isin,
 )
@@ -73,6 +74,24 @@ class LiveMarketIngestTests(unittest.TestCase):
         ])
         self.assertEqual(list(identities), ["123456"])
         self.assertEqual(identities["123456"]["isin"], "IRO1TEST0001")
+
+    def test_event_age_diagnostics_separate_date_time_future_and_stale_failures(self):
+        cases = [
+            (market_row(dEven=20261208), "wrong_or_prior_trade_date"),
+            (market_row(hEven=None), "missing_event_time"),
+            (market_row(hEven=250000), "invalid_event_time"),
+            (market_row(hEven=100200), "future_event_time"),
+            (market_row(hEven=95400), "stale_event_over_age_limit"),
+        ]
+        for row, expected_reason in cases:
+            with self.subTest(expected_reason=expected_reason):
+                age, reason = market_event_age_diagnostic(row, self.now)
+                self.assertIsNone(age)
+                self.assertEqual(reason, expected_reason)
+
+        age, reason = market_event_age_diagnostic(market_row(), self.now)
+        self.assertEqual(age, 30)
+        self.assertIsNone(reason)
 
     def test_marketwatch_event_time_is_fresh_only_for_current_tehran_day(self):
         row = market_row()
