@@ -80,7 +80,7 @@ jobs:
               except URLError as exc:
                   raise SystemExit("WORKER_ROUTE_NETWORK_" + type(exc.reason).__name__)
               hint = re.sub(r"[^A-Za-z0-9 .:_/-]", " ", text)
-              hint = re.sub(r"\s+", " ", hint).strip()[:100]
+              hint = re.sub(r"\s+", " ", hint).strip()[:800]
               results.append({"method":method,"path":path,"status":status,"expected":expected,"hint":hint})
           print(json.dumps({"result":"WORKER_ROUTE_NO_AUTH_PREFLIGHT","checks":results}))
           if any(item["status"] != item["expected"] for item in results):
