@@ -11,6 +11,9 @@ class SessionSupervisorWorkflowTests(unittest.TestCase):
         self.assertIn('cron: "15 13 * * 0-3,6"', workflow)
         self.assertIn('cron: "40 11 * * 4"', workflow)
         self.assertIn('timezone: "Asia/Tehran"', workflow)
+        self.assertIn("push:", workflow)
+        self.assertIn('".github/workflows/mofid-session-supervisor.yml"', workflow)
+        self.assertIn('"mofid/session_supervisor.py"', workflow)
         self.assertIn("timeout-minutes: 360", workflow)
         self.assertIn("runner_window(now)", workflow)
 
