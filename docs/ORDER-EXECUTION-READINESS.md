@@ -32,3 +32,26 @@ It logs in through the normal EasyTrader web UI and performs read-only checks: a
 - A live-only workflow that requires a deliberate release and performs a single click with idempotency and broker-side reconciliation.
 
 No real order should be attempted until these checks pass.
+
+## Cost-free runtime and operational state
+
+Reviewed: 9 December 2026.
+
+- The repository is public, so standard GitHub-hosted runner minutes do not consume the private-repository Actions quota. Individual jobs remain subject to GitHub's maximum job duration and scheduled-workflow delivery delays.
+- GitHub schedules have been offset from the top of the hour to reduce contention. The Tehran TSETMC ingestion runs every 15 minutes; the authenticated read-only Mofid session supervisor runs in two non-overlapping session windows and remains read-only.
+- Cloudflare Workers Free limits still apply. The account currently uses two Cron schedules for Mofid: the cross-asset watch every 15 minutes, and the Mofid market monitor every 15 minutes during the Tehran morning/extended session. The monitor retains its once-per-day read-only browser login check around 12:15 Tehran.
+- The FundAI feed's scheduled trigger was disabled because its last 123 recorded runs were blocked by `API_KEY_NOT_CONFIGURED`. No data or Worker code was deleted. Re-enable its schedule only after a supported key is configured without adding unwanted recurring cost.
+- Cloudflare Browser Rendering remains a quota-limited resource. The latest verified login used about 6.7 seconds and ended at `AUTHENTICATED_READ_ONLY`; this confirms login only, not account-data access or order permission.
+- Market-data ingestion is currently degraded: the broker quote D1 table has zero rows. The last GitHub TSETMC ingestion attempt failed with `MarketDataUnavailable`; the Cloudflare market monitor has repeatedly recorded upstream HTTP 530 / Web Gateway timeouts. Do not treat the market watchlist as live or trade-ready until fresh rows are actually stored.
+- The global cross-asset feed is writing records, but this does not repair the missing local broker/TSETMC quote feed.
+- Live online and generic offline order creation remain disabled. The MTS HTTP live submit path is locked, and visible UI submit helpers have not yet been wired into an operational one-shot, broker-reconciled release workflow. The ordinary-fund offline route, cancellation, and pre-open revalidation remain unverified.
+
+### Current free schedule allocation
+
+| Service | Schedule | Purpose |
+|---|---|---|
+| `mofid-cross-asset-watch` | Every 15 minutes | Global cross-asset monitoring |
+| `mofid-market-monitor` | Every 15 minutes, Tehran morning/extended session | TSETMC fallback and daily read-only login check |
+| `mofid-fundai-market-feed` | Disabled | Waiting for a configured data-provider key |
+
+No new paid service, VPS, Make.com subscription, or Replit subscription is required for the current monitoring architecture. Free-tier request, browser, and job-duration quotas still apply; the system cannot promise uninterrupted 24/7 execution from free services.
