@@ -1,0 +1,75 @@
+name: BLS official release calendar source probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/bls-calendar-source-probe.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bls-calendar-source-probe
+  cancel-in-progress: false
+
+jobs:
+  public-read-only-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Probe official BLS monthly calendar endpoints (read-only)
+        run: |
+          python - <<'PY'
+          import json
+          import re
+          from datetime import datetime, timezone
+          from urllib.request import Request, urlopen
+
+          now = datetime.now(timezone.utc)
+          year, month = now.year, now.month
+          targets = [
+              ("www", f"https://www.bls.gov/schedule/{year}/{month:02d}_sched_list.htm"),
+              ("mirror", f"https://blsmon1.bls.gov/schedule/{year}/{month:02d}_sched_list.htm"),
+              ("ics", "https://www.bls.gov/schedule/news_release/bls.ics"),
+          ]
+          headers = {
+              "User-Agent": "Mozilla/5.0 (compatible; MofidMacroCalendar/1.0; +https://github.com/Mehran0960/mofid-ai-trader)",
+              "Accept": "text/html, text/calendar, application/xhtml+xml, */*",
+              "Referer": "https://www.bls.gov/schedule/",
+          }
+          results = []
+          for name, url in targets:
+              try:
+                  request = Request(url, headers=headers, method="GET")
+                  with urlopen(request, timeout=12) as response:
+                      body = response.read(2_000_000)
+                      text = body.decode("utf-8-sig", errors="replace")
+                      results.append({
+                          "source": name,
+                          "http_status": response.status,
+                          "content_type": response.headers.get("content-type", ""),
+                          "body_bytes": len(body),
+                          "release_rows": len(re.findall(r'<tr\b[^>]*class=["\'][^"\']*release-list-', text, re.I)),
+                          "has_current_month_title": f"{datetime.now(timezone.utc):%B %Y}" in text,
+                      })
+              except Exception as exc:
+                  results.append({"source": name, "error_type": type(exc).__name__})
+          print(json.dumps({
+              "result": "BLS_READ_ONLY_SOURCE_PROBE",
+              "year": year,
+              "month": month,
+              "sources": results,
+              "account_data_read": False,
+              "live_orders_enabled": False,
+          }))
+          if not any(item.get("http_status") == 200 and item.get("release_rows", 0) > 0 for item in results):
+              raise SystemExit("No usable official BLS calendar source is accessible from this runner.")
+          PY
