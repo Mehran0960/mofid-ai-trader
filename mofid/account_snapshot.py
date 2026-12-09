@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
+from .account_schedule import in_account_snapshot_window
 from .offline_order_probe import probe_offline_order_endpoints
 from .order_form_probe import get_catalogue_probe_symbol, probe_order_forms
 from .order_catalogue import load_active_probe_symbols, safe_ticket_diagnostics
@@ -290,6 +291,14 @@ def deliver_private_snapshot(oidc: str, money: dict) -> dict:
 
 
 def main() -> int:
+    if not in_account_snapshot_window():
+        emit(
+            "OUTSIDE_READONLY_ACCOUNT_SNAPSHOT_WINDOW",
+            WINDOW_TEHRAN="12:05-12:20_SAT-WED",
+            LIVE_ORDERS_ENABLED="false",
+        )
+        return 0
+
     username = os.environ.get("MOFID_USERNAME", "")
     password = os.environ.get("MOFID_PASSWORD", "")
     if not username or not password:
