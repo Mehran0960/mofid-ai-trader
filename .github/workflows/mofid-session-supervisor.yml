@@ -9,14 +9,14 @@ on:
       - ".github/workflows/mofid-session-supervisor.yml"
       - "mofid/session_supervisor.py"
   schedule:
-    # Authenticate before equity pre-open; keep one runner alive through the first session.
-    - cron: "20 8 * * 0-3,6"
+    # Authenticate before equity pre-open; start off the hour and keep one runner alive through the first session.
+    - cron: "21 8 * * 0-3,6"
       timezone: "Asia/Tehran"
-    # Separate runner for extended-hours ETFs and gold/silver.
-    - cron: "15 13 * * 0-3,6"
+    # Separate off-hour runner for extended-hours ETFs and gold/silver.
+    - cron: "16 13 * * 0-3,6"
       timezone: "Asia/Tehran"
     # Thursday commodity session.
-    - cron: "40 11 * * 4"
+    - cron: "41 11 * * 4"
       timezone: "Asia/Tehran"
 
 permissions:
