@@ -1,0 +1,51 @@
+name: BLS official macro calendar ingest
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 03:30 UTC = 07:00 Tehran.
+    - cron: "30 3 * * *"
+  push:
+    branches:
+      - main
+    paths:
+      - "mofid/bls_calendar_ingest.py"
+      - "tests/test_bls_calendar_ingest.py"
+      - "cloudflare/mofid-broker-market-feed/index.js"
+      - ".github/workflows/bls-calendar-ingest.yml"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: mofid-bls-calendar-ingest
+  cancel-in-progress: false
+
+jobs:
+  official-calendar-ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout trusted repository code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Compile and test official BLS calendar parsing
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python -m py_compile mofid/bls_calendar_ingest.py
+          python -m unittest discover -s tests -p "test_bls_calendar_ingest.py" -v
+
+      - name: Fetch official BLS calendar and transfer public event schedule via OIDC
+        env:
+          MOFID_MARKET_FEED_URL: "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
+          PYTHONUNBUFFERED: "1"
+        run: python -m mofid.bls_calendar_ingest
