@@ -314,13 +314,20 @@ def _safe_failure(stage: str, exc: Exception) -> dict:
     if isinstance(exc, HTTPError):
         failure["http_status"] = exc.code
         try:
-            body = json.loads(exc.read(4096).decode("utf-8", errors="replace"))
+            raw_body = exc.read(4096).decode("utf-8", errors="replace")
+            body = json.loads(raw_body)
             for key in ("error", "code"):
                 value = body.get(key) if isinstance(body, dict) else None
                 if isinstance(value, str) and re.fullmatch(r"[A-Z0-9_.-]{1,80}", value):
                     failure["worker_" + key] = value
         except Exception:
-            pass
+            try:
+                hint = re.sub(r"[^A-Za-z0-9 .:_/-]", " ", raw_body)
+                hint = re.sub(r"\\s+", " ", hint).strip()[:140]
+                if hint:
+                    failure["response_hint"] = hint
+            except Exception:
+                pass
     return failure
 
 
