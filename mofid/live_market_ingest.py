@@ -92,25 +92,27 @@ def market_class_is_open(row: Mapping[str, object], now: datetime) -> str | None
     """Map the flow scanner's classes to conservative, known market calendars."""
     asset_class = _asset_class(row)
     if asset_class == "equity":
-        schedule = "equity"
+        schedule, canonical_class = "equity", "equity"
     elif asset_class in ("fixed_income", "fixed_income_fund"):
-        schedule = "fixed_income"
+        schedule, canonical_class = "fixed_income", "fixed_income"
     elif asset_class == "gold_fund":
-        schedule = "gold_silver"
+        schedule, canonical_class = "gold_silver", "gold_silver"
     elif asset_class == "commodity":
         name = " ".join(str(row.get(key) or "") for key in ("lva", "lvc"))
-        lowered = name.replace("ي", "ی").replace("ك", "ک")
+        lowered = name.replace("ي", "ی").replace("ك", "ک").casefold()
         if any(word in lowered for word in ("زعفران", "پسته", "گندم", "جو", "ذرت", "کشمش")):
-            schedule = "agriculture"
+            schedule, canonical_class = "agriculture", "agriculture"
         elif any(word in lowered for word in ("طلا", "سکه", "شمش", "نقره", "زر", "عیار", "مثقال", "گوهر", "کهربا", "زرفام", "gold", "silver")):
-            schedule = "gold_silver"
+            schedule, canonical_class = "gold_silver", "gold_silver"
         else:
             # Unknown commodity instruments must not inherit another market's calendar.
             return None
     else:
         return None
 
-    return asset_class if market_state(schedule, now) == "OPEN" else None
+    # Store canonical operational classes used by the 1h/2h/4h opportunity
+    # engine, not the upstream TSETMC flow-taxonomy labels.
+    return canonical_class if market_state(schedule, now) == "OPEN" else None
 
 
 def identity_from_instrument_info(

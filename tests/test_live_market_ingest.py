@@ -100,9 +100,29 @@ class LiveMarketIngestTests(unittest.TestCase):
         agriculture = market_row(yVal=308, flow=7, lva="گواهی زعفران")
         unknown = market_row(yVal=308, flow=7, lva="گواهی کالای ناشناخته")
         gold_session = datetime(2026, 12, 9, 12, 1, 30, tzinfo=TEHRAN)
-        self.assertEqual(market_class_is_open(gold, gold_session), "commodity")
-        self.assertEqual(market_class_is_open(agriculture, self.now), "commodity")
+        self.assertEqual(market_class_is_open(gold, gold_session), "gold_silver")
+        self.assertEqual(market_class_is_open(agriculture, self.now), "agriculture")
         self.assertIsNone(market_class_is_open(unknown, self.now))
+
+    def test_fixed_income_and_gold_funds_use_opportunity_engine_classes(self):
+        fixed_income = market_row(yVal=305, flow=1, lva="صندوق درآمد ثابت")
+        gold_fund = market_row(yVal=305, flow=1, lva="صندوق طلا")
+        fixed_income_open = datetime(2026, 12, 9, 8, 30, 30, tzinfo=TEHRAN)
+        gold_open = datetime(2026, 12, 9, 12, 1, 30, tzinfo=TEHRAN)
+        self.assertEqual(market_class_is_open(fixed_income, fixed_income_open), "fixed_income")
+        self.assertEqual(market_class_is_open(gold_fund, gold_open), "gold_silver")
+
+    def test_built_quotes_store_canonical_market_classes(self):
+        fixed_income = market_row(yVal=305, flow=1, lva="صندوق درآمد ثابت")
+        identities = {"123456": {**self.identity, "market_class":"fixed_income_fund"}}
+        opened = datetime(2026, 12, 9, 8, 30, 30, tzinfo=TEHRAN)
+        result = build_live_quotes(
+            [fixed_income], identities, opened,
+            identity_fetcher=Mock(side_effect=AssertionError("cache should be used")),
+            sleep_fn=Mock(),
+        )
+        self.assertEqual(len(result["quotes"]), 1)
+        self.assertEqual(result["quotes"][0]["market_class"], "fixed_income")
 
     def test_cached_identity_builds_exact_fresh_allowlisted_quote(self):
         identities = {"123456": self.identity.copy()}
