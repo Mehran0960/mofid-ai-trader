@@ -2,6 +2,14 @@ name: Mofid read-only private account snapshot
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "mofid/account_snapshot.py"
+      - "mofid/account_schedule.py"
+      - "tests/test_account_schedule.py"
+      - ".github/workflows/mofid-account-snapshot.yml"
   push:
     branches:
       - main
