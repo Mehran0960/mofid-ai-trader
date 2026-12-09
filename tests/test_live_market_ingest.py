@@ -221,6 +221,42 @@ class LiveMarketIngestTests(unittest.TestCase):
         self.assertEqual(fetcher.call_count, 0)
         self.assertEqual(result["quotes"], [])
 
+    def test_quote_selection_reports_one_primary_rejection_reason_per_row(self):
+        closed = market_row("100001", yVal=305, flow=1, lva="صندوق طلا", hEven=100000)
+        unsupported = market_row("100002", yVal=999, flow=0)
+        stale = market_row("100003", dEven=20261208)
+        bad_price = market_row("100004", pdv=0)
+        missing_activity = market_row("100005", qtc=None)
+        duplicate = market_row("123456")
+        rows = [
+            None,
+            {"insCode":"bad","yVal":300},
+            market_row("123456"),
+            duplicate,
+            stale,
+            unsupported,
+            closed,
+            bad_price,
+            missing_activity,
+        ]
+        result = build_live_quotes(
+            rows, {"123456": self.identity.copy()}, self.now,
+            identity_fetcher=Mock(side_effect=AssertionError("unexpected identity fetch")),
+            sleep_fn=Mock(),
+        )
+        diagnostics = result["selection_diagnostics"]
+        self.assertEqual(diagnostics["rows_received"], 9)
+        self.assertEqual(diagnostics["non_mapping_rows"], 1)
+        self.assertEqual(diagnostics["invalid_or_duplicate_codes"], 2)
+        self.assertEqual(diagnostics["stale_or_invalid_event_timestamps"], 1)
+        self.assertEqual(diagnostics["unsupported_asset_classes"], 1)
+        self.assertEqual(diagnostics["markets_closed_or_unknown_hours"], 1)
+        self.assertEqual(diagnostics["invalid_last_or_close_prices"], 1)
+        self.assertEqual(diagnostics["missing_turnover_or_volume_fields"], 1)
+        self.assertEqual(diagnostics["eligible_open_market_rows"], 1)
+        self.assertEqual(result["selected_count"], 1)
+        self.assertEqual(len(result["quotes"]), 1)
+
     def test_closed_market_rows_are_not_fetched_or_ingested(self):
         closed = datetime(2026, 12, 9, 14, 0, 30, tzinfo=TEHRAN)
         fetcher = Mock(return_value=self.identity.copy())
