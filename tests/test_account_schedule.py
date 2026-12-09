@@ -1,7 +1,10 @@
 import unittest
 from datetime import datetime, timezone
 
-from mofid.account_schedule import in_account_snapshot_window
+from mofid.account_schedule import (
+    in_account_snapshot_window,
+    manual_readonly_preflight_enabled,
+)
 
 
 class AccountSnapshotScheduleTests(unittest.TestCase):
@@ -23,6 +26,13 @@ class AccountSnapshotScheduleTests(unittest.TestCase):
     def test_aware_utc_time_is_converted_to_tehran(self):
         self.assertTrue(in_account_snapshot_window(datetime(2026, 12, 9, 8, 40, tzinfo=timezone.utc)))
         self.assertFalse(in_account_snapshot_window(datetime(2026, 12, 9, 8, 55, tzinfo=timezone.utc)))
+
+    def test_manual_override_is_only_for_explicit_workflow_dispatch(self):
+        self.assertTrue(manual_readonly_preflight_enabled("workflow_dispatch", "true"))
+        self.assertTrue(manual_readonly_preflight_enabled("workflow_dispatch", "1"))
+        self.assertFalse(manual_readonly_preflight_enabled("schedule", "true"))
+        self.assertFalse(manual_readonly_preflight_enabled("push", "true"))
+        self.assertFalse(manual_readonly_preflight_enabled("workflow_dispatch", "false"))
 
 
 if __name__ == "__main__":

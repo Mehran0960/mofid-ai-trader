@@ -1,0 +1,34 @@
+# Mofid order-execution readiness
+
+Last reviewed: 9 December 2026.
+
+## Current state
+
+The repository has guarded one-shot order-submission helpers, but it does not yet have a callable live-order workflow. The normal MTS HTTP submission path is intentionally locked. The visible online helper can click once and verify a newly visible order, but there is no verified cancellation adapter or an operational release workflow wired to it.
+
+The offline helper also requires a verified release context, a fresh active-order baseline and reconciliation. The generic offline conditional-order route is not yet verified. Existing project research only treats the IPO offline flow as confirmed; it does not assume that ordinary funds support a generic offline order lifecycle. Offline cancellation and pre-open revalidation are not implemented as verified broker actions.
+
+Therefore both live order channels remain disabled. A successful Python test or a populated order form is not a broker order.
+
+## Safe next step: manual read-only preflight
+
+The workflow **Mofid read-only private account snapshot** can now be manually dispatched outside the normal 12:05–12:20 Tehran snapshot window. The exception is explicitly restricted to `workflow_dispatch` and `MOFID_MANUAL_READONLY_PREFLIGHT=true`.
+
+It logs in through the normal EasyTrader web UI and performs read-only checks: account money, portfolio/table structure, online order list, broker symbol catalogue, buy/sell ticket controls, offline-order GET endpoints, and static frontend route hints. It stores the private snapshot through the existing private Cloudflare Worker. It does not create, amend, or cancel any broker order. Pushes and scheduled runs do not receive the manual override.
+
+## User action
+
+1. Open the repository on GitHub and select **Actions**.
+2. Select **Mofid read-only private account snapshot**.
+3. Choose **Run workflow** on branch `main`.
+4. Wait for the run to complete, then share its GitHub Actions run URL or run ID in ChatGPT. Do not copy or disclose broker credentials.
+
+## Required evidence before enabling a live order
+
+- A fresh successful broker login and account snapshot.
+- Exact broker catalogue identity, ISIN, price band, lot limits, fee and current quote for the requested fund.
+- A verified online order-book schema and safe cancellation lifecycle, including protection against partial fills.
+- For offline orders, verified generic fund support, read-back reconciliation, cancellation and pre-open revalidation.
+- A live-only workflow that requires a deliberate release and performs a single click with idempotency and broker-side reconciliation.
+
+No real order should be attempted until these checks pass.

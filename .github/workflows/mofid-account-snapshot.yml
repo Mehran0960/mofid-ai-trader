@@ -31,21 +31,29 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Evaluate Tehran read-only snapshot window
+      - name: Evaluate Tehran read-only snapshot window or explicit manual preflight
         id: window
+        env:
+          MOFID_MANUAL_READONLY_PREFLIGHT: "true"
         run: |
           python - <<'PY'
           import os
           from datetime import datetime
           from zoneinfo import ZoneInfo
-          from mofid.account_schedule import in_account_snapshot_window
+          from mofid.account_schedule import (
+              in_account_snapshot_window,
+              manual_readonly_preflight_enabled,
+          )
 
           now = datetime.now(ZoneInfo("Asia/Tehran"))
           event = os.environ.get("GITHUB_EVENT_NAME", "")
-          allowed = event in {"schedule", "workflow_dispatch"} and in_account_snapshot_window(now)
+          manual = manual_readonly_preflight_enabled(event_name=event)
+          allowed = manual or (event == "schedule" and in_account_snapshot_window(now))
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write("allowed=" + ("true" if allowed else "false") + "\n")
-          print("ACCOUNT_SNAPSHOT_WINDOW=" + ("OPEN" if allowed else "CLOSED"))
+              output.write("allowed=" + ("true" if allowed else "false") + "\\n")
+          print("ACCOUNT_SNAPSHOT_WINDOW=" + ("OPEN" if in_account_snapshot_window(now) else "CLOSED"))
+          print("MANUAL_READONLY_PREFLIGHT=" + ("ENABLED" if manual else "DISABLED"))
+          print("LIVE_ORDER_WRITES=DISABLED")
           PY
 
       - name: Verify broker secrets are configured
@@ -69,6 +77,7 @@ jobs:
         env:
           MOFID_USERNAME: ${{ secrets.USERNAME }}
           MOFID_PASSWORD: ${{ secrets.PASSWORD }}
+          MOFID_MANUAL_READONLY_PREFLIGHT: "true"
           PYTHONUNBUFFERED: "1"
         run: python -m mofid.account_snapshot
 

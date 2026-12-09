@@ -1,6 +1,7 @@
 """Time gate for read-only Mofid account snapshots."""
 from __future__ import annotations
 
+import os
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
@@ -19,3 +20,19 @@ def in_account_snapshot_window(now: datetime | None = None) -> bool:
         current = current.astimezone(TEHRAN)
     local_time = current.timetz().replace(tzinfo=None)
     return current.weekday() in TRADING_WEEKDAYS and SNAPSHOT_START <= local_time <= SNAPSHOT_END
+
+
+def manual_readonly_preflight_enabled(
+    event_name: str | None = None,
+    override: str | None = None,
+) -> bool:
+    """Permit an out-of-window snapshot only for an explicitly flagged manual dispatch.
+
+    This is strictly a read-only account/UI preflight exception. It never
+    enables order creation, amendment, cancellation, or any broker write.
+    """
+    event = os.environ.get("GITHUB_EVENT_NAME", "") if event_name is None else event_name
+    flag = os.environ.get("MOFID_MANUAL_READONLY_PREFLIGHT", "") if override is None else override
+    return str(event).strip() == "workflow_dispatch" and str(flag).strip().casefold() in {
+        "1", "true", "yes"
+    }
