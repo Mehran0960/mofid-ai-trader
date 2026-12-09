@@ -113,7 +113,7 @@ class LiveMarketIngestTests(unittest.TestCase):
         self.assertEqual(market_class_is_open(gold_fund, gold_open), "gold_silver")
 
     def test_built_quotes_store_canonical_market_classes(self):
-        fixed_income = market_row(yVal=305, flow=1, lva="صندوق درآمد ثابت")
+        fixed_income = market_row(yVal=305, flow=1, lva="صندوق درآمد ثابت", hEven=83030)
         identities = {"123456": {**self.identity, "market_class":"fixed_income_fund"}}
         opened = datetime(2026, 12, 9, 8, 30, 30, tzinfo=TEHRAN)
         result = build_live_quotes(
