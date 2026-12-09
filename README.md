@@ -152,3 +152,12 @@ See [Overnight cross-asset design](docs/OVERNIGHT-CROSS-ASSET.md).
 - `mofid/opportunity_scan.py` rebuilds 1h/2h/4h baselines from D1 on each scheduled scan, so runner restarts no longer erase the historical context. Reports are saved as the `mofid-intraday-opportunity-watch` artifact for seven days.
 - The scanner requires fresh quotes, at least six observations, positive short-horizon trend, turnover acceleration, spread no wider than 1%, and sufficient positive market breadth. Three is a cap, not a trade quota.
 - This is a research watchlist, not a calibrated forecast or order authorization. `execution_authorized=false` and `live_orders_enabled=false` remain enforced.
+
+
+## Continuous authenticated Mofid market watch (9 December 2026)
+
+- The previously implemented `mofid/session_supervisor.py` is now scheduled in three Tehran-local windows: 08:20–13:10 Sat–Wed, 13:15–18:05 Sat–Wed, and 11:40–15:05 Thursday. GitHub Actions schedule triggers are only entry points; the supervisor itself enforces the market-window gate and exits outside it.
+- It uses a read-only Mofid browser session, discovers the public active-symbol catalogue, rotates through up to 300 symbols in batches of 100, and ingests broker-native quotes into the public D1 feed using a one-time GitHub OIDC token. TSETMC exact-match flow data remains separate and is never fabricated when unavailable.
+- The supervisor reads private account/order state only for internal preflight diagnostics; it emits availability/schema metadata, not balances, holdings, credentials or order values. It never clicks final submit, amend or cancel controls.
+- The worker OIDC allowlist explicitly includes this workflow on `main`. Public quote ingest remains isolated from order/account APIs; live orders remain disabled.
+- The workflow requires `MOFID_USERNAME` and `MOFID_PASSWORD` GitHub Actions secrets. If missing, it fails closed before broker login.

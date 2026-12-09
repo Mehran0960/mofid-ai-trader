@@ -4,7 +4,8 @@ const REPOSITORY = "Mehran0960/mofid-ai-trader";
 const WORKFLOWS = {
   "refs/heads/main": new Set([
     "Mehran0960/mofid-ai-trader/.github/workflows/tehran-market-session.yml@refs/heads/main",
-    "Mehran0960/mofid-ai-trader/.github/workflows/bls-calendar-ingest.yml@refs/heads/main"
+    "Mehran0960/mofid-ai-trader/.github/workflows/bls-calendar-ingest.yml@refs/heads/main",
+    "Mehran0960/mofid-ai-trader/.github/workflows/mofid-session-supervisor.yml@refs/heads/main"
   ]),
   "refs/heads/feat/real-order-readiness": new Set([
     "Mehran0960/mofid-ai-trader/.github/workflows/tehran-market-session.yml@refs/heads/feat/real-order-readiness"

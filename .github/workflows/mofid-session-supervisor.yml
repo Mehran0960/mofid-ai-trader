@@ -1,0 +1,103 @@
+name: Mofid continuous Tehran session supervisor (read-only)
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Authenticate before equity pre-open; keep one runner alive through the first session.
+    - cron: "20 8 * * 0-3,6"
+      timezone: "Asia/Tehran"
+    # Separate runner for extended-hours ETFs and gold/silver.
+    - cron: "15 13 * * 0-3,6"
+      timezone: "Asia/Tehran"
+    # Thursday commodity session.
+    - cron: "40 11 * * 4"
+      timezone: "Asia/Tehran"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: mofid-continuous-session-supervisor
+  cancel-in-progress: false
+
+jobs:
+  read-only-market-supervisor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout trusted repository code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Compile supervisor and evaluate Tehran session gate
+        id: window
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python -m py_compile mofid/session_supervisor.py
+          python -m unittest discover -s tests -p "test_market_sessions.py" -v
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          from mofid.market_sessions import runner_window
+
+          now = datetime.now(ZoneInfo("Asia/Tehran"))
+          active = runner_window(now)
+          allowed = active is not None
+          print("allowed=" + ("true" if allowed else "false"))
+          print("tehran_time=" + now.isoformat(timespec="seconds"))
+          print("window=" + (active[2] if active else "CLOSED"))
+          PY
+
+      - name: Verify Mofid credentials are configured
+        if: steps.window.outputs.allowed == 'true'
+        env:
+          MOFID_USERNAME: ${{ secrets.MOFID_USERNAME }}
+          MOFID_PASSWORD: ${{ secrets.MOFID_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import os
+          missing = [
+              name for name in ("MOFID_USERNAME", "MOFID_PASSWORD")
+              if not os.environ.get(name, "").strip()
+          ]
+          if missing:
+              raise SystemExit("Required GitHub Actions secrets are missing: " + ",".join(missing))
+          print("MOFID_READONLY_CREDENTIALS_PRESENT=true")
+          PY
+
+      - name: Install Python dependencies
+        if: steps.window.outputs.allowed == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Install Chrome for the read-only browser supervisor
+        if: steps.window.outputs.allowed == 'true'
+        run: python -m playwright install --with-deps chrome
+
+      - name: Run continuous read-only Mofid market supervisor
+        if: steps.window.outputs.allowed == 'true'
+        env:
+          MOFID_USERNAME: ${{ secrets.MOFID_USERNAME }}
+          MOFID_PASSWORD: ${{ secrets.MOFID_PASSWORD }}
+          PYTHONUNBUFFERED: "1"
+          CAPITAL_FLOW_REPORT_PATH: reports/capital-flow-session.jsonl
+        run: python -m mofid.session_supervisor
+
+      - name: Upload market-wide flow diagnostics only
+        if: always() && hashFiles('reports/capital-flow-session.jsonl') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: mofid-capital-flow-session
+          path: reports/capital-flow-session.jsonl
+          if-no-files-found: warn
+          retention-days: 7
+
