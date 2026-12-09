@@ -174,7 +174,7 @@ class OfflineOrderSubmissionTests(unittest.TestCase):
         self.assertEqual(page.events.count(("click", BUY_SUBMIT)), 1)
         offline_click = page.events.index(("click", page.offline_selector))
         price_fill = next(i for i, event in enumerate(page.events)
-                          if event[0] == "fill" and event[1].endswith("order-form-input-price"))
+                          if event[0] == "fill" and event[1] == 'input[data-cy="order-form-input-price"]')
         self.assertLess(offline_click, price_fill)
 
     def test_online_channel_is_blocked_before_any_click(self):
