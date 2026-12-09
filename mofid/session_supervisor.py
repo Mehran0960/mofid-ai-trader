@@ -1152,8 +1152,13 @@ MARKET_CLASSES_JSON=json.dumps({
                                 )
                                 ingest_status = ingest_result.get("status", "UNKNOWN")
                                 stored_quotes = ingest_result.get("stored_quotes", 0)
-                            except (BrokerMarketFeedError, ValueError):
-                                ingest_status = "FAILED_OR_UNCERTAIN"
+                            except (BrokerMarketFeedError, ValueError) as exc:
+                                # Exception messages here are fixed machine codes only.
+                                # Never log request bodies, tokens, cookies or quote values.
+                                safe_code = re.sub(
+                                    r"[^A-Z0-9_]+", "_", str(exc).upper()
+                                ).strip("_")[:80]
+                                ingest_status = "FAILED_" + (safe_code or type(exc).__name__.upper())
                                 stored_quotes = 0
                         else:
                             ingest_status = "NO_FRESH_QUOTES"
