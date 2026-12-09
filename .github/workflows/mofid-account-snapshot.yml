@@ -74,4 +74,4 @@ jobs:
 
       - name: Report safe skip outside the permitted window
         if: steps.window.outputs.allowed != 'true'
-        run: echo "Skipped: event or time is outside the permitted read-only account snapshot window."
+        run: echo "Skipped outside the permitted read-only account snapshot window."
