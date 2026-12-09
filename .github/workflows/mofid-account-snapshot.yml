@@ -1,0 +1,75 @@
+name: Mofid read-only private account snapshot
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Single daily attempt inside the guarded 12:05–12:20 Tehran window.
+    - cron: "10 12 * * 0-3,6"
+      timezone: "Asia/Tehran"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: mofid-private-account-snapshot
+  cancel-in-progress: false
+
+jobs:
+  read-only-account-snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout trusted repository code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Evaluate Tehran read-only snapshot window
+        id: window
+        run: |
+          python - <<'PY'
+          import os
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          from mofid.account_schedule import in_account_snapshot_window
+
+          now = datetime.now(ZoneInfo("Asia/Tehran"))
+          allowed = in_account_snapshot_window(now)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("allowed=" + ("true" if allowed else "false") + "\n")
+          print("ACCOUNT_SNAPSHOT_WINDOW=" + ("OPEN" if allowed else "CLOSED"))
+          PY
+
+      - name: Verify broker secrets are configured
+        if: steps.window.outputs.allowed == 'true'
+        env:
+          MOFID_USERNAME: \${{ secrets.MOFID_USERNAME }}
+          MOFID_PASSWORD: \${{ secrets.MOFID_PASSWORD }}
+        run: |
+          test -n "$MOFID_USERNAME" || { echo "::error::MOFID_USERNAME secret is missing"; exit 1; }
+          test -n "$MOFID_PASSWORD" || { echo "::error::MOFID_PASSWORD secret is missing"; exit 1; }
+
+      - name: Install browser dependencies
+        if: steps.window.outputs.allowed == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chrome
+
+      - name: Read broker balance and existing orders only
+        if: steps.window.outputs.allowed == 'true'
+        env:
+          MOFID_USERNAME: \${{ secrets.MOFID_USERNAME }}
+          MOFID_PASSWORD: \${{ secrets.MOFID_PASSWORD }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m mofid.account_snapshot
+
+      - name: Report safe skip outside the permitted window
+        if: steps.window.outputs.allowed != 'true'
+        run: echo "Skipped: outside the read-only Tehran account snapshot window."
