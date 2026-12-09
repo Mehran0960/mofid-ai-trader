@@ -3,13 +3,13 @@ name: Mofid Tehran market session — read-only data ingest
 on:
   workflow_dispatch:
   schedule:
-    # Main TSE/IFB session and extended-hours ETF markets, Tehran local time.
-    - cron: "*/15 8-12 * * 0-3,6"
+    # Main TSE/IFB and extended-hours ETF sessions; offset from the hour to reduce schedule congestion.
+    - cron: "7,22,37,52 8-12 * * 0-3,6"
       timezone: "Asia/Tehran"
-    - cron: "0,30 13-17 * * 0-3,6"
+    - cron: "11,41 13-17 * * 0-3,6"
       timezone: "Asia/Tehran"
-    # Thursday gold/silver commodity session.
-    - cron: "*/15 11-14 * * 4"
+    # Thursday gold/silver commodity session; offset from the hour.
+    - cron: "7,22,37,52 11-14 * * 4"
       timezone: "Asia/Tehran"
   push:
     branches:
