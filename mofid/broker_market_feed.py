@@ -25,6 +25,14 @@ class BrokerMarketFeedError(RuntimeError):
     """The quote batch could not be uploaded with certainty."""
 
 
+def _safe_server_code(value: object) -> str:
+    """Extract only a short machine code from a broker-feed response."""
+    if not isinstance(value, str):
+        return ""
+    code = re.sub(r"[^A-Za-z0-9_]+", "_", value.strip().upper()).strip("_")
+    return code[:64]
+
+
 def build_quote_payload(
     quotes: Sequence[Mapping[str, object]],
     *,
@@ -186,13 +194,27 @@ def ingest_quote_batch(
             result = json.loads(response.read(32_000).decode("utf-8"))
             status = getattr(response, "status", 200)
     except urllib.error.HTTPError as exc:
-        # Never retry automatically: a timed-out/ambiguous ingest may have stored
-        # the batch, and replaying the same one-use token is intentionally blocked.
-        raise BrokerMarketFeedError("BROKER_FEED_HTTP_" + str(exc.code)) from None
+        # Never retry automatically: an ambiguous ingest may already have stored
+        # the batch. Extract only a machine code; never log or return the raw body.
+        server_code = ""
+        try:
+            error_payload = json.loads(exc.read(4096).decode("utf-8"))
+            if isinstance(error_payload, dict):
+                server_code = _safe_server_code(
+                    error_payload.get("code") or error_payload.get("error")
+                )
+        except (UnicodeDecodeError, json.JSONDecodeError, OSError):
+            pass
+        suffix = "_" + server_code if server_code else ""
+        raise BrokerMarketFeedError("BROKER_FEED_HTTP_" + str(exc.code) + suffix) from None
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
         raise BrokerMarketFeedError("BROKER_FEED_RESPONSE_UNCERTAIN") from None
     if not 200 <= int(status) < 300 or not isinstance(result, dict) or result.get("accepted") is not True:
-        raise BrokerMarketFeedError("BROKER_FEED_REJECTED")
+        server_code = _safe_server_code(
+            result.get("code") or result.get("error")
+        ) if isinstance(result, dict) else ""
+        suffix = "_" + server_code if server_code else ""
+        raise BrokerMarketFeedError("BROKER_FEED_REJECTED" + suffix)
     stored = int(result.get("stored_quotes") or 0)
     if stored != len(payload["quotes"]):
         raise BrokerMarketFeedError("BROKER_FEED_COUNT_MISMATCH")
