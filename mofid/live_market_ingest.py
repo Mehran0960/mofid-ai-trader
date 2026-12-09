@@ -19,13 +19,19 @@ from zoneinfo import ZoneInfo
 
 from .market_data import USER_AGENT, fetch_market_watch
 from .market_sessions import TEHRAN, in_runner_window, market_state
-from .smart_money import FLOW_SAMPLE_LIMITS, _asset_class, select_flow_universe
+from .smart_money import _asset_class
 
 API_BASE = "https://cdn.tsetmc.com/api"
 DEFAULT_FEED_URL = "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
 OIDC_AUDIENCE = "mofid-broker-market-feed"
 MAX_NEW_IDENTITIES_PER_RUN = 20
 IDENTITY_REQUEST_DELAY_SECONDS = 0.5
+QUOTE_SAMPLE_LIMITS = {
+    "equity": 60,
+    "fixed_income": 30,
+    "gold_silver": 20,
+    "agriculture": 10,
+}
 ISIN_PATTERN = re.compile(r"^IR[A-Z0-9]{10}$")
 HEADERS = {
     "User-Agent": USER_AGENT,
@@ -184,6 +190,68 @@ def identity_map_from_rows(rows: object) -> dict[str, dict]:
     return identities
 
 
+def select_fresh_open_quote_rows(
+    market_rows: list[dict],
+    now: datetime,
+    *,
+    max_age_seconds: int = 240,
+    limits: Mapping[str, int] = QUOTE_SAMPLE_LIMITS,
+) -> dict:
+    """Select fresh, open-market price observations without the strict flow threshold.
+
+    This path builds persistent quote history. Smart-money flow research continues
+    to use select_flow_universe and its higher turnover floor independently.
+    Zero turnover/volume is retained as a price observation only; downstream
+    opportunity qualification still requires real turnover acceleration.
+    """
+    if max_age_seconds < 1:
+        raise ValueError("max_age_seconds must be positive")
+    grouped: dict[str, list[tuple[float, int, str, Mapping[str, object]]]] = {}
+    seen_codes: set[str] = set()
+    eligible_count = 0
+    for row in market_rows:
+        if not isinstance(row, Mapping):
+            continue
+        code = str(row.get("insCode") or row.get("ins_code") or "").strip()
+        if not re.fullmatch(r"\d{5,24}", code) or code in seen_codes:
+            continue
+        age = market_event_age_seconds(row, now)
+        market_class = market_class_is_open(row, now)
+        last_price = _number(row, "pDrCotVal", "pdv", "pl")
+        close_price = _number(row, "pClosing", "pc")
+        traded_value = _number(row, "qTotCap", "qtc")
+        traded_shares = _number(row, "qTotTran5J", "qtj")
+        if (
+            age is None or age < -60 or age > max_age_seconds
+            or market_class is None
+            or last_price is None or last_price <= 0
+            or close_price is None or close_price <= 0
+            or traded_value is None or traded_shares is None
+        ):
+            continue
+        eligible_count += 1
+        grouped.setdefault(market_class, []).append(
+            (traded_value, age, code, row)
+        )
+        seen_codes.add(code)
+
+    selected: list[Mapping[str, object]] = []
+    selected_by_class: dict[str, int] = {}
+    for market_class, rows in grouped.items():
+        budget = max(0, int(limits.get(market_class, 0)))
+        ordered = sorted(rows, key=lambda item: (-item[0], item[1], item[2]))
+        chosen = ordered[:budget]
+        selected.extend(item[3] for item in chosen)
+        selected_by_class[market_class] = len(chosen)
+
+    return {
+        "rows": selected,
+        "eligible_count": eligible_count,
+        "selected_count": len(selected),
+        "selected_by_class": selected_by_class,
+    }
+
+
 def build_live_quotes(
     market_rows: list[dict],
     identities: dict[str, dict],
@@ -192,16 +260,13 @@ def build_live_quotes(
     max_new_identities: int = MAX_NEW_IDENTITIES_PER_RUN,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> dict:
-    selection = select_flow_universe(
+    selection = select_fresh_open_quote_rows(
         market_rows,
-        now=now,
+        now,
         max_age_seconds=240,
-        limits=FLOW_SAMPLE_LIMITS,
+        limits=QUOTE_SAMPLE_LIMITS,
     )
-    selected_rows = [
-        row for row in selection["rows"]
-        if market_class_is_open(row, now) is not None
-    ]
+    selected_rows = selection["rows"]
 
     current = now.astimezone(TEHRAN) if now.tzinfo else now.replace(tzinfo=TEHRAN)
     trade_date = int(current.strftime("%Y%m%d"))
@@ -270,6 +335,7 @@ def build_live_quotes(
         "quotes": quotes,
         "selected_count": len(selected_rows),
         "eligible_count": int(selection.get("eligible_count") or 0),
+        "selected_by_class": selection.get("selected_by_class", {}),
         "identities_fetched": identity_calls,
         "unmapped_count": unmapped,
         "invalid_quote_count": invalid_quotes,

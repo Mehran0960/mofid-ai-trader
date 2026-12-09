@@ -124,6 +124,39 @@ class LiveMarketIngestTests(unittest.TestCase):
         self.assertEqual(len(result["quotes"]), 1)
         self.assertEqual(result["quotes"][0]["market_class"], "fixed_income")
 
+    def test_open_market_quotes_are_retained_below_smart_money_turnover_floor(self):
+        fixed_income = market_row(
+            yVal=305, flow=1, lva="صندوق درآمد ثابت",
+            qtc=1_000, qtj=10, hEven=83030,
+        )
+        identities = {"123456": {**self.identity, "market_class":"fixed_income_fund"}}
+        opened = datetime(2026, 12, 9, 8, 30, 30, tzinfo=TEHRAN)
+        result = build_live_quotes(
+            [fixed_income], identities, opened,
+            identity_fetcher=Mock(side_effect=AssertionError("cache should be used")),
+            sleep_fn=Mock(),
+        )
+        self.assertEqual(len(result["quotes"]), 1)
+        self.assertEqual(result["quotes"][0]["market_class"], "fixed_income")
+        self.assertEqual(result["quotes"][0]["traded_value_rial"], 1_000)
+        self.assertEqual(result["quotes"][0]["traded_shares"], 10)
+
+    def test_zero_turnover_and_volume_can_seed_price_history_only(self):
+        fixed_income = market_row(
+            yVal=305, flow=1, lva="صندوق درآمد ثابت",
+            qtc=0, qtj=0, hEven=83030,
+        )
+        identities = {"123456": {**self.identity, "market_class":"fixed_income_fund"}}
+        opened = datetime(2026, 12, 9, 8, 30, 30, tzinfo=TEHRAN)
+        result = build_live_quotes(
+            [fixed_income], identities, opened,
+            identity_fetcher=Mock(side_effect=AssertionError("cache should be used")),
+            sleep_fn=Mock(),
+        )
+        self.assertEqual(len(result["quotes"]), 1)
+        self.assertEqual(result["quotes"][0]["traded_value_rial"], 0)
+        self.assertEqual(result["quotes"][0]["traded_shares"], 0)
+
     def test_cached_identity_builds_exact_fresh_allowlisted_quote(self):
         identities = {"123456": self.identity.copy()}
         result = build_live_quotes(
