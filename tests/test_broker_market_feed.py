@@ -136,6 +136,28 @@ class BrokerMarketFeedTests(unittest.TestCase):
         self.assertTrue(calls[1].get_header("Authorization").startswith("Bearer "))
 
 
+
+    def test_ingest_rejection_exposes_safe_server_error_code(self):
+        def opener(request, timeout):
+            if request.get_method() == "GET":
+                return Response({"value":"x" * 200})
+            return Response({"accepted":False,"error":"OIDC_WORKFLOW_REJECTED","secret":"must-not-leak"})
+        with self.assertRaises(BrokerMarketFeedError) as raised:
+            ingest_quote_batch(
+                [quote()],
+                captured_at_ms=1790000000000,
+                trade_date=20261207,
+                environ={
+                    "ACTIONS_ID_TOKEN_REQUEST_URL":"https://token.actions.test/",
+                    "ACTIONS_ID_TOKEN_REQUEST_TOKEN":"actions-secret"
+                },
+                opener=opener,
+            )
+        message = str(raised.exception)
+        self.assertIn("OIDC_WORKFLOW_REJECTED", message)
+        self.assertNotIn("must-not-leak", message)
+        self.assertNotIn("actions-secret", message)
+
     def test_fetch_broker_universe_returns_exact_session_instrument_ids(self):
         def opener(request, timeout):
             self.assertIn("trade_date=20261207", request.full_url)
