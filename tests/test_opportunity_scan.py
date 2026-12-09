@@ -24,7 +24,7 @@ def history_rows(*,symbols=20,samples=9,now=NOW,age_seconds=0):
 
 class OpportunityScanTests(unittest.TestCase):
     def test_persistent_history_rebuilds_baseline_and_ranks_three(self):
-        report=build_opportunity_report(history_rows())
+        report=build_opportunity_report(history_rows(),now=NOW)
         self.assertEqual(report["status"],"QUALIFIED_WATCHLIST_READY")
         self.assertGreaterEqual(report["samples_replayed"],20*6)
         self.assertEqual(len(report["top_opportunities"]),3)
@@ -36,7 +36,7 @@ class OpportunityScanTests(unittest.TestCase):
         self.assertEqual(report["status"],"NO_HISTORY"); self.assertEqual(report["top_opportunities"],[])
 
     def test_stale_latest_quotes_are_not_promoted(self):
-        report=build_opportunity_report(history_rows(age_seconds=30*60))
+        report=build_opportunity_report(history_rows(age_seconds=30*60),now=NOW)
         self.assertEqual(report["status"],"NO_FRESH_QUOTES"); self.assertEqual(report["top_opportunities"],[])
 
     def test_closed_market_has_no_current_shortlist(self):
@@ -45,7 +45,7 @@ class OpportunityScanTests(unittest.TestCase):
         self.assertEqual(report["status"],"LOCAL_MARKETS_CLOSED"); self.assertEqual(report["top_opportunities"],[])
 
     def test_insufficient_breadth_does_not_pad_top_three(self):
-        report=build_opportunity_report(history_rows(symbols=8))
+        report=build_opportunity_report(history_rows(symbols=8),now=NOW)
         self.assertNotEqual(report["status"],"QUALIFIED_WATCHLIST_READY")
         self.assertEqual(report["top_opportunities"],[])
 
