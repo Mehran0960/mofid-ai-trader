@@ -226,7 +226,7 @@ function sanitizeBlsCalendarEvent(row, sourceUrl, now) {
   const precision = cleanString(row.time_precision,16);
   const category = cleanString(row.event_category,32);
   const rawText = cleanString(row.raw_text,1000);
-  if (!name || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date) ||
+  if (!name || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
       !Number.isSafeInteger(timeMs) || timeMs <= 0 ||
       timeZone !== "America/New_York" || precision !== "MINUTE" ||
       !CALENDAR_CATEGORIES.has(category) || !rawText) return null;
