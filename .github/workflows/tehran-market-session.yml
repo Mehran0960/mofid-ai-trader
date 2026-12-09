@@ -78,16 +78,23 @@ jobs:
 
           health = read("/health")
           identities = read("/identities?limit=1")
+          opportunity_history = read("/opportunity-history?hours=6&symbols=20&samples=6")
           assert health.get("service") == "mofid-broker-market-feed", health
           assert health.get("live_orders_enabled") is False, health
           assert isinstance(identities.get("rows"), list), identities
           assert identities.get("purpose") == "PUBLIC_INSTRUMENT_IDENTITY_CACHE_ONLY", identities
+          assert opportunity_history.get("purpose") == "PUBLIC_PRICE_HISTORY_FOR_OPPORTUNITY_WATCH_ONLY", opportunity_history
+          assert opportunity_history.get("execution_authorized") is False, opportunity_history
+          assert opportunity_history.get("live_orders_enabled") is False, opportunity_history
+          assert isinstance(opportunity_history.get("rows"), list), opportunity_history
 
           print(json.dumps({
               "service":health["service"],
               "market_snapshot_rows":health.get("rows"),
               "known_instruments":health.get("instruments"),
               "identity_cache_rows_returned":len(identities["rows"]),
+              "persistent_history_rows":opportunity_history.get("row_count"),
+              "persistent_history_symbols":opportunity_history.get("symbol_count"),
               "live_orders_enabled":health["live_orders_enabled"],
               "result":"MARKET_FEED_READ_ONLY_HEALTH_OK"
           }))
