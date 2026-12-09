@@ -1,6 +1,5 @@
 import {
   parseFeedXml,
-  parseBlsIcsEvents,
   parseFomcCalendarHtml,
   parseFedBoardCalendarHtml,
   parseBeaScheduleHtml,
@@ -186,7 +185,6 @@ async function refreshMacroCalendar(env,ts){
  const eastern=Object.fromEntries(new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",year:"numeric",month:"long"}).formatToParts(new Date(ts)).filter(x=>x.type!=="literal").map(x=>[x.type,x.value]));
  const fedBoardUrl="https://www.federalreserve.gov/newsevents/"+eastern.year+"-"+eastern.month.toLowerCase()+".htm";
  const specs=[
-  {id:"bls",url:"https://www.bls.gov/schedule/news_release/bls.ics",parse:body=>parseBlsIcsEvents(body,ts)},
   {id:"fomc",url:"https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",parse:body=>parseFomcCalendarHtml(body,ts)},
   {id:"fed_board",url:fedBoardUrl,parse:body=>parseFedBoardCalendarHtml(body,ts)},
   {id:"bea",url:"https://www.bea.gov/news/schedule",parse:body=>parseBeaScheduleHtml(body,ts)}
