@@ -350,6 +350,41 @@ export default {
       ).bind(Number(rawDate),Number(rawDate),limit).all();
       return json({rows:rows.results||[],purpose:"HISTORICAL_UNIVERSE_DISCOVERY_ONLY",live_orders_enabled:false});
     }
+    if (url.pathname === "/opportunity-history") {
+      const hours=Math.max(1,Math.min(6,Number(url.searchParams.get("hours"))||6));
+      const symbolLimit=Math.max(20,Math.min(300,Number(url.searchParams.get("symbols"))||300));
+      const samples=Math.max(6,Math.min(40,Number(url.searchParams.get("samples"))||40));
+      const cutoff=Date.now()-hours*60*60*1000;
+      const result=await env.DB.prepare(`
+        WITH latest_ranked AS (
+          SELECT isin,traded_value_rial,captured_at_ms,
+            ROW_NUMBER() OVER (PARTITION BY isin ORDER BY captured_at_ms DESC,snapshot_slot_ms DESC) AS latest_rank
+          FROM broker_market_snapshots WHERE captured_at_ms>=?
+        ),
+        top_symbols AS (
+          SELECT isin FROM latest_ranked WHERE latest_rank=1
+          ORDER BY traded_value_rial DESC,captured_at_ms DESC LIMIT ?
+        ),
+        history_ranked AS (
+          SELECT b.snapshot_slot_ms,b.captured_at_ms,b.trade_date,b.isin,b.symbol,
+            b.tsetmc_ins_code,b.market_class,b.last_price,b.close_price,
+            b.traded_value_rial,b.traded_shares,b.best_bid,b.best_ask,b.spread_pct,
+            b.tsetmc_event_date,b.tsetmc_event_time,b.market_watch_age_seconds,
+            ROW_NUMBER() OVER (PARTITION BY b.isin ORDER BY b.captured_at_ms DESC,b.snapshot_slot_ms DESC) AS sample_rank
+          FROM broker_market_snapshots b INNER JOIN top_symbols t ON t.isin=b.isin
+          WHERE b.captured_at_ms>=?
+        )
+        SELECT * FROM history_ranked WHERE sample_rank<=? ORDER BY captured_at_ms ASC,isin ASC
+      `).bind(cutoff,symbolLimit,cutoff,samples).all();
+      const rows=result.results||[];
+      return json({
+        rows,hours,symbol_limit:symbolLimit,samples_per_symbol:samples,
+        row_count:rows.length,symbol_count:new Set(rows.map(row=>row.isin)).size,
+        latest_snapshot_ms:rows.reduce((v,row)=>Math.max(v,Number(row.captured_at_ms)||0),0)||null,
+        purpose:"PUBLIC_PRICE_HISTORY_FOR_OPPORTUNITY_WATCH_ONLY",
+        execution_authorized:false,live_orders_enabled:false
+      });
+    }
     if (url.pathname === "/history") {
       const isin=cleanString(url.searchParams.get("isin")||"",40);
       if (!isin) return json({error:"ISIN_REQUIRED"},400);

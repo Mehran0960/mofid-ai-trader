@@ -139,3 +139,11 @@ Do not attempt to bypass OTP/2FA or security challenges. Keep any account-specif
 - تصمیم `CANCEL_BEFORE_OPEN` به معنی لغو واقعی نیست. آداپتر UI برای لغو و تطبیق نهایی با دفتر سفارش هنوز پیاده‌سازی/تأیید نشده است. در نتیجه policy انتشار زنده برای کانال آفلاین، تا ثبت اثبات جداگانهٔ `offline_cancel_adapter_verified` و `preopen_revalidation_verified` را رد می‌کند.
 - سقف ریسک با Paper و آماده‌سازی سفارش یکسان شد: ۰٫۵٪ ریسک هر معامله، ۱٫۵٪ زیان روزانه، ۲۰٪ افت کل، ذخیرهٔ نقد ۱۵٪، حداکثر اندازهٔ موقعیت ۳۵٪، مواجههٔ کل ۷۰٪، دو موقعیت هم‌زمان و دو خرید جدید در روز. خروج/فروش برای کاهش ریسک با سقف خرید جدید متوقف نمی‌شود.
 - این تغییرات صرفاً shortlist، سیاست پیش‌گشایش و تست‌های ایمنی را اضافه می‌کنند. آن‌ها قفل معاملهٔ واقعی را باز نمی‌کنند و جایگزین آزمون خارج از نمونه، اتصال حساب و تأیید چرخهٔ سفارش/لغو نیستند.
+
+
+## 11. Persistent intraday history for opportunity scanning
+
+- The public Worker endpoint `/opportunity-history` returns up to 300 ISINs and 40 samples per instrument over six hours, using only public quote data.
+- `mofid/opportunity_scan.py` replays the time series by capture timestamp into the 1h/2h/4h engine; baselines survive Actions runner restarts. Scan runs after Tehran market ingestion and emits a seven-day JSON artifact.
+- Minimum sample, breadth and quote-freshness checks are preserved. Missing, stale, out-of-session or thin data produces an empty shortlist.
+- Candidates remain `NOT_BACKTEST_VALIDATED` and `execution_authorized=false`; this report cannot place orders or enable live execution.

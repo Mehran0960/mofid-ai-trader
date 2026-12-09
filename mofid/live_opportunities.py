@@ -212,7 +212,7 @@ class LiveOpportunityEngine:
                 "spread_pct": round(spread_pct, 3) if spread_pct is not None else None,
                 "quote_age_seconds": round(quote_age),
                 "sample_count": len(history),
-                "evidence": "MOFID_NATIVE_QUOTES_NOT_BACKTEST_VALIDATED",
+                "evidence": "BROKER_MARKET_FEED_QUOTES_NOT_BACKTEST_VALIDATED",
             })
 
         ranked.sort(

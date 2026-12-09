@@ -144,3 +144,11 @@ See [Overnight cross-asset design](docs/OVERNIGHT-CROSS-ASSET.md).
 - دو موتور ریسک هم‌راستا شدند: ریسک هر معامله ۰٫۵٪، زیان روزانه ۱٫۵٪، افت کل ۲۰٪، ذخیرهٔ نقد ۱۵٪، سقف هر نماد ۳۵٪، مواجههٔ کل ۷۰٪، حداکثر دو موقعیت و حداکثر دو خرید جدید در روز. فروش برای کاهش ریسک با سقف خرید جدید مسدود نمی‌شود.
 - فایل `mofid/offline_order_review.py` فقط تصمیم پیش‌گشایش را محاسبه می‌کند: نگه‌دار، پیشنهاد لغو پیش از بازگشایی، یا نیازمند تطبیق. سفارش پس از بازشدن بازار هرگز کورکورانه لغو نمی‌شود؛ ممکن است بخشی یا تمام آن انجام شده باشد.
 - **ثبت/لغو زندهٔ سفارش هنوز غیرفعال است.** آداپتر ثبت یک‌بارهٔ آفلاین در کد وجود دارد، اما آداپتر لغو، پایش زمان‌بندی‌شدهٔ پیش‌گشایش و چرخهٔ تطبیق وضعیت سفارش هنوز در UI مفید اثبات نشده‌اند. تا تکمیل این‌ها، policy اجازهٔ ارسال سفارش آفلاین زنده را نمی‌دهد؛ هیچ سفارش واقعی با این تغییرات ثبت یا لغو نمی‌شود.
+
+
+## Persistent intraday opportunity watch (9 December 2026)
+
+- The public broker market-feed Worker now has a read-only `/opportunity-history` endpoint, capped at 300 symbols, 40 samples per symbol, and six hours of history. It contains no account or order data.
+- `mofid/opportunity_scan.py` rebuilds 1h/2h/4h baselines from D1 on each scheduled scan, so runner restarts no longer erase the historical context. Reports are saved as the `mofid-intraday-opportunity-watch` artifact for seven days.
+- The scanner requires fresh quotes, at least six observations, positive short-horizon trend, turnover acceleration, spread no wider than 1%, and sufficient positive market breadth. Three is a cap, not a trade quota.
+- This is a research watchlist, not a calibrated forecast or order authorization. `execution_authorized=false` and `live_orders_enabled=false` remain enforced.

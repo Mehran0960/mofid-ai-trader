@@ -16,7 +16,11 @@ on:
       - main
     paths:
       - "mofid/live_market_ingest.py"
+      - "mofid/opportunity_scan.py"
+      - "mofid/live_opportunities.py"
+      - "mofid/native_quote_signals.py"
       - "mofid/market_data.py"
+      - "tests/test_opportunity_scan.py"
       - "mofid/market_sessions.py"
       - "mofid/smart_money.py"
       - "cloudflare/mofid-broker-market-feed/**"
@@ -94,3 +98,18 @@ jobs:
           MOFID_MARKET_FEED_URL: "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
           PYTHONUNBUFFERED: "1"
         run: python -m mofid.live_market_ingest
+
+      - name: Build persistent intraday opportunity watchlist (read-only)
+        env:
+          MOFID_MARKET_FEED_URL: "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
+          PYTHONUNBUFFERED: "1"
+        run: python -m mofid.opportunity_scan
+
+      - name: Upload intraday opportunity watchlist
+        if: always() && hashFiles('reports/market-opportunity-watch.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: mofid-intraday-opportunity-watch
+          path: reports/market-opportunity-watch.json
+          if-no-files-found: warn
+          retention-days: 7

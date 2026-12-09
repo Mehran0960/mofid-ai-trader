@@ -8,6 +8,7 @@ on:
       - "mofid/**"
       - "cloudflare/mofid-cross-asset-watch/**"
       - "cloudflare/workers/mofid-cross-asset-watch/**"
+      - "cloudflare/mofid-broker-market-feed/**"
       - "tests/**"
       - "README.md"
       - "docs/**"
@@ -24,6 +25,7 @@ on:
       - "mofid/**"
       - "cloudflare/mofid-cross-asset-watch/**"
       - "cloudflare/workers/mofid-cross-asset-watch/**"
+      - "cloudflare/mofid-broker-market-feed/**"
       - "tests/**"
       - "README.md"
       - "docs/**"
@@ -65,8 +67,14 @@ jobs:
       - name: Test event calendar, news evidence and release surprise engine
         run: node tests/test_event_engine.mjs
 
+      - name: Test public broker market-feed history endpoint
+        run: node tests/test_broker_market_feed_worker.mjs
+
       - name: Check deployed Worker module syntax
-        run: node --input-type=module --check < cloudflare/mofid-cross-asset-watch/index.js && node --check cloudflare/mofid-cross-asset-watch/event-engine.mjs
+        run: |
+          node --input-type=module --check < cloudflare/mofid-cross-asset-watch/index.js
+          node --check cloudflare/mofid-cross-asset-watch/event-engine.mjs
+          node --input-type=module --check < cloudflare/mofid-broker-market-feed/index.js
 
       - name: Smoke test live cross-asset Worker endpoints (read-only)
         if: github.event_name != 'pull_request'
