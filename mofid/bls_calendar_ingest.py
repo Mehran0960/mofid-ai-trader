@@ -304,18 +304,46 @@ def post_calendar_payload(
     return result
 
 
+def _safe_failure(stage: str, exc: Exception) -> dict:
+    """Expose only safe stage/status/error codes, never raw bodies or credentials."""
+    failure = {
+        "result": "BLS_CALENDAR_INGEST_FAILED",
+        "stage": stage,
+        "error_type": type(exc).__name__,
+    }
+    if isinstance(exc, HTTPError):
+        failure["http_status"] = exc.code
+        try:
+            body = json.loads(exc.read(4096).decode("utf-8", errors="replace"))
+            for key in ("error", "code"):
+                value = body.get(key) if isinstance(body, dict) else None
+                if isinstance(value, str) and re.fullmatch(r"[A-Z0-9_.-]{1,80}", value):
+                    failure["worker_" + key] = value
+        except Exception:
+            pass
+    return failure
+
+
 def main() -> int:
     now = datetime.now(UTC)
-    source_url, source_html = fetch_monthly_bls_calendar(now)
-    events = parse_bls_release_calendar(source_html, captured_at=now, source_url=source_url)
-    captured_at_ms = int(now.timestamp() * 1000)
-    payload = build_calendar_payload(events, captured_at_ms, source_url)
-    token = request_github_oidc_token()
-    result = post_calendar_payload(
-        os.environ.get("MOFID_MARKET_FEED_URL", DEFAULT_FEED_URL),
-        token,
-        payload,
-    )
+    stage = "BLS_SOURCE_FETCH"
+    try:
+        source_url, source_html = fetch_monthly_bls_calendar(now)
+        events = parse_bls_release_calendar(source_html, captured_at=now, source_url=source_url)
+        captured_at_ms = int(now.timestamp() * 1000)
+        payload = build_calendar_payload(events, captured_at_ms, source_url)
+        stage = "GITHUB_OIDC_TOKEN"
+        token = request_github_oidc_token()
+        stage = "WORKER_CALENDAR_INGEST"
+        result = post_calendar_payload(
+            os.environ.get("MOFID_MARKET_FEED_URL", DEFAULT_FEED_URL),
+            token,
+            payload,
+        )
+    except Exception as exc:
+        print(json.dumps(_safe_failure(stage, exc)))
+        return 1
+
     print(json.dumps({
         "result": "BLS_OFFICIAL_CALENDAR_INGESTED",
         "source_host": "blsmon1.bls.gov" if "blsmon1.bls.gov" in source_url else "www.bls.gov",
@@ -327,9 +355,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except Exception as exc:
-        # Never print raw HTML, response bodies, credentials or JWTs.
-        print(json.dumps({"result": "BLS_CALENDAR_INGEST_FAILED", "error_type": type(exc).__name__}))
-        sys.exit(1)
+    sys.exit(main())
