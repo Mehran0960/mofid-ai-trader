@@ -290,6 +290,7 @@ def post_calendar_payload(
             "Authorization": "Bearer " + token,
             "Content-Type": "application/json",
             "Accept": "application/json",
+            "User-Agent": "mofid-broker-market-feed/1.0",
         },
         method="POST",
     )
