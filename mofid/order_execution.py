@@ -45,6 +45,7 @@ class RiskProfile:
     max_position_pct: float = 0.35
     max_gross_exposure_pct: float = 0.70
     min_order_value_rial: int = MIN_NOTIONAL_RIAL
+    max_orders_per_day: int = 2
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,7 @@ class PortfolioRiskState:
     current_symbol_value_rial: float = 0.0
     daily_loss_pct: float = 0.0
     peak_drawdown_pct: float = 0.0
+    orders_today: int = 0
 
 
 @dataclass(frozen=True)
@@ -216,6 +218,8 @@ def evaluate_order(
         return OrderDecision(False, "REQUESTED_QUANTITY_INVALID")
     if portfolio.equity_rial <= 0:
         return OrderDecision(False, "PORTFOLIO_EQUITY_UNAVAILABLE")
+    if portfolio.orders_today < 0 or profile.max_orders_per_day < 1:
+        return OrderDecision(False, "INVALID_DAILY_ORDER_COUNT")
 
     if side == "SELL":
         available = max(0, draft.available_holding_quantity - draft.open_sell_quantity)
@@ -241,6 +245,8 @@ def evaluate_order(
         return OrderDecision(False, "TOTAL_DRAWDOWN_CIRCUIT_BREAKER")
     if portfolio.daily_loss_pct >= profile.max_daily_loss_pct * 100:
         return OrderDecision(False, "DAILY_LOSS_CIRCUIT_BREAKER")
+    if portfolio.orders_today >= profile.max_orders_per_day:
+        return OrderDecision(False, "MAX_ORDERS_PER_DAY")
     if draft.stop_price is None or draft.stop_price <= 0 or draft.stop_price >= draft.price:
         return OrderDecision(False, "INVALID_OR_MISSING_STOP")
     if portfolio.available_cash_rial < 0:

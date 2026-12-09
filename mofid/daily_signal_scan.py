@@ -28,6 +28,7 @@ from .paper_portfolio import (
 )
 from .regime import MarketRegime, classify_market_context
 from .strategy import STRATEGY_NAMES, Signal, atr, analyze_long_entry
+from .opportunity_policy import select_top_opportunities
 from .historical_research import select_liquid_universe
 
 TEHRAN = ZoneInfo("Asia/Tehran")
@@ -697,6 +698,7 @@ def main() -> int:
         rows.append(row)
 
     paper_candidates = select_paper_candidates(rows)
+    top_opportunities = select_top_opportunities(paper_candidates, limit=3)
     paper_state, state_source = restore_paper_state(starting_cash)
     paper_events: list[dict] = []
     if paper_state is not None:
@@ -850,6 +852,25 @@ def main() -> int:
         ])
     else:
         markdown.append("No instrument met the complete strategy, cost, data-quality, and market-regime filters. No trade is the correct output.")
+    markdown.extend(["", "## Top opportunity shortlist (maximum 3; never a trade quota)"])
+    if top_opportunities:
+        markdown.extend([
+            "",
+            "| Rank | Symbol | Strategy | Net target | R:R | Entry band | Stop | Target |",
+            "|---:|---|---|---:|---:|---:|---:|---:|",
+        ])
+        for item in top_opportunities:
+            markdown.append(
+                f"| {item['opportunity_rank']} | {item['symbol']} | {item['strategy']} | "
+                f"{item['target_net_pct']:.2f}% | {item['risk_reward_ratio']:.2f} | "
+                f"{item['entry_min']:.2f}–{item['entry_max']:.2f} | "
+                f"{item['stop_reference']:.2f} | {item['target_reference']:.2f} |"
+            )
+        markdown.append("")
+        markdown.append("**Status:** shortlist only. Every item still requires fresh quote, account, session, price-band, lot, fee and open-order validation. No broker order is authorized by this report.")
+    else:
+        markdown.append("")
+        markdown.append("No candidate passed the shortlist gates. The system does not force three entries.")
     markdown.extend([
         "",
         f"- Result: **{status}**",
@@ -874,6 +895,7 @@ def main() -> int:
         "paper_strategy": PAPER_STRATEGY,
         "paper_eligible_candidate_count": len(paper_candidates),
         "paper_eligible_candidates": paper_candidates,
+        "top_opportunities": top_opportunities,
         "market_regime": regime_label,
         "market_regime_reason": regime_reason,
         "live_context_regime": context_regime.label,
@@ -900,6 +922,7 @@ def main() -> int:
     print(f"HISTORY_FETCH_FAILURES={history_failures}")
     print(f"CANDIDATES={len(rows)}")
     print(f"PAPER_ELIGIBLE_CANDIDATES={len(paper_candidates)}")
+    print(f"TOP_OPPORTUNITIES={len(top_opportunities)}")
     print(f"PAPER_STRATEGY={PAPER_STRATEGY}")
     print(f"PAPER_STATE_SOURCE={state_source}")
     print(f"PAPER_EQUITY_RIAL={portfolio['equity_rial'] if portfolio else 'NOT_AVAILABLE'}")

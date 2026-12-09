@@ -22,6 +22,7 @@ from mofid.daily_signal_scan import (
 from mofid.observations import SampledBar
 from mofid.regime import MarketRegime
 from mofid.strategy import Candle, STRATEGY_NAMES, Signal
+from mofid.opportunity_policy import select_top_opportunities
 
 
 def breakout_history(symbol="TEST", latest_date=20261206):
@@ -107,6 +108,32 @@ class DailySignalScanTests(unittest.TestCase):
         ]
         paper = select_paper_candidates(candidates)
         self.assertEqual([item["symbol"] for item in paper], ["B"])
+
+    def test_top_opportunity_shortlist_is_capped_and_only_uses_paper_eligible_setups(self):
+        candidates = [
+            {"symbol":"A","strategy":"breakout_20","paper_eligible":True,"market_regime":"BULL",
+             "history_bars":150,"signal_score":80,"target_net_pct":4.0,
+             "entry_min":99,"entry_max":100,"stop_reference":96,"target_reference":108},
+            {"symbol":"B","strategy":"breakout_20","paper_eligible":True,"market_regime":"NEUTRAL",
+             "history_bars":150,"signal_score":70,"target_net_pct":3.0,
+             "entry_min":99,"entry_max":100,"stop_reference":95,"target_reference":108},
+            {"symbol":"C","strategy":"breakout_20","paper_eligible":True,"market_regime":"BULL",
+             "history_bars":150,"signal_score":90,"target_net_pct":5.0,
+             "entry_min":99,"entry_max":100,"stop_reference":99.5,"target_reference":100.5},
+            {"symbol":"D","strategy":"trend_pullback","paper_eligible":False,"market_regime":"BULL",
+             "history_bars":150,"signal_score":99,"target_net_pct":9.0,
+             "entry_min":99,"entry_max":100,"stop_reference":95,"target_reference":112},
+        ]
+        shortlist = select_top_opportunities(candidates, limit=3)
+        self.assertEqual([item["symbol"] for item in shortlist], ["A","B"])
+        self.assertLessEqual(len(shortlist), 3)
+        self.assertTrue(all(item["live_execution_allowed"] is False for item in shortlist))
+        self.assertTrue(all(item["order_authorized"] is False for item in shortlist))
+
+    def test_top_opportunity_shortlist_never_requires_three_candidates(self):
+        self.assertEqual(select_top_opportunities([{"symbol":"ONLY","paper_eligible":False}]), [])
+        with self.assertRaises(ValueError):
+            select_top_opportunities([], limit=4)
 
     def test_report_csv_accepts_all_current_candidate_fields(self):
         candidate = {

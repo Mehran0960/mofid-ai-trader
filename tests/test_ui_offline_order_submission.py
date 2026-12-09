@@ -33,6 +33,8 @@ def release(**overrides):
         algorithm_permission_confirmed=True, ui_adapter_verified=True,
         reconciliation_verified=True, kill_switch_active=False,
         idempotency_key="offline-test-001",
+        offline_cancel_adapter_verified=True,
+        preopen_revalidation_verified=True,
     )
     values.update(overrides)
     return AutonomousReleaseContext(**values)
@@ -94,6 +96,25 @@ class OfflineOrderSubmissionTests(unittest.TestCase):
         )
         self.assertEqual(result.reason, "LIVE_OFFLINE_CHANNEL_REQUIRED")
         self.assertEqual(page.clicks, [])
+
+    @patch("mofid.ui_offline_order_submission.prepare_ui_order",
+           return_value=SimpleNamespace(submitted=False, submit_button_ready=True))
+    def test_missing_preopen_cancel_or_revalidation_proof_blocks_before_click(self, _prepare):
+        for field in ("offline_cancel_adapter_verified", "preopen_revalidation_verified"):
+            page = Page()
+            result = submit_offline_order_once(
+                page, draft(), decision(), release(**{field: False}),
+                before_draft_ids=["old-1"],
+                reconcile=lambda p: {"status": "OFFLINE_ORDER_LIST_READY", "rows": [MATCH]},
+            )
+            self.assertEqual(result.status, "BLOCKED")
+            expected = (
+                "OFFLINE_CANCEL_ADAPTER_NOT_VERIFIED"
+                if field == "offline_cancel_adapter_verified"
+                else "PREOPEN_REVALIDATION_NOT_VERIFIED"
+            )
+            self.assertIn(expected, result.reason)
+            self.assertEqual(page.clicks, [])
 
     @patch("mofid.ui_offline_order_submission.prepare_ui_order",
            return_value=SimpleNamespace(submitted=False, submit_button_ready=True))
