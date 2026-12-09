@@ -35,11 +35,11 @@ def submit_ui_order_once(
     timeout_ms: int = 8_000,
 ) -> UiOrderSubmissionResult:
     """Submit one online limit order once and verify it in the broker order book."""
+    if release.mode != "live" or release.channel != "online":
+        return UiOrderSubmissionResult("BLOCKED", reason="LIVE_ONLINE_CHANNEL_REQUIRED")
     gate = evaluate_autonomous_release(release)
     if not gate.allowed:
         return UiOrderSubmissionResult("BLOCKED", reason=",".join(gate.reasons))
-    if release.mode != "live" or release.channel != "online":
-        return UiOrderSubmissionResult("BLOCKED", reason="LIVE_ONLINE_CHANNEL_REQUIRED")
     if not decision.allowed or decision.quantity <= 0:
         return UiOrderSubmissionResult("BLOCKED", reason="RISK_ENGINE_BLOCKED_ORDER")
 

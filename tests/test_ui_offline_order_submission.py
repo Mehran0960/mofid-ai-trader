@@ -108,7 +108,12 @@ class OfflineOrderSubmissionTests(unittest.TestCase):
                 reconcile=lambda p: {"status": "OFFLINE_ORDER_LIST_READY", "rows": [MATCH]},
             )
             self.assertEqual(result.status, "BLOCKED")
-            self.assertIn("OFFLINE", result.reason)
+            expected = (
+                "OFFLINE_CANCEL_ADAPTER_NOT_VERIFIED"
+                if field == "offline_cancel_adapter_verified"
+                else "PREOPEN_REVALIDATION_NOT_VERIFIED"
+            )
+            self.assertIn(expected, result.reason)
             self.assertEqual(page.clicks, [])
 
     @patch("mofid.ui_offline_order_submission.prepare_ui_order",
