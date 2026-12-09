@@ -2,8 +2,13 @@ const ISSUER = "https://token.actions.githubusercontent.com";
 const AUDIENCE = "mofid-broker-market-feed";
 const REPOSITORY = "Mehran0960/mofid-ai-trader";
 const WORKFLOWS = {
-  "refs/heads/main": "Mehran0960/mofid-ai-trader/.github/workflows/tehran-market-session.yml@refs/heads/main",
-  "refs/heads/feat/real-order-readiness": "Mehran0960/mofid-ai-trader/.github/workflows/tehran-market-session.yml@refs/heads/feat/real-order-readiness"
+  "refs/heads/main": new Set([
+    "Mehran0960/mofid-ai-trader/.github/workflows/tehran-market-session.yml@refs/heads/main",
+    "Mehran0960/mofid-ai-trader/.github/workflows/bls-calendar-ingest.yml@refs/heads/main"
+  ]),
+  "refs/heads/feat/real-order-readiness": new Set([
+    "Mehran0960/mofid-ai-trader/.github/workflows/tehran-market-session.yml@refs/heads/feat/real-order-readiness"
+  ])
 };
 const MAX_BODY_BYTES = 262144;
 const MAX_TOKEN_AGE_SECONDS = 600;
@@ -68,11 +73,11 @@ async function verifyOidc(token) {
   if (!valid) throw new Error("OIDC_SIGNATURE_INVALID");
   const now = Math.floor(Date.now()/1000);
   const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-  const expectedWorkflow = WORKFLOWS[claims.ref];
+  const allowedWorkflows = WORKFLOWS[claims.ref];
   if (claims.iss !== ISSUER) throw new Error("OIDC_ISSUER_REJECTED");
   if (!audiences.includes(AUDIENCE)) throw new Error("OIDC_AUDIENCE_REJECTED");
   if (claims.repository !== REPOSITORY) throw new Error("OIDC_REPOSITORY_REJECTED");
-  if (!expectedWorkflow || claims.workflow_ref !== expectedWorkflow) throw new Error("OIDC_WORKFLOW_REJECTED");
+  if (!allowedWorkflows || !allowedWorkflows.has(claims.workflow_ref)) throw new Error("OIDC_WORKFLOW_REJECTED");
   if (!["push","workflow_dispatch","schedule"].includes(claims.event_name)) throw new Error("OIDC_EVENT_REJECTED");
   if (!Number.isFinite(claims.exp) || claims.exp <= now) throw new Error("OIDC_EXPIRED");
   if (Number.isFinite(claims.nbf) && claims.nbf > now+30) throw new Error("OIDC_NOT_YET_VALID");
@@ -202,6 +207,99 @@ async function ingest(request, env) {
   return json({accepted:true,stored_quotes:quotes.length,broker_orders_enabled:false});
 }
 
+
+const CALENDAR_CATEGORIES = new Set([
+  "MONETARY_POLICY","INFLATION","GROWTH","GEOPOLITICS","ENERGY",
+  "COMMODITIES","FX","RATES","EQUITIES","CRYPTO","OTHER"
+]);
+
+function calendarSlug(value) {
+  return String(value).toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,70);
+}
+
+function sanitizeBlsCalendarEvent(row, sourceUrl, now) {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return null;
+  const name = cleanString(row.event_name,250);
+  const date = cleanString(row.scheduled_date,10);
+  const timeMs = Number(row.scheduled_at_ms);
+  const timeZone = cleanString(row.time_zone,40);
+  const precision = cleanString(row.time_precision,16);
+  const category = cleanString(row.event_category,32);
+  const rawText = cleanString(row.raw_text,1000);
+  if (!name || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date) ||
+      !Number.isSafeInteger(timeMs) || timeMs <= 0 ||
+      timeZone !== "America/New_York" || precision !== "MINUTE" ||
+      !CALENDAR_CATEGORIES.has(category) || !rawText) return null;
+  const year = date.slice(0,4);
+  const month = date.slice(5,7);
+  const expectedSource = "https://blsmon1.bls.gov/schedule/" + year + "/" + month + "_sched_list.htm";
+  if (sourceUrl !== expectedSource || row.source_url !== sourceUrl) return null;
+  const localParts = Object.fromEntries(new Intl.DateTimeFormat("en-US",{
+    timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit"
+  }).formatToParts(new Date(timeMs)).filter(x=>x.type!=="literal").map(x=>[x.type,x.value]));
+  const localDate = localParts.year + "-" + localParts.month + "-" + localParts.day;
+  if (localDate !== date) return null;
+  const dayMs = Date.parse(date + "T00:00:00Z");
+  if (!Number.isFinite(dayMs) || dayMs < now-14*86400000 || dayMs > now+200*86400000) return null;
+  const eventId = "bls_calendar:" + date + ":" + calendarSlug(name);
+  if (row.event_id !== eventId) return null;
+  return {
+    event_id:eventId,source_id:"bls_calendar",source_url:sourceUrl,
+    event_name:name,event_category:category,country_code:"US",
+    scheduled_date:date,scheduled_at_ms:timeMs,time_zone:timeZone,
+    time_precision:precision,status:"SCHEDULED",raw_text:rawText
+  };
+}
+
+async function ingestBlsCalendar(request, env) {
+  const auth = request.headers.get("authorization") || "";
+  const match = auth.match(/^Bearer ([A-Za-z0-9._-]+)$/);
+  if (!match) return json({error:"UNAUTHORIZED"},401);
+  let identity;
+  try {
+    identity = await verifyOidc(match[1]);
+  } catch (error) {
+    return json({error:"OIDC_REJECTED",code:String(error?.message||"verification_failed")},401);
+  }
+  const declaredLength = Number(request.headers.get("content-length")||0);
+  if (declaredLength > MAX_BODY_BYTES) return json({error:"BODY_TOO_LARGE"},413);
+  let payload;
+  try {
+    const raw = await request.text();
+    if (new TextEncoder().encode(raw).length > MAX_BODY_BYTES) return json({error:"BODY_TOO_LARGE"},413);
+    payload = JSON.parse(raw);
+  } catch {
+    return json({error:"INVALID_JSON"},400);
+  }
+  if (!payload || payload.schema_version !== 1 || payload.source_id !== "bls_calendar" ||
+      !Array.isArray(payload.events) || payload.events.length < 1 || payload.events.length > 100) {
+    return json({error:"CALENDAR_SCHEMA_INVALID"},400);
+  }
+  const capturedAt = Number(payload.captured_at_ms);
+  const now = Date.now();
+  if (!Number.isSafeInteger(capturedAt) || Math.abs(now-capturedAt)>5*60*1000) {
+    return json({error:"CAPTURE_TIME_STALE_OR_INVALID"},400);
+  }
+  const sourceUrl = cleanString(payload.source_url,200);
+  const events = payload.events.map(row=>sanitizeBlsCalendarEvent(row,sourceUrl,now));
+  if (events.some(x=>x===null) || new Set(events.map(x=>x.event_id)).size!==events.length) {
+    return json({error:"CALENDAR_EVENT_SCHEMA_INVALID",valid_events:events.filter(Boolean).length},400);
+  }
+  const jtiResult = await env.DB.prepare(
+    "INSERT OR IGNORE INTO broker_ingest_jti (jti,expires_at_ms) VALUES (?,?)"
+  ).bind(identity.jti,(identity.issuedAt+MAX_TOKEN_AGE_SECONDS)*1000).run();
+  if (Number(jtiResult?.meta?.changes||0)!==1) return json({error:"OIDC_TOKEN_REPLAYED"},409);
+
+  const statements=events.map(event=>env.DB.prepare(
+    "INSERT INTO global_macro_calendar(event_id,source_id,source_url,event_name,event_category,country_code,scheduled_date,scheduled_at_ms,time_zone,time_precision,status,captured_at_ms,raw_text) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_id) DO UPDATE SET source_url=excluded.source_url,event_name=excluded.event_name,event_category=excluded.event_category,scheduled_date=excluded.scheduled_date,scheduled_at_ms=excluded.scheduled_at_ms,time_zone=excluded.time_zone,time_precision=excluded.time_precision,status=excluded.status,captured_at_ms=excluded.captured_at_ms,raw_text=excluded.raw_text"
+  ).bind(event.event_id,event.source_id,event.source_url,event.event_name,event.event_category,event.country_code,event.scheduled_date,event.scheduled_at_ms,event.time_zone,event.time_precision,event.status,capturedAt,event.raw_text));
+  for(let offset=0;offset<statements.length;offset+=50) await env.DB.batch(statements.slice(offset,offset+50));
+  if(new Date(now).getUTCMinutes()===0) {
+    await env.DB.prepare("DELETE FROM broker_ingest_jti WHERE expires_at_ms < ?").bind(now).run();
+  }
+  return json({accepted:true,stored_events:events.length,source_id:"bls_calendar",live_orders_enabled:false});
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -209,6 +307,10 @@ export default {
     if (url.pathname === "/ingest") {
       if (request.method !== "POST") return json({error:"METHOD_NOT_ALLOWED"},405);
       return ingest(request,env);
+    }
+    if (url.pathname === "/calendar-ingest") {
+      if (request.method !== "POST") return json({error:"METHOD_NOT_ALLOWED"},405);
+      return ingestBlsCalendar(request,env);
     }
     if (request.method !== "GET") return json({error:"METHOD_NOT_ALLOWED"},405);
     if (url.pathname === "/health") {
