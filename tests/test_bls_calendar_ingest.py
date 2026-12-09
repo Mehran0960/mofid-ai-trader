@@ -87,7 +87,7 @@ class BlsCalendarIngestTests(unittest.TestCase):
           <td class="desc-cell">Employment Situation for February 2027</td>
         </tr></table>
         """
-        captured = datetime(2027, 3, 1, tzinfo=timezone.utc)
+        captured = datetime(2027, 3, 5, 12, 0, tzinfo=timezone.utc)
         source = "https://blsmon1.bls.gov/schedule/2027/03_sched_list.htm"
         rows = parse_bls_release_calendar(html, captured_at=captured, source_url=source)
         self.assertEqual(len(rows), 1)
