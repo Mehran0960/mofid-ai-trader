@@ -1,0 +1,131 @@
+"""Read-only persistent intraday opportunity watch; never submits broker orders."""
+from __future__ import annotations
+from collections import defaultdict
+from datetime import datetime
+import json, os
+from pathlib import Path
+from typing import Callable, Mapping, Sequence
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
+from .live_opportunities import LiveOpportunityEngine
+from .market_sessions import market_state
+from .native_quote_signals import DEFAULT_NATIVE_POLICIES, qualify_native_quote_candidates
+
+TEHRAN=ZoneInfo("Asia/Tehran")
+DEFAULT_FEED_URL="https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
+LOOKBACK_HOURS=6
+SYMBOL_LIMIT=300
+SAMPLES_PER_SYMBOL=40
+MAX_QUOTE_AGE_SECONDS=20*60
+
+
+def fetch_opportunity_history(*, base_url: str=DEFAULT_FEED_URL, opener: Callable=urlopen) -> dict:
+    query=urlencode({"hours":LOOKBACK_HOURS,"symbols":SYMBOL_LIMIT,"samples":SAMPLES_PER_SYMBOL})
+    request=Request(base_url.rstrip("/")+"/opportunity-history?"+query,
+        headers={"Accept":"application/json","User-Agent":"mofid-intraday-opportunity-watch/1.0"},method="GET")
+    try:
+        with opener(request,timeout=25) as response:
+            if not 200 <= int(getattr(response,"status",200)) < 300:
+                raise RuntimeError("OPPORTUNITY_HISTORY_HTTP_ERROR")
+            payload=json.loads(response.read(4_000_000).decode("utf-8"))
+    except HTTPError as exc:
+        raise RuntimeError("OPPORTUNITY_HISTORY_HTTP_"+str(exc.code)) from None
+    except (URLError,TimeoutError,OSError,json.JSONDecodeError):
+        raise RuntimeError("OPPORTUNITY_HISTORY_UNAVAILABLE") from None
+    if (not isinstance(payload,dict)
+        or payload.get("purpose")!="PUBLIC_PRICE_HISTORY_FOR_OPPORTUNITY_WATCH_ONLY"
+        or payload.get("execution_authorized") is not False
+        or payload.get("live_orders_enabled") is not False
+        or not isinstance(payload.get("rows"),list)
+        or len(payload["rows"])>SYMBOL_LIMIT*SAMPLES_PER_SYMBOL):
+        raise RuntimeError("OPPORTUNITY_HISTORY_SCHEMA_OR_CAPABILITY_REJECTED")
+    return payload
+
+
+def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: datetime|None=None) -> dict:
+    current=now or datetime.now(TEHRAN)
+    if current.tzinfo is None or current.utcoffset() is None:
+        raise ValueError("now must be timezone-aware")
+    now_epoch=current.timestamp()
+    grouped: dict[float,list[dict]]=defaultdict(list)
+    rejected=0
+    isins=set()
+    for source in rows:
+        if not isinstance(source,Mapping):
+            rejected+=1; continue
+        try: timestamp=float(source.get("captured_at_ms"))/1000.0
+        except (TypeError,ValueError,OverflowError):
+            rejected+=1; continue
+        isin=str(source.get("isin") or "").strip()
+        symbol=str(source.get("symbol") or "").strip()
+        if (timestamp<=0 or timestamp>now_epoch+60 or now_epoch-timestamp>LOOKBACK_HOURS*3600 or not isin or not symbol):
+            rejected+=1; continue
+        row=dict(source)
+        row["best_buy_price"]=source.get("best_bid")
+        row["best_sell_price"]=source.get("best_ask")
+        grouped[timestamp].append(row); isins.add(isin)
+
+    engine=LiveOpportunityEngine(max_history_seconds=LOOKBACK_HOURS*3600,
+        max_quote_age_seconds=MAX_QUOTE_AGE_SECONDS,max_samples_per_symbol=SAMPLES_PER_SYMBOL)
+    accepted=0
+    for timestamp in sorted(grouped):
+        accepted+=engine.observe(grouped[timestamp],observed_at=timestamp)
+    ranked=engine.rank(now=now_epoch,limit=SYMBOL_LIMIT)
+    classes=("equity","fixed_income","gold_silver","agriculture")
+    states={name:market_state(name,current) for name in classes}
+    open_classes=[name for name,state in states.items() if state=="OPEN"]
+    diagnostics={}
+    candidates=[]
+    for asset_class in open_classes:
+        result=qualify_native_quote_candidates(ranked,market_class=asset_class,
+            policy=DEFAULT_NATIVE_POLICIES[asset_class])
+        diagnostics[asset_class]={k:result[k] for k in ("status","universe_count","positive_count","positive_breadth")}
+        diagnostics[asset_class]["candidate_count"]=len(result["candidates"])
+        for raw in result["candidates"]:
+            item=dict(raw)
+            item.update(source="BROKER_MARKET_FEED_PUBLIC_QUOTES",evidence_status="NOT_BACKTEST_VALIDATED",
+                execution_authorized=False,order_authorized=False,live_execution_allowed=False)
+            candidates.append(item)
+    candidates.sort(key=lambda x:(-float(x.get("priority_score") or 0),
+        -float(x.get("change_1h_pct") or 0),str(x.get("symbol") or "")))
+    watchlist=[x for x in ranked if x.get("watch_state") in {"SHORT_TERM_WATCH","OBSERVE_ONLY"}][:10]
+    if not rows: status="NO_HISTORY"
+    elif not grouped or accepted==0: status="NO_VALID_HISTORY_ROWS"
+    elif not open_classes: status="LOCAL_MARKETS_CLOSED"
+    elif candidates: status="QUALIFIED_WATCHLIST_READY"
+    elif not ranked: status="NO_FRESH_QUOTES"
+    elif any(x["status"] in {"BLOCKED_INSUFFICIENT_NATIVE_UNIVERSE","BLOCKED_WEAK_NATIVE_MARKET_BREADTH"} for x in diagnostics.values()):
+        status="INSUFFICIENT_HISTORY_OR_MARKET_BREADTH"
+    else: status="NO_SETUP_PASSED"
+    return {
+        "schema_version":1,"observed_at_tehran":current.isoformat(timespec="seconds"),
+        "source":"BROKER_MARKET_FEED_PERSISTED_HISTORY","status":status,
+        "lookback_hours":LOOKBACK_HOURS,"symbol_limit":SYMBOL_LIMIT,
+        "samples_per_symbol_limit":SAMPLES_PER_SYMBOL,"rows_received":len(rows),
+        "rows_accepted":sum(len(v) for v in grouped.values()),"rows_rejected":rejected,
+        "instruments_restored":len(isins),"samples_replayed":accepted,
+        "fresh_ranked_instruments":len(ranked),"market_states":states,
+        "class_diagnostics":diagnostics,"watchlist":watchlist,"top_opportunities":candidates[:3],
+        "qualification":"READ_ONLY_WATCHLIST_ONLY; NOT_BACKTEST_VALIDATED; FRESH_ACCOUNT_PRICE_BAND_FEE_AND_ORDER_RECONCILIATION_REQUIRED",
+        "execution_authorized":False,"live_orders_enabled":False
+    }
+
+
+def main() -> int:
+    try:
+        payload=fetch_opportunity_history(base_url=os.environ.get("MOFID_MARKET_FEED_URL",DEFAULT_FEED_URL))
+        report=build_opportunity_report(payload["rows"])
+        path=Path(os.environ.get("MOFID_OPPORTUNITY_REPORT_PATH","reports/market-opportunity-watch.json"))
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+        print(json.dumps(report,ensure_ascii=False,separators=(",",":")))
+        return 0
+    except Exception as exc:
+        print(json.dumps({"status":"OPPORTUNITY_SCAN_FAILED","error_code":type(exc).__name__+":"+str(exc)[:120],
+            "execution_authorized":False,"live_orders_enabled":False},ensure_ascii=False))
+        return 2
+
+if __name__=="__main__":
+    raise SystemExit(main())
