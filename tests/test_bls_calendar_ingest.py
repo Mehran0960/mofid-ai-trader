@@ -112,18 +112,17 @@ class BlsCalendarIngestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_calendar_payload(rows, 0, SOURCE)
 
-    def test_fetcher_uses_official_mirror_when_primary_host_is_blocked(self):
+    def test_fetcher_uses_verified_official_mirror(self):
         calls = []
         def opener(request, timeout):
             calls.append(request.full_url)
-            if "blsmon1" in request.full_url:
-                raise HTTPError(request.full_url, 403, "Forbidden", None, None)
+            self.assertIn("blsmon1.bls.gov", request.full_url)
             return Response(HTML.encode("utf-8"))
         now = CAPTURED
         source_url, body = fetch_monthly_bls_calendar(now, opener=opener)
-        self.assertIn("www.bls.gov", source_url)
+        self.assertIn("blsmon1.bls.gov", source_url)
         self.assertEqual(body, HTML)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 1)
 
     def test_oidc_token_request_uses_restricted_audience(self):
         seen = {}
