@@ -52,6 +52,7 @@ Reviewed: 9 December 2026.
 |---|---|---|
 | `mofid-cross-asset-watch` | Every 15 minutes | Global cross-asset monitoring |
 | `mofid-market-monitor` | Every 15 minutes, Tehran morning/extended session | TSETMC fallback and daily read-only login check |
+| GitHub `mofid-account-snapshot` | 12:13 Tehran, Saturday–Wednesday | Read-only account snapshot inside the allowed window |
 | `mofid-fundai-market-feed` | Disabled | Waiting for a configured data-provider key |
 
 No new paid service, VPS, Make.com subscription, or Replit subscription is required for the current monitoring architecture. Free-tier request, browser, and job-duration quotas still apply; the system cannot promise uninterrupted 24/7 execution from free services.
