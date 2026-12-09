@@ -3,7 +3,7 @@ name: BLS official macro calendar ingest
 on:
   workflow_dispatch:
   schedule:
-    # 03:30 UTC = 07:00 Tehran.
+    # 03:30 UTC = 07:00 Tehran; calendar capture runs regardless of market sessions.
     - cron: "30 3 * * *"
   push:
     branches:
