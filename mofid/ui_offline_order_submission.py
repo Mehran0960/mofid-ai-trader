@@ -1,18 +1,30 @@
-"""One-shot UI submission for Mofid's dedicated offline-order ticket.
+"""One-shot UI submission for Mofid's offline-order ticket.
 
-The adapter uses the visible offline tab and its visible submit control. It
-never calls the private order API directly, never retries a click, and requires
-a new matching draft ID in the broker's read-only offline-order list.
+The adapter selects the exact broker instrument, switches to the offline tab
+before filling order fields, clicks once, then requires a uniquely matching new
+draft ID in the broker's read-only offline-order list. It never uses the MTS
+HTTP order-write API and never retries an uncertain click.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Callable, Mapping, Sequence
+from urllib.parse import urlparse
 
 from .autonomous_policy import AutonomousReleaseContext, evaluate_autonomous_release
 from .order_execution import OrderDecision, OrderDraft, OrderSubmissionUncertain
-from .order_form_probe import PRICE_INPUT, QUANTITY_INPUT, BUY_SUBMIT, SELL_SUBMIT
-from .ui_order_execution import prepare_ui_order
+from .order_form_probe import (
+    BUY_PANEL,
+    BUY_SUBMIT,
+    FORM_SYMBOL,
+    PRICE_INPUT,
+    QUANTITY_INPUT,
+    SEARCH_INPUT,
+    SEARCH_ITEMS,
+    SEARCH_MENU,
+    SELL_PANEL,
+    SELL_SUBMIT,
+)
 from .ui_order_reconciliation import normalise_label
 
 
@@ -21,6 +33,10 @@ class OfflineOrderSubmissionResult:
     status: str
     draft_id: str | None = None
     reason: str = ""
+
+
+class OfflineOrderPreparationError(RuntimeError):
+    """The visible offline ticket could not be prepared with certainty."""
 
 
 def _side_code(value: object) -> int | None:
@@ -39,6 +55,134 @@ def _digits_only(value: object) -> str:
     return "".join(ch for ch in str(value or "").translate(table) if ch.isdigit())
 
 
+def _prepare_offline_order_form(
+    page,
+    draft: OrderDraft,
+    decision: OrderDecision,
+    *,
+    timeout_ms: int,
+) -> str:
+    """Prepare an exact offline ticket without touching the final submit control."""
+    side = str(draft.side).upper()
+    if side not in {"BUY", "SELL"}:
+        raise OfflineOrderPreparationError("INVALID_ORDER_SIDE")
+    if not draft.symbol_name.strip() or not draft.isin.strip():
+        raise OfflineOrderPreparationError("MISSING_SYMBOL_IDENTITY")
+    if draft.is_active is not True:
+        raise OfflineOrderPreparationError("INACTIVE_BROKER_INSTRUMENT")
+    if not decision.allowed or decision.quantity <= 0:
+        raise OfflineOrderPreparationError("RISK_ENGINE_BLOCKED_ORDER")
+    if not int(draft.min_quantity) <= int(decision.quantity) <= int(draft.max_quantity):
+        raise OfflineOrderPreparationError("QUANTITY_OUTSIDE_BROKER_LIMITS")
+    if not int(draft.low_allowed_price) <= int(draft.price) <= int(draft.high_allowed_price):
+        raise OfflineOrderPreparationError("PRICE_OUTSIDE_BROKER_LIMITS")
+
+    host = (urlparse(str(getattr(page, "url", ""))).hostname or "").lower()
+    if host != "d.easytrader.ir":
+        raise OfflineOrderPreparationError("UNEXPECTED_EASYTRADER_HOST")
+
+    panel_selector = BUY_PANEL if side == "BUY" else SELL_PANEL
+    submit_selector = BUY_SUBMIT if side == "BUY" else SELL_SUBMIT
+    tabs_selector = f"button.order-form-{side.lower()}-tab"
+
+    try:
+        menu = page.locator(SEARCH_MENU)
+        if menu.count() != 1 or not menu.first.is_visible():
+            raise OfflineOrderPreparationError("SYMBOL_SEARCH_NOT_UNIQUE")
+        menu.first.click(timeout=timeout_ms)
+
+        search = page.locator(SEARCH_INPUT)
+        search.wait_for(state="visible", timeout=timeout_ms)
+        search.fill(draft.symbol_name.strip())
+
+        items = page.locator(SEARCH_ITEMS)
+        chosen = None
+        expected = f"search-item-name-{draft.symbol_name.strip()}"
+        for _ in range(32):
+            for index in range(items.count()):
+                item = items.nth(index)
+                if (item.get_attribute("data-cy") or "") == expected and item.is_visible():
+                    if chosen is not None:
+                        raise OfflineOrderPreparationError("AMBIGUOUS_EXACT_SYMBOL")
+                    chosen = item
+            if chosen is not None:
+                break
+            page.wait_for_timeout(200)
+        if chosen is None:
+            raise OfflineOrderPreparationError("EXACT_SYMBOL_NOT_FOUND")
+        chosen.click(timeout=timeout_ms)
+
+        panel = page.locator(panel_selector)
+        panel.wait_for(state="visible", timeout=timeout_ms)
+        if panel.count() != 1:
+            raise OfflineOrderPreparationError("ORDER_SIDE_PANEL_NOT_UNIQUE")
+        panel.first.click(timeout=timeout_ms)
+
+        header = page.locator(FORM_SYMBOL)
+        header.wait_for(state="visible", timeout=timeout_ms)
+        header_text = header.first.inner_text(timeout=timeout_ms).strip()
+        if draft.symbol_name.strip() not in header_text:
+            raise OfflineOrderPreparationError("ORDER_TICKET_SYMBOL_MISMATCH")
+
+        # Switch to offline before entering price or quantity. The previous
+        # implementation populated the ordinary ticket first, then changed mode.
+        tabs = page.locator(tabs_selector)
+        offline_tab = None
+        for index in range(tabs.count()):
+            candidate = tabs.nth(index)
+            if candidate.is_visible() and (candidate.inner_text(timeout=1_000) or "").strip() == "آفلاین":
+                if offline_tab is not None:
+                    raise OfflineOrderPreparationError("AMBIGUOUS_OFFLINE_TAB")
+                offline_tab = candidate
+        if offline_tab is None:
+            raise OfflineOrderPreparationError("OFFLINE_TAB_NOT_FOUND")
+        if (offline_tab.get_attribute("type") or "") != "button":
+            raise OfflineOrderPreparationError("OFFLINE_TAB_NOT_A_BUTTON")
+
+        active_class = str(offline_tab.get_attribute("class") or "")
+        if "active" not in active_class.split():
+            offline_tab.click(timeout=timeout_ms)
+            page.wait_for_timeout(250)
+
+        # Re-query after a possible React re-render; never trust a stale locator.
+        tabs = page.locator(tabs_selector)
+        confirmed = []
+        for index in range(tabs.count()):
+            candidate = tabs.nth(index)
+            if candidate.is_visible() and (candidate.inner_text(timeout=1_000) or "").strip() == "آفلاین":
+                confirmed.append(candidate)
+        if len(confirmed) != 1:
+            raise OfflineOrderPreparationError("OFFLINE_TAB_NOT_UNIQUE_AFTER_SWITCH")
+        if "active" not in str(confirmed[0].get_attribute("class") or "").split():
+            raise OfflineOrderPreparationError("OFFLINE_TAB_NOT_CONFIRMED_ACTIVE")
+
+        price = page.locator(PRICE_INPUT)
+        quantity = page.locator(QUANTITY_INPUT)
+        if price.count() != 1 or quantity.count() != 1:
+            raise OfflineOrderPreparationError("OFFLINE_FIELDS_NOT_UNIQUE")
+        if not price.first.is_visible() or not quantity.first.is_visible():
+            raise OfflineOrderPreparationError("OFFLINE_FIELDS_NOT_VISIBLE")
+        price.first.fill(str(int(draft.price)))
+        quantity.first.fill(str(int(decision.quantity)))
+        if _digits_only(price.first.input_value()) != str(int(draft.price)):
+            raise OfflineOrderPreparationError("OFFLINE_PRICE_MISMATCH")
+        if _digits_only(quantity.first.input_value()) != str(int(decision.quantity)):
+            raise OfflineOrderPreparationError("OFFLINE_QUANTITY_MISMATCH")
+
+        submit = page.locator(submit_selector)
+        if submit.count() != 1 or not submit.first.is_visible() or not submit.first.is_enabled():
+            raise OfflineOrderPreparationError("OFFLINE_SUBMIT_CONTROL_NOT_UNIQUE")
+        return submit_selector
+    except OfflineOrderPreparationError:
+        raise
+    except Exception as exc:
+        try:
+            page.keyboard.press("Escape")
+        except Exception:
+            pass
+        raise OfflineOrderPreparationError("OFFLINE_FORM_PREPARATION_UNCERTAIN") from exc
+
+
 def submit_offline_order_once(
     page,
     draft: OrderDraft,
@@ -55,8 +199,6 @@ def submit_offline_order_once(
         return OfflineOrderSubmissionResult("BLOCKED", reason=",".join(gate.reasons))
     if release.mode != "live" or release.channel != "offline":
         return OfflineOrderSubmissionResult("BLOCKED", reason="LIVE_OFFLINE_CHANNEL_REQUIRED")
-    if not decision.allowed or decision.quantity <= 0:
-        return OfflineOrderSubmissionResult("BLOCKED", reason="RISK_ENGINE_BLOCKED_ORDER")
 
     before = {str(value).strip() for value in before_draft_ids if str(value).strip()}
     if not before:
@@ -65,48 +207,15 @@ def submit_offline_order_once(
         )
 
     try:
-        prepared = prepare_ui_order(page, draft, decision, timeout_ms=timeout_ms)
-    except Exception as exc:
-        return OfflineOrderSubmissionResult(
-            "BLOCKED", reason="FORM_PREPARATION_" + type(exc).__name__
+        submit_selector = _prepare_offline_order_form(
+            page, draft, decision, timeout_ms=timeout_ms
         )
-    if prepared.submitted or not prepared.submit_button_ready:
-        return OfflineOrderSubmissionResult("BLOCKED", reason="FORM_NOT_READY_FOR_ONE_SHOT")
+    except OfflineOrderPreparationError as exc:
+        return OfflineOrderSubmissionResult("BLOCKED", reason=str(exc))
 
-    side = str(draft.side).upper()
-    if side not in {"BUY", "SELL"}:
-        return OfflineOrderSubmissionResult("BLOCKED", reason="INVALID_ORDER_SIDE")
-    tab_selector = f"button.order-form-{side.lower()}-tab"
+    # Exactly one click. Any exception from this point is an uncertain broker
+    # outcome; callers must reconcile manually and must never retry automatically.
     try:
-        tabs = page.locator(tab_selector)
-        offline_tab = None
-        for index in range(tabs.count()):
-            candidate = tabs.nth(index)
-            if candidate.is_visible() and (candidate.inner_text(timeout=1_000) or "").strip() == "آفلاین":
-                offline_tab = candidate
-                break
-        if offline_tab is None:
-            return OfflineOrderSubmissionResult("BLOCKED", reason="OFFLINE_TAB_NOT_FOUND")
-        if (offline_tab.get_attribute("type") or "") != "button":
-            return OfflineOrderSubmissionResult("BLOCKED", reason="OFFLINE_TAB_NOT_A_BUTTON")
-        offline_tab.click(timeout=timeout_ms)
-        page.wait_for_timeout(250)
-        active_class = str(offline_tab.get_attribute("class") or "")
-        if "active" not in active_class.split():
-            return OfflineOrderSubmissionResult("BLOCKED", reason="OFFLINE_TAB_NOT_CONFIRMED_ACTIVE")
-
-        price = page.locator(PRICE_INPUT)
-        quantity = page.locator(QUANTITY_INPUT)
-        if price.count() != 1 or quantity.count() != 1:
-            return OfflineOrderSubmissionResult("BLOCKED", reason="OFFLINE_FIELDS_NOT_UNIQUE")
-        price.fill(str(int(draft.price)))
-        quantity.fill(str(int(decision.quantity)))
-        if _digits_only(price.input_value()) != str(int(draft.price)):
-            return OfflineOrderSubmissionResult("BLOCKED", reason="OFFLINE_PRICE_MISMATCH")
-        if _digits_only(quantity.input_value()) != str(int(decision.quantity)):
-            return OfflineOrderSubmissionResult("BLOCKED", reason="OFFLINE_QUANTITY_MISMATCH")
-
-        submit_selector = BUY_SUBMIT if side == "BUY" else SELL_SUBMIT
         submit = page.locator(submit_selector)
         if submit.count() != 1 or not submit.first.is_visible() or not submit.first.is_enabled():
             return OfflineOrderSubmissionResult("BLOCKED", reason="OFFLINE_SUBMIT_CONTROL_NOT_UNIQUE")
@@ -123,7 +232,7 @@ def submit_offline_order_once(
     if not isinstance(observed, dict) or observed.get("status") != "OFFLINE_ORDER_LIST_READY":
         raise OrderSubmissionUncertain("OFFLINE_ORDER_LIST_UNCERTAIN_AFTER_CLICK_NO_RETRY")
 
-    expected_side_code = 0 if side == "BUY" else 1
+    expected_side_code = 0 if str(draft.side).upper() == "BUY" else 1
     matches = []
     for row in observed.get("rows", []):
         if not isinstance(row, Mapping):
