@@ -44,6 +44,49 @@ jobs:
           python -m py_compile mofid/bls_calendar_ingest.py
           python -m unittest discover -s tests -p "test_bls_calendar_ingest.py" -v
 
+      - name: Verify the deployed public calendar route without authentication
+        env:
+          MOFID_MARKET_FEED_URL: "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+
+          base = os.environ["MOFID_MARKET_FEED_URL"].rstrip("/")
+          checks = [
+              ("GET", "/health", None, 200),
+              ("GET", "/calendar-ingest", None, 405),
+              ("POST", "/calendar-ingest", b"{}", 401),
+              ("POST", "/ingest", b"{}", 401),
+          ]
+          results = []
+          for method, path, body, expected in checks:
+              request = Request(
+                  base + path,
+                  data=body,
+                  headers={"Accept":"application/json","Content-Type":"application/json"},
+                  method=method,
+              )
+              try:
+                  with urlopen(request, timeout=10) as response:
+                      status = response.status
+                      text = response.read(2048).decode("utf-8", errors="replace")
+              except HTTPError as exc:
+                  status = exc.code
+                  text = exc.read(2048).decode("utf-8", errors="replace")
+              except URLError as exc:
+                  raise SystemExit("WORKER_ROUTE_NETWORK_" + type(exc.reason).__name__)
+              hint = re.sub(r"[^A-Za-z0-9 .:_/-]", " ", text)
+              hint = re.sub(r"\s+", " ", hint).strip()[:100]
+              results.append({"method":method,"path":path,"status":status,"expected":expected,"hint":hint})
+          print(json.dumps({"result":"WORKER_ROUTE_NO_AUTH_PREFLIGHT","checks":results}))
+          if any(item["status"] != item["expected"] for item in results):
+              raise SystemExit("Worker route preflight did not match expected unauthenticated responses.")
+          PY
+
       - name: Fetch official BLS calendar and transfer public event schedule via OIDC
         env:
           MOFID_MARKET_FEED_URL: "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
