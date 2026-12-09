@@ -29,3 +29,6 @@ function mockEnv(){const calls=[];return {calls,DB:{prepare(sql){return {bind(..
  assert.equal(r.status,405);assert.equal(env.calls.length,0);
 }
 console.log("BROKER_MARKET_FEED_WORKER_TESTS_OK");
+
+const supervisorWorkflow = "Mehran0960/mofid-ai-trader/.github/workflows/mofid-session-supervisor.yml@refs/heads/main";
+assert.ok(source.includes(supervisorWorkflow), "session supervisor workflow must be explicitly OIDC-allowlisted");
