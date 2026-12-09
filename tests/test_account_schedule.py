@@ -11,6 +11,11 @@ class AccountSnapshotScheduleTests(unittest.TestCase):
         self.assertFalse(in_account_snapshot_window(datetime(2026, 12, 9, 12, 4, 59)))
         self.assertFalse(in_account_snapshot_window(datetime(2026, 12, 9, 12, 20, 1)))
 
+    def test_all_tehran_trading_days_are_allowed_inside_the_window(self):
+        for day in (5, 6, 7, 8, 9):
+            with self.subTest(day=day):
+                self.assertTrue(in_account_snapshot_window(datetime(2026, 12, day, 12, 10)))
+
     def test_window_is_closed_outside_the_tehran_trading_week(self):
         self.assertFalse(in_account_snapshot_window(datetime(2026, 12, 10, 12, 10)))
         self.assertFalse(in_account_snapshot_window(datetime(2026, 12, 11, 12, 10)))
