@@ -65,8 +65,8 @@ jobs:
       - name: Verify Mofid credentials are configured
         if: steps.window.outputs.allowed == 'true'
         env:
-          MOFID_USERNAME: ${{ secrets.MOFID_USERNAME }}
-          MOFID_PASSWORD: ${{ secrets.MOFID_PASSWORD }}
+          MOFID_USERNAME: ${{ secrets.USERNAME }}
+          MOFID_PASSWORD: ${{ secrets.PASSWORD }}
         run: |
           python - <<'PY'
           import os
@@ -92,8 +92,8 @@ jobs:
       - name: Run continuous read-only Mofid market supervisor
         if: steps.window.outputs.allowed == 'true'
         env:
-          MOFID_USERNAME: ${{ secrets.MOFID_USERNAME }}
-          MOFID_PASSWORD: ${{ secrets.MOFID_PASSWORD }}
+          MOFID_USERNAME: ${{ secrets.USERNAME }}
+          MOFID_PASSWORD: ${{ secrets.PASSWORD }}
           PYTHONUNBUFFERED: "1"
           CAPITAL_FLOW_REPORT_PATH: reports/capital-flow-session.jsonl
         run: python -m mofid.session_supervisor
