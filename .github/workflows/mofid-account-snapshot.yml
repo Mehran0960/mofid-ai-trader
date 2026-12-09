@@ -2,6 +2,14 @@ name: Mofid read-only private account snapshot
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "mofid/account_snapshot.py"
+      - "mofid/account_schedule.py"
+      - "tests/test_account_schedule.py"
+      - ".github/workflows/mofid-account-snapshot.yml"
   schedule:
     # Single daily attempt inside the guarded 12:05–12:20 Tehran window.
     - cron: "10 12 * * 0-3,6"
@@ -40,7 +48,8 @@ jobs:
           from mofid.account_schedule import in_account_snapshot_window
 
           now = datetime.now(ZoneInfo("Asia/Tehran"))
-          allowed = in_account_snapshot_window(now)
+          event = os.environ.get("GITHUB_EVENT_NAME", "")
+          allowed = event in {"schedule", "workflow_dispatch"} and in_account_snapshot_window(now)
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write("allowed=" + ("true" if allowed else "false") + "\n")
           print("ACCOUNT_SNAPSHOT_WINDOW=" + ("OPEN" if allowed else "CLOSED"))
@@ -72,4 +81,4 @@ jobs:
 
       - name: Report safe skip outside the permitted window
         if: steps.window.outputs.allowed != 'true'
-        run: echo "Skipped: outside the read-only Tehran account snapshot window."
+        run: echo "Skipped: event or time is outside the permitted read-only account snapshot window."
