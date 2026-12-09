@@ -7,9 +7,9 @@ ROOT = Path(__file__).resolve().parents[1]
 class SessionSupervisorWorkflowTests(unittest.TestCase):
     def test_long_running_supervisor_is_scheduled_only_in_market_windows(self):
         workflow = (ROOT / ".github/workflows/mofid-session-supervisor.yml").read_text(encoding="utf-8")
-        self.assertIn('cron: "20 8 * * 0-3,6"', workflow)
-        self.assertIn('cron: "15 13 * * 0-3,6"', workflow)
-        self.assertIn('cron: "40 11 * * 4"', workflow)
+        self.assertIn('cron: "21 8 * * 0-3,6"', workflow)
+        self.assertIn('cron: "16 13 * * 0-3,6"', workflow)
+        self.assertIn('cron: "41 11 * * 4"', workflow)
         self.assertIn('timezone: "Asia/Tehran"', workflow)
         self.assertIn("push:", workflow)
         self.assertIn('".github/workflows/mofid-session-supervisor.yml"', workflow)
