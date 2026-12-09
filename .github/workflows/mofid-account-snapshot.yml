@@ -6,8 +6,8 @@ on:
     branches:
       - main
   schedule:
-    # 08:40 UTC = 12:10 Tehran (Iran remains UTC+03:30 year-round).
-    - cron: "40 8 * * 0-3,6"
+    # 08:43 UTC = 12:13 Tehran (inside the broker's read-only snapshot window).
+    - cron: "43 8 * * 0-3,6"
 permissions:
   contents: read
   id-token: write
