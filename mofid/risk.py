@@ -12,13 +12,14 @@ from .costs import EquityExecutionCosts
 
 @dataclass(frozen=True)
 class RiskLimits:
-    risk_per_trade_pct: float = 0.01
+    risk_per_trade_pct: float = 0.005
     max_daily_loss_pct: float = 0.015
     max_total_drawdown_pct: float = 0.20
-    max_single_position_pct: float = 0.52
-    max_gross_exposure_pct: float = 0.52
-    max_open_positions: int = 1
-    max_orders_per_day: int = 6
+    liquidity_reserve_pct: float = 0.15
+    max_single_position_pct: float = 0.35
+    max_gross_exposure_pct: float = 0.70
+    max_open_positions: int = 2
+    max_orders_per_day: int = 2
     min_online_buy_order_value_rial: int = 5_000_000
     execution_costs: EquityExecutionCosts = field(default_factory=EquityExecutionCosts)
     allow_live_orders: bool = False
@@ -81,6 +82,7 @@ def evaluate_buy(
         limits.max_daily_loss_pct,
         limits.max_single_position_pct,
         limits.max_gross_exposure_pct,
+        limits.liquidity_reserve_pct,
     )
     if not all(isfinite(float(value)) for value in numeric_values):
         return reject("NON_FINITE_INPUT")
@@ -99,6 +101,7 @@ def evaluate_buy(
         or not 0 < limits.max_total_drawdown_pct <= 0.50
         or not 0 < limits.max_single_position_pct <= 1.0
         or not 0 < limits.max_gross_exposure_pct <= 1.0
+        or not 0 <= limits.liquidity_reserve_pct < 1.0
         or limits.max_open_positions < 1
         or limits.max_orders_per_day < 1
         or limits.min_online_buy_order_value_rial < 0
@@ -137,15 +140,21 @@ def evaluate_buy(
     risk_budget = state.equity * limits.risk_per_trade_pct
     daily_loss_room = state.equity * limits.max_daily_loss_pct + state.daily_pnl
     risk_budget = min(risk_budget, max(0.0, daily_loss_room))
+    # Retain at least the configured share of total equity as immediately
+    # available liquidity; the reserve is shared across all entry paths.
+    spendable_cash = max(
+        0.0,
+        state.available_cash - state.equity * limits.liquidity_reserve_pct,
+    )
     position_budget = min(
         state.equity * limits.max_single_position_pct,
         max(0.0, state.equity * limits.max_gross_exposure_pct - state.gross_exposure),
-        state.available_cash,
+        spendable_cash,
     )
 
     qty_by_risk = floor(risk_budget / risk_per_share)
     qty_by_position = floor(position_budget / intent.entry_price)
-    qty_by_cash = floor(state.available_cash / effective_entry)
+    qty_by_cash = floor(spendable_cash / effective_entry)
     suggested = min(intent.quantity, qty_by_risk, qty_by_position, qty_by_cash)
     if suggested < 1:
         return reject("POSITION_SIZE_BELOW_ONE_SHARE")
@@ -153,8 +162,8 @@ def evaluate_buy(
     notional = suggested * intent.entry_price
     cash_required = suggested * effective_entry
     max_loss = suggested * risk_per_share
-    if cash_required > state.available_cash:
-        return reject("INSUFFICIENT_CASH")
+    if cash_required > spendable_cash:
+        return reject("INSUFFICIENT_SPENDABLE_CASH_AFTER_RESERVE")
     if notional < limits.min_online_buy_order_value_rial:
         return reject("BELOW_MINIMUM_ONLINE_ORDER_VALUE")
 

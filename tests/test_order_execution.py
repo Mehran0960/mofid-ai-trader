@@ -74,6 +74,21 @@ class OrderExecutionTests(unittest.TestCase):
             "DAILY_LOSS_CIRCUIT_BREAKER",
         )
 
+    def test_daily_order_cap_blocks_new_buys_but_not_risk_reducing_sells(self):
+        self.assertEqual(
+            evaluate_order(draft(), portfolio(orders_today=2), now=NOW).reason,
+            "MAX_ORDERS_PER_DAY",
+        )
+        sell = draft(
+            side="SELL", requested_quantity=100,
+            available_holding_quantity=100, price=100_000,
+            low_allowed_price=90_000, high_allowed_price=110_000,
+            stop_price=None,
+        )
+        result = evaluate_order(sell, portfolio(orders_today=2), now=NOW)
+        self.assertTrue(result.allowed)
+        self.assertEqual(result.reason, "SELL_EXIT_ALLOWED")
+
     def test_sell_is_allowed_to_reduce_risk_during_loss_limits(self):
         sell = draft(
             side="SELL",

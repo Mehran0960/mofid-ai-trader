@@ -41,8 +41,8 @@ class RiskGateTests(unittest.TestCase):
     def setUp(self):
         self.intent = BuyIntent("TEST", 10_000, 1_000, 996)
         self.state = AccountRiskState(
-            equity=10_000_000,
-            available_cash=10_000_000,
+            equity=20_000_000,
+            available_cash=20_000_000,
             daily_pnl=0,
             gross_exposure=0,
             open_positions=0,
@@ -57,7 +57,7 @@ class RiskGateTests(unittest.TestCase):
         self.assertTrue(result.risk_passed)
         self.assertFalse(result.live_approved)
         self.assertGreaterEqual(result.estimated_notional, 5_000_000)
-        self.assertLessEqual(result.estimated_max_loss, self.state.equity * 0.01)
+        self.assertLessEqual(result.estimated_max_loss, self.state.equity * 0.005)
         self.assertEqual(result.reason, "PAPER_ONLY_LIVE_LOCKED")
 
     def test_duplicate_order_is_blocked(self):
@@ -65,6 +65,22 @@ class RiskGateTests(unittest.TestCase):
         result = evaluate_buy(self.intent, state, entry_session_confirmed=True)
         self.assertFalse(result.risk_passed)
         self.assertEqual(result.reason, "DUPLICATE_ORDER_BLOCKED")
+
+    def test_daily_order_cap_is_two_and_blocks_new_entries(self):
+        state = AccountRiskState(**{**self.state.__dict__, "orders_today": 2})
+        result = evaluate_buy(self.intent, state, entry_session_confirmed=True)
+        self.assertFalse(result.risk_passed)
+        self.assertEqual(result.reason, "MAX_ORDERS_PER_DAY")
+
+    def test_fifteen_percent_equity_liquidity_reserve_is_preserved(self):
+        constrained = AccountRiskState(
+            equity=20_000_000, available_cash=3_000_000, daily_pnl=0,
+            gross_exposure=0, open_positions=0, orders_today=0,
+            peak_equity=20_000_000,
+        )
+        result = evaluate_buy(self.intent, constrained, entry_session_confirmed=True)
+        self.assertFalse(result.risk_passed)
+        self.assertEqual(result.reason, "POSITION_SIZE_BELOW_ONE_SHARE")
 
     def test_daily_loss_limit_is_blocked(self):
         state = AccountRiskState(

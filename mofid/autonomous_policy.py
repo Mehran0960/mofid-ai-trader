@@ -25,6 +25,8 @@ class AutonomousReleaseContext:
     kill_switch_active: bool
     idempotency_key: str
     already_submitted: bool = False
+    offline_cancel_adapter_verified: bool = False
+    preopen_revalidation_verified: bool = False
 
 
 @dataclass(frozen=True)
@@ -70,6 +72,11 @@ def evaluate_autonomous_release(
             reasons.append("VISIBLE_UI_ADAPTER_NOT_VERIFIED")
         if not context.reconciliation_verified:
             reasons.append("ORDER_RECONCILIATION_NOT_VERIFIED")
+        if context.channel == "offline":
+            if not context.offline_cancel_adapter_verified:
+                reasons.append("OFFLINE_CANCEL_ADAPTER_NOT_VERIFIED")
+            if not context.preopen_revalidation_verified:
+                reasons.append("PREOPEN_REVALIDATION_NOT_VERIFIED")
 
     # Paper mode is allowed for research only; it can never authorize a broker write.
     return AutonomousReleaseDecision(not reasons, tuple(reasons))
