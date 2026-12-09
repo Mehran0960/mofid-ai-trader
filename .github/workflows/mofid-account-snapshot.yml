@@ -50,7 +50,7 @@ jobs:
           manual = manual_readonly_preflight_enabled(event_name=event)
           allowed = manual or (event == "schedule" and in_account_snapshot_window(now))
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write("allowed=" + ("true" if allowed else "false") + "\\n")
+              output.write("allowed=" + ("true" if allowed else "false") + "\n")
           print("ACCOUNT_SNAPSHOT_WINDOW=" + ("OPEN" if in_account_snapshot_window(now) else "CLOSED"))
           print("MANUAL_READONLY_PREFLIGHT=" + ("ENABLED" if manual else "DISABLED"))
           print("LIVE_ORDER_WRITES=DISABLED")
