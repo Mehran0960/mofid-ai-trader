@@ -222,7 +222,7 @@ class LiveMarketIngestTests(unittest.TestCase):
         self.assertEqual(result["quotes"], [])
 
     def test_quote_selection_reports_one_primary_rejection_reason_per_row(self):
-        closed = market_row("100001", hEven=140000)
+        closed = market_row("100001", yVal=305, flow=1, lva="صندوق طلا", hEven=100000)
         unsupported = market_row("100002", yVal=999, flow=0)
         stale = market_row("100003", dEven=20261208)
         bad_price = market_row("100004", pdv=0)
