@@ -2,6 +2,12 @@ name: Mofid continuous Tehran session supervisor (read-only)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/mofid-session-supervisor.yml"
+      - "mofid/session_supervisor.py"
   schedule:
     # Authenticate before equity pre-open; keep one runner alive through the first session.
     - cron: "20 8 * * 0-3,6"
