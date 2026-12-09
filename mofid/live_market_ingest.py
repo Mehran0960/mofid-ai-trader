@@ -209,31 +209,61 @@ def select_fresh_open_quote_rows(
     grouped: dict[str, list[tuple[float, int, str, Mapping[str, object]]]] = {}
     seen_codes: set[str] = set()
     eligible_count = 0
+    diagnostics = {
+        "rows_received": len(market_rows),
+        "non_mapping_rows": 0,
+        "invalid_or_duplicate_codes": 0,
+        "stale_or_invalid_event_timestamps": 0,
+        "unsupported_asset_classes": 0,
+        "markets_closed_or_unknown_hours": 0,
+        "invalid_last_or_close_prices": 0,
+        "missing_turnover_or_volume_fields": 0,
+        "eligible_open_market_rows": 0,
+    }
     for row in market_rows:
         if not isinstance(row, Mapping):
+            diagnostics["non_mapping_rows"] += 1
             continue
         code = str(row.get("insCode") or row.get("ins_code") or "").strip()
         if not re.fullmatch(r"\d{5,24}", code) or code in seen_codes:
+            diagnostics["invalid_or_duplicate_codes"] += 1
             continue
+        seen_codes.add(code)
+
+        # Count exactly one primary rejection reason per input row. This makes
+        # empty ingests diagnosable without logging raw prices or identifiers.
         age = market_event_age_seconds(row, now)
+        if age is None or age < -60 or age > max_age_seconds:
+            diagnostics["stale_or_invalid_event_timestamps"] += 1
+            continue
+
+        raw_asset_class = _asset_class(row)
+        if raw_asset_class is None:
+            diagnostics["unsupported_asset_classes"] += 1
+            continue
+
         market_class = market_class_is_open(row, now)
+        if market_class is None:
+            diagnostics["markets_closed_or_unknown_hours"] += 1
+            continue
+
         last_price = _number(row, "pDrCotVal", "pdv", "pl")
         close_price = _number(row, "pClosing", "pc")
+        if last_price is None or last_price <= 0 or close_price is None or close_price <= 0:
+            diagnostics["invalid_last_or_close_prices"] += 1
+            continue
+
         traded_value = _number(row, "qTotCap", "qtc")
         traded_shares = _number(row, "qTotTran5J", "qtj")
-        if (
-            age is None or age < -60 or age > max_age_seconds
-            or market_class is None
-            or last_price is None or last_price <= 0
-            or close_price is None or close_price <= 0
-            or traded_value is None or traded_shares is None
-        ):
+        if traded_value is None or traded_shares is None:
+            diagnostics["missing_turnover_or_volume_fields"] += 1
             continue
+
         eligible_count += 1
+        diagnostics["eligible_open_market_rows"] += 1
         grouped.setdefault(market_class, []).append(
             (traded_value, age, code, row)
         )
-        seen_codes.add(code)
 
     selected: list[Mapping[str, object]] = []
     selected_by_class: dict[str, int] = {}
@@ -249,6 +279,7 @@ def select_fresh_open_quote_rows(
         "eligible_count": eligible_count,
         "selected_count": len(selected),
         "selected_by_class": selected_by_class,
+        "diagnostics": diagnostics,
     }
 
 
@@ -336,6 +367,7 @@ def build_live_quotes(
         "selected_count": len(selected_rows),
         "eligible_count": int(selection.get("eligible_count") or 0),
         "selected_by_class": selection.get("selected_by_class", {}),
+        "selection_diagnostics": selection.get("diagnostics", {}),
         "identities_fetched": identity_calls,
         "unmapped_count": unmapped,
         "invalid_quote_count": invalid_quotes,
@@ -409,11 +441,20 @@ def main() -> int:
     identities = fetch_cached_identities(feed_url)
     built = build_live_quotes(market_rows, identities, now)
 
+    market_watch_field_names = sorted({
+        str(key)
+        for row in market_rows[:10]
+        if isinstance(row, Mapping)
+        for key in row.keys()
+    })[:100]
+
     if not built["quotes"]:
         print(json.dumps({
             "result": "NO_FRESH_MAPPED_QUOTES",
             "market_watch_rows": snapshot.get("row_count", 0),
             "selected_rows": built["selected_count"],
+            "selection_diagnostics": built["selection_diagnostics"],
+            "market_watch_field_names": market_watch_field_names,
             "identities_fetched": built["identities_fetched"],
             "unmapped_rows": built["unmapped_count"],
             "invalid_rows": built["invalid_quote_count"],
@@ -439,6 +480,7 @@ def main() -> int:
         "invalid_rows": built["invalid_quote_count"],
         "quotes_sent": len(built["quotes"]),
         "quotes_stored": result.get("stored_quotes"),
+        "selection_diagnostics": built["selection_diagnostics"],
         "live_orders_enabled": False,
     }))
     return 0
