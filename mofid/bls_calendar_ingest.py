@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 
 DEFAULT_FEED_URL = "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
 OIDC_AUDIENCE = "mofid-broker-market-feed"
-BLS_HOSTS = ("https://blsmon1.bls.gov", "https://www.bls.gov")
+BLS_HOSTS = ("https://blsmon1.bls.gov",)
 EASTERN = ZoneInfo("America/New_York")
 UTC = timezone.utc
 MAX_EVENTS = 100
@@ -245,7 +245,6 @@ def fetch_monthly_bls_calendar(
     current = now or datetime.now(UTC)
     candidates = [
         monthly_schedule_url(current, "blsmon1.bls.gov"),
-        monthly_schedule_url(current, "www.bls.gov"),
     ]
     errors: list[str] = []
     for url in candidates:
