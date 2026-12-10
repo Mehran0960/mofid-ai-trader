@@ -654,8 +654,14 @@ export function buildHistoricalEventStudy({
     let symbolCount = 0;
     for (const [symbol,bars] of barsBySymbol) {
       let baseIndex = -1;
+      // Yahoo daily timestamps mark the start of the daily interval (midnight
+      // in the instrument's timezone), not the time its close became known.
+      // Treat the close as available only after a full 24-hour bar interval;
+      // this deliberately lags markets that close earlier and prevents same-day
+      // close data from leaking into an intraday event study.
       for (let i=0;i<bars.length;i++) {
-        if (bars[i].time > eventAtMs) break;
+        const closeAvailableAtMs=bars[i].time+86400000;
+        if (closeAvailableAtMs > eventAtMs) break;
         baseIndex=i;
       }
       if (baseIndex < 0) continue;
