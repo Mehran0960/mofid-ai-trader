@@ -1,0 +1,233 @@
+"""Read-only adapter for the shared cross-asset intelligence hub.
+
+The adapter exposes verified news, market regime, calendar and descriptive
+event-study context to Mofid research reports. It never emits trade instructions
+and deliberately treats AI event interpretation as optional.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+from typing import Callable
+from urllib.parse import urlparse
+
+DEFAULT_BASE_URL = "https://mofid-cross-asset-watch.m-hoseyni-6966.workers.dev"
+MAX_CONTEXT_AGE_MS = 30 * 60_000
+MAX_FUTURE_SKEW_MS = 5 * 60_000
+
+
+def _text(value: object, limit: int = 240) -> str:
+    return value.strip()[:limit] if isinstance(value, str) else ""
+
+
+def _epoch(value: object) -> int | None:
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if number > 0 else None
+
+
+def _safe_http_url(value: object) -> str:
+    text = _text(value, 600)
+    parsed = urlparse(text)
+    return text if parsed.scheme in {"http", "https"} and parsed.netloc else ""
+
+
+def unavailable_shared_macro_context(reason: str) -> dict:
+    return {
+        "status": "UNAVAILABLE",
+        "reason": _text(reason, 120) or "shared_context_unavailable",
+        "captured_at": None,
+        "age_ms": None,
+        "global_regime": "UNCONFIRMED",
+        "analysis_status": "UNAVAILABLE",
+        "analysis_available": False,
+        "source_health": {"fresh_primary": 0, "fresh_aggregated": 0, "successful": 0},
+        "recent_headlines": [],
+        "upcoming_events": [],
+        "events": [],
+        "historical_event_study": None,
+        "research_only": True,
+        "affects_trade_direction": False,
+        "order_authorized": False,
+        "live_trading_enabled": False,
+    }
+
+
+def normalize_shared_macro_context(payload: object, *, now_ms: int | None = None) -> dict:
+    """Validate the shared Worker payload and return a compact safe annotation."""
+    now = int(now_ms if now_ms is not None else time.time() * 1000)
+    if now <= 0 or not isinstance(payload, dict):
+        return unavailable_shared_macro_context("invalid_clock_or_payload")
+    if payload.get("schema_version") != 1 or payload.get("service") != "mofid-cross-asset-watch":
+        return unavailable_shared_macro_context("shared_context_schema_rejected")
+
+    authority = payload.get("decision_authority")
+    if not isinstance(authority, dict) or not (
+        authority.get("buy_sell_instruction") is None
+        and authority.get("order_authorized") is False
+        and authority.get("live_orders_enabled") is False
+        and authority.get("probability") is None
+    ):
+        return unavailable_shared_macro_context("shared_context_authority_rejected")
+
+    captured = _epoch(payload.get("as_of_ms"))
+    if captured is None:
+        return unavailable_shared_macro_context("shared_context_timestamp_missing")
+    raw_age = now - captured
+    if raw_age < -MAX_FUTURE_SKEW_MS:
+        return unavailable_shared_macro_context("shared_context_timestamp_in_future")
+    age = max(0, raw_age)
+
+    freshness = payload.get("freshness")
+    freshness = freshness if isinstance(freshness, dict) else {}
+    checks = freshness.get("quality_checks")
+    checks = checks if isinstance(checks, dict) else {}
+    # AI interpretation is intentionally supplemental. Primary news, live
+    # quotes, calendar and independent source health are the core evidence.
+    core_keys = ("monitor", "quotes", "news", "calendar", "primary_sources")
+    core_fresh = all(checks.get(key) is True for key in core_keys)
+    ready = (
+        payload.get("status") == "RESEARCH_CONTEXT_READY"
+        and age <= MAX_CONTEXT_AGE_MS
+        and core_fresh
+    )
+    market = payload.get("market_regime")
+    market = market if isinstance(market, dict) else {}
+    event_analysis = payload.get("event_analysis")
+    event_analysis = event_analysis if isinstance(event_analysis, dict) else None
+    ai_status = _text(freshness.get("ai_analysis_status"), 40) or (
+        "OK" if checks.get("ai") is True and event_analysis is not None else "NOT_AVAILABLE"
+    )
+    ai_available = checks.get("ai") is True and event_analysis is not None
+
+    headlines = []
+    for row in (payload.get("recent_headlines") or [])[:8]:
+        if not isinstance(row, dict):
+            continue
+        url = _safe_http_url(row.get("url"))
+        title = _text(row.get("title"), 220)
+        if title and url:
+            headlines.append({
+                "title": title,
+                "source": _text(row.get("source"), 100),
+                "url": url,
+                "published_at_ms": _epoch(row.get("published_at_ms")),
+                "captured_at_ms": _epoch(row.get("captured_at_ms")),
+            })
+
+    calendar = payload.get("calendar")
+    calendar = calendar if isinstance(calendar, dict) else {}
+    upcoming = []
+    for event in (calendar.get("upcoming_events") or [])[:8]:
+        if not isinstance(event, dict):
+            continue
+        name = _text(event.get("event_name"), 160)
+        date = _text(event.get("scheduled_date"), 20)
+        if name and date:
+            upcoming.append({
+                "name": name,
+                "category": _text(event.get("event_category"), 40) or "OTHER",
+                "country": _text(event.get("country_code"), 8),
+                "scheduled_date": date,
+                "scheduled_at_ms": _epoch(event.get("scheduled_at_ms")),
+                "time_zone": _text(event.get("time_zone"), 60),
+                "time_precision": _text(event.get("time_precision"), 20) or "DATE_ONLY",
+            })
+
+    events = []
+    if ai_available:
+        for event in (event_analysis.get("events") or [])[:4]:
+            if isinstance(event, dict):
+                title = _text(event.get("headline"), 220)
+                if title:
+                    events.append({
+                        "headline": title,
+                        "category": _text(event.get("category"), 40),
+                        "horizon": _text(event.get("horizon"), 30),
+                        "evidence_status": _text(event.get("evidence_status"), 50) or "UNCONFIRMED",
+                        "impact_status": _text(event.get("impact_status"), 70) or "HYPOTHESIS_ONLY_NOT_MARKET_CONFIRMED",
+                    })
+
+    source_summary = payload.get("freshness") or {}
+    study = payload.get("historical_event_study")
+    study_summary = None
+    if isinstance(study, dict):
+        study_summary = {
+            "status": _text(study.get("status"), 40) or "INSUFFICIENT_SAMPLE",
+            "generated_at_ms": _epoch(study.get("generated_at_ms")),
+            "age_ms": _epoch(study.get("age_ms")),
+            "lookback_days": max(0, int(study.get("lookback_days") or 0)),
+            "eligible_event_count": max(0, int(study.get("eligible_event_count") or 0)),
+            "independently_corroborated_event_count": max(0, int(study.get("independently_corroborated_event_count") or 0)),
+            "market_observation_count": max(0, int(study.get("market_observation_count") or 0)),
+            "minimum_sample_size": max(2, int(study.get("minimum_sample_size") or 20)),
+            "forecast_authorized": False,
+            "trade_authority": False,
+        }
+
+    return {
+        "status": "RESEARCH_CONTEXT_READY" if ready else "DEGRADED",
+        "reason": None if ready else (
+            "context_stale" if age > MAX_CONTEXT_AGE_MS else
+            "central_core_quality_checks_not_fresh" if not core_fresh else
+            "central_context_degraded"
+        ),
+        "captured_at": _text(payload.get("as_of"), 40),
+        "age_ms": age,
+        "global_regime": _text(market.get("direction"), 24) if ready else "UNCONFIRMED",
+        "market_regime_status": _text(market.get("status"), 40),
+        "summary_fa": _text(event_analysis.get("summary_fa"), 700) if ai_available else "",
+        "analysis_status": ai_status,
+        "analysis_available": ai_available,
+        "core_quality_checks": {key: checks.get(key) is True for key in core_keys},
+        "source_health": {
+            "fresh_primary": max(0, int(source_summary.get("fresh_primary_source_count") or 0)),
+            "fresh_aggregated": max(0, int(source_summary.get("fresh_aggregated_source_count") or 0)),
+            "successful": max(0, int(source_summary.get("successful_source_count") or 0)),
+        },
+        "recent_headlines": headlines,
+        "upcoming_events": upcoming,
+        "events": events,
+        "historical_event_study": study_summary,
+        "research_only": True,
+        "affects_trade_direction": False,
+        "order_authorized": False,
+        "live_trading_enabled": False,
+    }
+
+
+def fetch_shared_macro_context(
+    *,
+    base_url: str | None = None,
+    timeout: float = 5.0,
+    now_ms: int | None = None,
+    opener: Callable = urlopen,
+) -> dict:
+    """Fetch the shared read-only endpoint. Failures never stop the Mofid scan."""
+    base = (base_url or os.environ.get("MOFID_SHARED_MACRO_CONTEXT_URL") or DEFAULT_BASE_URL).rstrip("/")
+    request = Request(
+        base + "/trading-context",
+        headers={"Accept": "application/json", "User-Agent": "MofidSharedMacroAdapter/1.0"},
+        method="GET",
+    )
+    try:
+        with opener(request, timeout=timeout) as response:
+            status = getattr(response, "status", 200)
+            body = response.read(1_500_000)
+        if status != 200:
+            return unavailable_shared_macro_context("shared_context_http_" + str(status))
+        payload = json.loads(body.decode("utf-8-sig"))
+    except HTTPError as exc:
+        return unavailable_shared_macro_context("shared_context_http_" + str(exc.code))
+    except (URLError, TimeoutError, OSError):
+        return unavailable_shared_macro_context("shared_context_network_error")
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return unavailable_shared_macro_context("shared_context_invalid_json")
+    except Exception:
+        return unavailable_shared_macro_context("shared_context_fetch_failed")
+    return normalize_shared_macro_context(payload, now_ms=now_ms)
