@@ -30,6 +30,7 @@ from .regime import MarketRegime, classify_market_context
 from .strategy import STRATEGY_NAMES, Signal, atr, analyze_long_entry
 from .opportunity_policy import select_top_opportunities
 from .historical_research import select_liquid_universe
+from .shared_macro_context import fetch_shared_macro_context
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 MAX_UNIVERSE = 50
@@ -526,6 +527,10 @@ def main() -> int:
             type(exc).__name__,
         )
 
+    # Shared news/global-market intelligence is an independent, fail-soft
+    # research annotation. It never replaces Mofid-local breadth, prices or risk.
+    shared_macro = fetch_shared_macro_context()
+
     if health.get("service") != "mofid-equity-shadow" or health.get("live_orders_enabled") is not False:
         return _write_failure_report(
             generated_at,
@@ -779,6 +784,25 @@ def main() -> int:
         "- Order status: **NO BROKER ORDER SUBMITTED**",
         "",
     ]
+    markdown.extend([
+        "## Shared global market intelligence (research only)",
+        f"- Shared context: **{shared_macro['status']}** ({shared_macro.get('reason') or 'core evidence fresh'})",
+        f"- Global regime: **{shared_macro['global_regime']}**",
+        f"- Shared-source health: **{shared_macro['source_health']['fresh_primary']} primary / {shared_macro['source_health']['fresh_aggregated']} aggregated / {shared_macro['source_health']['successful']} successful**",
+        f"- AI event interpretation: **{shared_macro['analysis_status']}** (available: {shared_macro['analysis_available']})",
+        f"- Historical event study: **{(shared_macro.get('historical_event_study') or {}).get('status', 'UNAVAILABLE')}**; descriptive only, not a forecast",
+        "- This context is not used as a standalone BUY/SELL signal and cannot override Mofid-local market, account or risk gates.",
+        "",
+    ])
+    if shared_macro.get("summary_fa"):
+        markdown.append("**Shared event summary:** " + shared_macro["summary_fa"])
+    for headline in shared_macro.get("recent_headlines", [])[:5]:
+        source = headline.get("source") or "Source unavailable"
+        markdown.append(f"- Headline: {headline['title']} — {source} ({headline['url']})")
+    for event in shared_macro.get("upcoming_events", [])[:5]:
+        markdown.append(f"- Calendar: {event['scheduled_date']} — {event['name']} [{event['country'] or 'N/A'}]")
+    markdown.append("")
+
     markdown.append("## Strategy filter diagnostics")
     for strategy_name, metrics in strategy_diagnostics.items():
         if metrics["blocked_by_regime"]:
@@ -904,6 +928,7 @@ def main() -> int:
         "virtual_capital_rial": starting_cash,
         "status": status,
         "paper_state_source": state_source,
+        "shared_macro_context": shared_macro,
         "paper_portfolio": portfolio,
         "paper_events": paper_events,
         "live_orders_enabled": False,
@@ -928,6 +953,7 @@ def main() -> int:
     print(f"PAPER_EQUITY_RIAL={portfolio['equity_rial'] if portfolio else 'NOT_AVAILABLE'}")
     print(f"PAPER_OPEN_POSITIONS={portfolio['open_positions'] if portfolio else 'NOT_AVAILABLE'}")
     print(f"MARKET_REGIME={regime_label}")
+    print(f"SHARED_MACRO_CONTEXT_STATUS={shared_macro['status']}")
     print("PRIVATE_ACCOUNT_DATA_USED=false")
     print("LIVE_ORDERS_ENABLED=false")
     return 0
