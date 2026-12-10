@@ -31,6 +31,14 @@ def _epoch(value: object) -> int | None:
     return number if number > 0 else None
 
 
+def _count(value: object, minimum: int = 0) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return minimum
+    return max(minimum, number)
+
+
 def _safe_http_url(value: object) -> str:
     text = _text(value, 600)
     parsed = urlparse(text)
@@ -161,11 +169,11 @@ def normalize_shared_macro_context(payload: object, *, now_ms: int | None = None
             "status": _text(study.get("status"), 40) or "INSUFFICIENT_SAMPLE",
             "generated_at_ms": _epoch(study.get("generated_at_ms")),
             "age_ms": _epoch(study.get("age_ms")),
-            "lookback_days": max(0, int(study.get("lookback_days") or 0)),
-            "eligible_event_count": max(0, int(study.get("eligible_event_count") or 0)),
-            "independently_corroborated_event_count": max(0, int(study.get("independently_corroborated_event_count") or 0)),
-            "market_observation_count": max(0, int(study.get("market_observation_count") or 0)),
-            "minimum_sample_size": max(2, int(study.get("minimum_sample_size") or 20)),
+            "lookback_days": _count(study.get("lookback_days")),
+            "eligible_event_count": _count(study.get("eligible_event_count")),
+            "independently_corroborated_event_count": _count(study.get("independently_corroborated_event_count")),
+            "market_observation_count": _count(study.get("market_observation_count")),
+            "minimum_sample_size": _count(study.get("minimum_sample_size"), 2) or 20,
             "forecast_authorized": False,
             "trade_authority": False,
         }
@@ -179,16 +187,16 @@ def normalize_shared_macro_context(payload: object, *, now_ms: int | None = None
         ),
         "captured_at": _text(payload.get("as_of"), 40),
         "age_ms": age,
-        "global_regime": _text(market.get("direction"), 24) if ready else "UNCONFIRMED",
+        "global_regime": (_text(market.get("direction"), 24) or "UNCONFIRMED") if ready else "UNCONFIRMED",
         "market_regime_status": _text(market.get("status"), 40),
         "summary_fa": _text(event_analysis.get("summary_fa"), 700) if ai_available else "",
         "analysis_status": ai_status,
         "analysis_available": ai_available,
         "core_quality_checks": {key: checks.get(key) is True for key in core_keys},
         "source_health": {
-            "fresh_primary": max(0, int(source_summary.get("fresh_primary_source_count") or 0)),
-            "fresh_aggregated": max(0, int(source_summary.get("fresh_aggregated_source_count") or 0)),
-            "successful": max(0, int(source_summary.get("successful_source_count") or 0)),
+            "fresh_primary": _count(source_summary.get("fresh_primary_source_count")),
+            "fresh_aggregated": _count(source_summary.get("fresh_aggregated_source_count")),
+            "successful": _count(source_summary.get("successful_source_count")),
         },
         "recent_headlines": headlines,
         "upcoming_events": upcoming,
@@ -230,4 +238,7 @@ def fetch_shared_macro_context(
         return unavailable_shared_macro_context("shared_context_invalid_json")
     except Exception:
         return unavailable_shared_macro_context("shared_context_fetch_failed")
-    return normalize_shared_macro_context(payload, now_ms=now_ms)
+    try:
+        return normalize_shared_macro_context(payload, now_ms=now_ms)
+    except Exception:
+        return unavailable_shared_macro_context("shared_context_normalization_failed")
