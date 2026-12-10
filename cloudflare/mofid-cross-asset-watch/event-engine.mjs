@@ -540,7 +540,7 @@ const CONTEXT_MAX_AGE = Object.freeze({
 });
 
 function validEpoch(value) {
-  const number = typeof value === "string" && !/^\\d+$/.test(value)
+  const number = typeof value === "string" && !/^\d+$/.test(value)
     ? Date.parse(value) : Number(value);
   return Number.isSafeInteger(number) && number > 0 ? number : null;
 }
