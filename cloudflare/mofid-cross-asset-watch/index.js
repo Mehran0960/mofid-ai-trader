@@ -100,6 +100,95 @@ async function readSnapshot(env){
  }catch{return null;}
 }
 
+async function callArzbinTool(name,args,id){
+ const response=await fetch(ARZBIN_MCP_URL,{
+  method:"POST",
+  headers:{"content-type":"application/json","accept":"application/json, text/event-stream"},
+  body:JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params:{name,arguments:args}}),
+  signal:AbortSignal.timeout(9000)
+ });
+ if(!response.ok)throw Error("ARZBIN_HTTP_"+response.status);
+ const raw=await response.text();
+ const dataLine=raw.split(/\r?\n/).filter(line=>line.startsWith("data:")).pop();
+ if(!dataLine)throw Error("ARZBIN_MCP_EMPTY_RESPONSE");
+ let envelope;
+ try{envelope=JSON.parse(dataLine.slice(5).trim());}catch{throw Error("ARZBIN_MCP_INVALID_JSON");}
+ if(envelope.error||!envelope.result)throw Error("ARZBIN_MCP_TOOL_FAILED");
+ const result=envelope.result;
+ if(result.structuredContent&&typeof result.structuredContent==="object")return result.structuredContent;
+ const block=Array.isArray(result.content)?result.content.find(x=>x?.type==="text")?.text:null;
+ if(typeof block==="string"){try{return JSON.parse(block);}catch{throw Error("ARZBIN_MCP_INVALID_TOOL_DATA");}}
+ throw Error("ARZBIN_MCP_MISSING_TOOL_DATA");
+}
+
+function arzbinTimestamp(value,now){
+ const parsed=Date.parse(String(value||""));
+ return Number.isFinite(parsed)&&parsed>0&&parsed<=now+5*60_000&&now-parsed<=ARZBIN_MAX_STALE_MS?parsed:null;
+}
+function arzbinPrice(value){
+ const parsed=Number(value);
+ return Number.isFinite(parsed)&&parsed>0?parsed:null;
+}
+function normalizeArzbinFiat(raw,now){
+ const timestamp=arzbinTimestamp(raw?.generatedAtUtc,now);
+ if(!timestamp)return [];
+ return (Array.isArray(raw?.data)?raw.data:[]).slice(0,8).map(row=>{
+  const code=String(row?.code||"").trim().toUpperCase();
+  const buy=arzbinPrice(row?.buy),sell=arzbinPrice(row?.sell),url=String(row?.canonicalUrl||"");
+  if(!["USD","EUR","AED","GBP","TRY"].includes(code)||(!buy&&!sell)||!url.startsWith("https://www.arzbin.com/"))return null;
+  return {code,name:String(row?.name||"").slice(0,100),buy_toman:buy,sell_toman:sell,change:String(row?.change||"").slice(0,20),canonical_url:url.slice(0,500)};
+ }).filter(Boolean);
+}
+function normalizeArzbinGold(raw){
+ return (Array.isArray(raw?.data)?raw.data:[]).slice(0,8).map(row=>{
+  const code=String(row?.code||"").trim().toUpperCase();
+  const buy=arzbinPrice(row?.buy),sell=arzbinPrice(row?.sell),url=String(row?.canonicalUrl||"");
+  if(!["EMAMI","AZADI","GOLD_GRAM","NIM","ROB"].includes(code)||(!buy&&!sell)||!url.startsWith("https://www.arzbin.com/"))return null;
+  return {code,name:String(row?.name||"").slice(0,100),category:String(row?.category||"").slice(0,20),buy_toman:buy,sell_toman:sell,change:String(row?.change||"").slice(0,20),canonical_url:url.slice(0,500)};
+ }).filter(Boolean);
+}
+function normalizeArzbinCrypto(raw,now){
+ return (Array.isArray(raw?.data)?raw.data:[]).slice(0,8).map(row=>{
+  const code=String(row?.code||"").trim().toUpperCase();
+  const toman=arzbinPrice(row?.tomanPrice),usd=arzbinPrice(row?.usdPrice),url=String(row?.canonicalUrl||"");
+  const updated=arzbinTimestamp(row?.updatedAt,now);
+  if(!["USDT","BTC","ETH","SOL","XRP","DOGE"].includes(code)||(!toman&&!usd)||!updated||row?.isStale===true||!url.startsWith("https://www.arzbin.com/"))return null;
+  return {code,name:String(row?.name||"").slice(0,80),toman_price:toman,usd_price:usd,
+   change_24h_pct:Number.isFinite(Number(row?.change24h))?Number(row.change24h):null,
+   change_7d_pct:Number.isFinite(Number(row?.change7d))?Number(row.change7d):null,
+   is_stale:false,updated_at:new Date(updated).toISOString(),canonical_url:url.slice(0,500)};
+ }).filter(Boolean);
+}
+
+async function fetchArzbinLocalContext(now,previous){
+ const previousAt=Number(previous?.captured_at_ms||0);
+ if(previousAt>0&&now-previousAt<ARZBIN_REFRESH_MS&&["READY","PARTIAL"].includes(previous?.status)){
+  return {...previous,age_ms:Math.max(0,now-previousAt),cached:true};
+ }
+ const specs=[
+  ["fiat","get_latest_fiat_rates",{codes:["USD","EUR","AED"]},now+1],
+  ["gold","get_latest_gold_rates",{types:["EMAMI","AZADI","GOLD_GRAM"]},now+2],
+  ["crypto","get_latest_crypto_rates",{symbols:["USDT","BTC","ETH"]},now+3]
+ ];
+ const results=await Promise.all(specs.map(async ([key,name,args,id])=>{
+  try{return {key,data:await callArzbinTool(name,args,id),ok:true};}catch{return {key,data:null,ok:false};}
+ }));
+ const keyed=Object.fromEntries(results.map(row=>[row.key,row]));
+ const fiat=keyed.fiat?.ok?normalizeArzbinFiat(keyed.fiat.data,now):[];
+ const gold=keyed.gold?.ok?normalizeArzbinGold(keyed.gold.data):[];
+ const crypto=keyed.crypto?.ok?normalizeArzbinCrypto(keyed.crypto.data,now):[];
+ const any=fiat.length+gold.length+crypto.length>0;
+ const complete=fiat.some(row=>row.code==="USD")&&gold.length>0&&crypto.some(row=>row.code==="USDT");
+ if(any)return {provider:"Arzbin",status:complete?"READY":"PARTIAL",captured_at_ms:now,age_ms:0,fetched_at_ms:now,fiat,gold,crypto,
+  indicative_only:true,affects_trade_direction:false,order_authorized:false,live_orders_enabled:false,
+  failed_categories:results.filter(row=>!row.ok).map(row=>row.key)};
+ if(previousAt>0&&now-previousAt<=ARZBIN_MAX_STALE_MS)return {...previous,status:"STALE",age_ms:Math.max(0,now-previousAt),
+  last_error:"ARZBIN_REFRESH_FAILED",affects_trade_direction:false,order_authorized:false,live_orders_enabled:false};
+ return {provider:"Arzbin",status:"UNAVAILABLE",captured_at_ms:now,age_ms:null,fetched_at_ms:now,fiat:[],gold:[],crypto:[],
+  indicative_only:true,affects_trade_direction:false,order_authorized:false,live_orders_enabled:false,
+  failed_categories:results.filter(row=>!row.ok).map(row=>row.key)};
+}
+
 function mergeHeadlines(current=[],previous=[],ts=Date.now()){
  const byUrl=new Map();
  for(const row of [...previous,...current]){
