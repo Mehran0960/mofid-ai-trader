@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { classifyMacroEvent, parseFeedXml, parseBlsIcsEvents, parseFomcCalendarHtml, parseFedBoardCalendarHtml, parseBeaScheduleHtml, parseGdeltArticles, validateAIEventAssessments, computeReleaseSurprise, toGlobalMacroNewsDbRecord, decodeAIAnalysisOutput, normalizeAIAnalysis } from "../cloudflare/mofid-cross-asset-watch/event-engine.mjs";
+import { classifyMacroEvent, parseFeedXml, parseBlsIcsEvents, parseFomcCalendarHtml, parseFedBoardCalendarHtml, parseBeaScheduleHtml, parseGdeltArticles, validateAIEventAssessments, computeReleaseSurprise, toGlobalMacroNewsDbRecord, decodeAIAnalysisOutput, normalizeAIAnalysis, buildTradingContextSnapshot } from "../cloudflare/mofid-cross-asset-watch/event-engine.mjs";
 const now = Date.parse("2026-12-08T18:00:00Z");
 { const rss = '<rss><channel><item><title>Fed announces policy decision</title><link>https://www.federalreserve.gov/newsevents/test.htm</link><pubDate>Tue, 08 Dec 2026 17:00:00 GMT</pubDate><description><![CDATA[Policy statement]]></description></item></channel></rss>'; const rows = parseFeedXml(rss,{id:"fed_monetary",publisher:"Federal Reserve",tier:"PRIMARY",category:"MONETARY_POLICY"},now); assert.equal(rows.length,1); assert.equal(rows[0].snippet,"Policy statement"); assert.equal(rows[0].source,"Federal Reserve"); assert.equal(classifyMacroEvent("OPEC oil supply decision"),"ENERGY"); }
 { const atom = '<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Oil supply disruption</title><link href="https://eia.gov/test" rel="alternate"/><updated>2026-12-08T17:30:00Z</updated><summary>Energy supply update</summary></entry></feed>'; const rows = parseFeedXml(atom,{id:"eia_today",publisher:"EIA",tier:"PRIMARY"},now); assert.equal(rows.length,1); assert.equal(rows[0].url,"https://eia.gov/test"); }
@@ -174,3 +174,69 @@ const now = Date.parse("2026-12-08T18:00:00Z");
 }
 
 console.log("event-engine tests: 14 groups passed");
+{
+  const now = Date.parse("2026-12-10T03:15:00.000Z");
+  const context = buildTradingContextSnapshot({
+    asOfMs: now,
+    latestRun: {started_at_ms:now-60_000,status:"OK"},
+    quoteSnapshot: {captured_at_ms:now-60_000,quote_count:15,fresh_quote_count:12,closed_quote_count:3},
+    latestNews: {
+      captured_at_ms:now-60_000,article_count:775,recent_count:24,
+      rows:[{feed_id:"fed_monetary",title:"Fed statement",source:"Federal Reserve",
+        url:"https://www.federalreserve.gov/example",published_at_ms:now-120_000,captured_at_ms:now-60_000}]
+    },
+    latestAiAnalysis: {
+      analyzed_at_ms:now-30_000,status:"OK",
+      analysis_json:JSON.stringify({
+        as_of:new Date(now-30_000).toISOString(),
+        evidence_scope:"HEADLINES_SNIPPETS_AND_MARKET_QUOTES",
+        summary_fa:"تحلیل محدود و مشروط.",
+        events:[{category:"MONETARY_POLICY",horizon:"DAYS",headline:"Fed statement",
+          evidence_status:"OFFICIAL_PRIMARY_SOURCE",impacts:{gold:"UNCERTAIN",crypto:"BULLISH"},
+          conditional_impacts:{gold:"BEARISH",crypto:"BULLISH"},
+          impact_status:"HYPOTHESIS_ONLY_NOT_MARKET_CONFIRMED",probability:null}],
+        risks_fa:["نیاز به تأیید بازار"],
+        missing_evidence_fa:["داده مستقل بیشتر لازم است"],
+        calibration_status:"NOT_CALIBRATED",
+        action:"NO_AUTOMATED_TRADE"
+      })
+    },
+    calendarSync:{last_success_ms:now-5*60_000,last_event_count:18,error_code:null},
+    upcomingCalendar:[{event_id:"bls:1",source_id:"bls_calendar",event_name:"CPI",
+      event_category:"INFLATION",country_code:"US",scheduled_date:"2026-12-10",
+      scheduled_at_ms:now+60*60_000,time_zone:"America/New_York",time_precision:"MINUTE",
+      status:"SCHEDULED",captured_at_ms:now-5*60_000}],
+    priceAnalysis:{status:"RESEARCH_CONTEXT_ONLY",globalRegime:"MIXED",score:0,assets:{}}
+  });
+  assert.equal(context.status,"RESEARCH_CONTEXT_READY");
+  assert.equal(context.market_regime.direction,"MIXED");
+  assert.equal(context.event_analysis.events.length,1);
+  assert.equal(context.event_analysis.events[0].impacts.gold,"UNCERTAIN");
+  assert.equal(context.event_analysis.calibration_status,"NOT_CALIBRATED");
+  assert.equal(context.calendar.upcoming_events.length,1);
+  assert.equal(context.decision_authority.buy_sell_instruction,null);
+  assert.equal(context.decision_authority.order_authorized,false);
+  assert.equal(context.decision_authority.live_orders_enabled,false);
+}
+{
+  const now=Date.parse("2026-12-10T03:15:00.000Z");
+  const context=buildTradingContextSnapshot({
+    asOfMs:now,
+    latestRun:{started_at_ms:now-60*60_000,status:"OK"},
+    quoteSnapshot:{captured_at_ms:now-60*60_000,quote_count:4,fresh_quote_count:1,closed_quote_count:3},
+    latestNews:{captured_at_ms:now-60*60_000,article_count:4,recent_count:0,rows:[]},
+    latestAiAnalysis:{analyzed_at_ms:now-2*60*60_000,status:"INVALID_OUTPUT",analysis_json:null},
+    calendarSync:{last_success_ms:now-24*60*60_000,last_event_count:0,error_code:"SOURCE_TIMEOUT"},
+    upcomingCalendar:[],
+    priceAnalysis:{status:"UNCONFIRMED",globalRegime:"UNCONFIRMED",assets:{}}
+  });
+  assert.equal(context.status,"DEGRADED");
+  assert.equal(context.event_analysis,null);
+  assert.equal(context.freshness.quality_checks.monitor,false);
+  assert.equal(context.freshness.quality_checks.quotes,false);
+  assert.equal(context.freshness.quality_checks.news,false);
+  assert.equal(context.freshness.quality_checks.ai,false);
+  assert.equal(context.decision_authority.action_gate,"BLOCKED_STALE_OR_INCOMPLETE_CENTRAL_CONTEXT");
+  assert.equal(context.decision_authority.order_authorized,false);
+}
+console.log("shared trading context tests: 2 groups passed");
