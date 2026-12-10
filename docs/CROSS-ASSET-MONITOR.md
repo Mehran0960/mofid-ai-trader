@@ -72,3 +72,17 @@ Before any Mofid order can be considered, the system still needs:
 5. A separately enabled, tested Mofid UI order route. The current dry-run gateway remains explicitly locked to `DRY_RUN`.
 
 The global monitor must never infer a Tehran ETF order directly from a headline or a stale global quote.
+
+
+## Shared downstream research contract
+
+The same hub now exposes `GET /trading-context` for both the Mofid and Tabdeal decision engines. It combines the latest monitored global prices, 20-day research regime, source-grounded news assessments, official macro calendar, and explicit freshness/coverage diagnostics into one versioned JSON response.
+
+- `status=RESEARCH_CONTEXT_READY` means the central observations pass their freshness and coverage checks for research use only. `DEGRADED` means one or more required inputs are stale, missing, or failed.
+- AI event impacts remain hypotheses. Only validated source-grounded event assessments are included; corroboration does not turn them into market confirmation.
+- Probabilities remain null and calibration remains `NOT_CALIBRATED`.
+- The endpoint always returns `buy_sell_instruction=null`, `order_authorized=false`, and `live_orders_enabled=false`. It is a shared information feed, not an order gateway.
+- Each downstream engine must map the relevant macro drivers to its own instruments, and independently verify asset-specific price/volume/flow, liquidity, fees/funding, portfolio exposure, and execution gates. A global risk-on/risk-off label or one news headline must never create a trade.
+- The hub continues to use its existing 15-minute Cron. Downstream readers reuse the current Mofid/Tabdeal collection cycles; no new Cron is required.
+
+The Mofid scanner may attach this context to its paper watch report without changing candidate scores until a separately validated out-of-sample study proves incremental value. The Tabdeal FAPI monitor may attach the same context beside crypto trade-flow observations; it cannot use news context as a standalone long/short trigger.
