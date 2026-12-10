@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
-import { classifyMacroEvent, parseFeedXml, parseBlsIcsEvents, parseFomcCalendarHtml, parseFedBoardCalendarHtml, parseBeaScheduleHtml, parseGdeltArticles, validateAIEventAssessments, computeReleaseSurprise, toGlobalMacroNewsDbRecord, decodeAIAnalysisOutput, normalizeAIAnalysis, buildTradingContextSnapshot } from "../cloudflare/mofid-cross-asset-watch/event-engine.mjs";
+import { classifyMacroEvent, isRelevantMacroArticle, parseFeedXml, parseBlsIcsEvents, parseFomcCalendarHtml, parseFedBoardCalendarHtml, parseBeaScheduleHtml, parseGdeltArticles, validateAIEventAssessments, computeReleaseSurprise, toGlobalMacroNewsDbRecord, decodeAIAnalysisOutput, normalizeAIAnalysis, buildTradingContextSnapshot } from "../cloudflare/mofid-cross-asset-watch/event-engine.mjs";
 const now = Date.parse("2026-12-08T18:00:00Z");
+
+{
+  assert.equal(isRelevantMacroArticle({feed_id:"global_macro",source_tier:"AGGREGATED",title:"Central bank signals interest-rate policy shift",snippet:"Markets reprice government bond yields."}),true);
+  assert.equal(isRelevantMacroArticle({feed_id:"global_macro",source_tier:"AGGREGATED",title:"College football team wins regional final",snippet:"Late touchdown decides the game."}),false);
+  assert.equal(isRelevantMacroArticle({feed_id:"fed_monetary",source_tier:"PRIMARY",title:"Federal Reserve announces policy decision"}),true);
+  assert.equal(classifyMacroEvent("Bank stress and a sovereign debt crisis"),"FINANCIAL_STABILITY");
+  assert.equal(classifyMacroEvent("New import tariffs and export controls"),"TRADE_POLICY");
+}
+
 { const rss = '<rss><channel><item><title>Fed announces policy decision</title><link>https://www.federalreserve.gov/newsevents/test.htm</link><pubDate>Tue, 08 Dec 2026 17:00:00 GMT</pubDate><description><![CDATA[Policy statement]]></description></item></channel></rss>'; const rows = parseFeedXml(rss,{id:"fed_monetary",publisher:"Federal Reserve",tier:"PRIMARY",category:"MONETARY_POLICY"},now); assert.equal(rows.length,1); assert.equal(rows[0].snippet,"Policy statement"); assert.equal(rows[0].source,"Federal Reserve"); assert.equal(classifyMacroEvent("OPEC oil supply decision"),"ENERGY"); }
 { const atom = '<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Oil supply disruption</title><link href="https://eia.gov/test" rel="alternate"/><updated>2026-12-08T17:30:00Z</updated><summary>Energy supply update</summary></entry></feed>'; const rows = parseFeedXml(atom,{id:"eia_today",publisher:"EIA",tier:"PRIMARY"},now); assert.equal(rows.length,1); assert.equal(rows[0].url,"https://eia.gov/test"); }
 { const ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:cpi-dec-2026\nDTSTART;TZID=America/New_York:20261210T083000\nSUMMARY:Consumer Price Index for November 2026\nEND:VEVENT\nBEGIN:VEVENT\nUID:holiday-dec-2026\nDTSTART;VALUE=DATE:20261225\nSUMMARY:Christmas Day\nEND:VEVENT\nEND:VCALENDAR"; const rows = parseBlsIcsEvents(ics,now); const utcRows=parseBlsIcsEvents("BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261214T140000Z\nSUMMARY:Fed event UTC\nEND:VEVENT\nEND:VCALENDAR",now); assert.equal(utcRows[0].time_zone,"UTC"); assert.equal(utcRows[0].scheduled_at_ms,Date.parse("2026-12-14T14:00:00Z")); assert.equal(rows.length,2); const cpi=rows.find(x=>x.event_name.startsWith("Consumer Price")); assert.equal(cpi.scheduled_at_ms,Date.parse("2026-12-10T13:30:00Z")); assert.equal(cpi.time_precision,"MINUTE"); const holiday=rows.find(x=>x.event_name==="Christmas Day"); assert.equal(holiday.scheduled_at_ms,null); }
@@ -202,6 +211,11 @@ console.log("event-engine tests: 14 groups passed");
       })
     },
     calendarSync:{last_success_ms:now-5*60_000,last_event_count:18,error_code:null},
+    sourceHealth:[
+      {source_id:"fed",tier:"PRIMARY",last_success_ms:now-60_000},
+      {source_id:"bls",tier:"PRIMARY",last_success_ms:now-60_000},
+      {source_id:"news",tier:"AGGREGATED",last_success_ms:now-60_000}
+    ],
     upcomingCalendar:[{event_id:"bls:1",source_id:"bls_calendar",event_name:"CPI",
       event_category:"INFLATION",country_code:"US",scheduled_date:"2026-12-10",
       scheduled_at_ms:now+60*60_000,time_zone:"America/New_York",time_precision:"MINUTE",
@@ -271,6 +285,11 @@ console.log("future-dated timestamps remain fail-closed");
     latestAiAnalysis:{analyzed_at_ms:now-30_000,status:"OK",
       analysis_json:JSON.stringify({as_of:new Date(now-20_000).toISOString(),events:[],risks_fa:[],missing_evidence_fa:[]})},
     calendarSync:{last_success_ms:now-30_000,last_event_count:3,error_code:null},
+    sourceHealth:[
+      {source_id:"fed",tier:"PRIMARY",last_success_ms:now-30_000},
+      {source_id:"bls",tier:"PRIMARY",last_success_ms:now-30_000},
+      {source_id:"news",tier:"AGGREGATED",last_success_ms:now-30_000}
+    ],
     upcomingCalendar:[],
     priceAnalysis:{status:"RESEARCH_CONTEXT_ONLY",globalRegime:"MIXED",assets:{}}
   };
@@ -297,3 +316,25 @@ console.log("future-dated timestamps remain fail-closed");
   assert.equal(threeFresh.freshness.quality_checks.quotes,true);
 }
 console.log("shared context requires fresh live quotes");
+
+{
+  const now=Date.parse("2026-12-10T03:36:00.000Z");
+  const common={
+    asOfMs:now,
+    latestRun:{started_at_ms:now-30_000,status:"OK"},
+    quoteSnapshot:{captured_at_ms:now-30_000,quote_count:15,fresh_quote_count:12,closed_quote_count:3},
+    latestNews:{captured_at_ms:now-30_000,article_count:20,recent_count:10,rows:[]},
+    latestAiAnalysis:{analyzed_at_ms:now-30_000,status:"OK",
+      analysis_json:JSON.stringify({as_of:new Date(now-20_000).toISOString(),events:[],risks_fa:[],missing_evidence_fa:[]})},
+    calendarSync:{last_success_ms:now-30_000,last_event_count:3,error_code:null},
+    upcomingCalendar:[],
+    priceAnalysis:{status:"RESEARCH_CONTEXT_ONLY",globalRegime:"MIXED",assets:{}},
+    sourceHealth:[{source_id:"fed",tier:"PRIMARY",last_success_ms:now-30_000}]
+  };
+  const context=buildTradingContextSnapshot(common);
+  assert.equal(context.status,"DEGRADED");
+  assert.equal(context.freshness.quality_checks.primary_sources,false);
+  assert.equal(context.decision_authority.order_authorized,false);
+}
+console.log("shared macro context requires fresh multi-tier source coverage"); 
+
