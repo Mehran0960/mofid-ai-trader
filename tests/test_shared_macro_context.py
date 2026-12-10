@@ -67,6 +67,18 @@ def valid_payload():
             "forecast_authorized": False,
             "trade_authority": False,
         },
+        "local_market_references": {
+            "provider": "Arzbin", "status": "READY", "captured_at_ms": NOW - 30_000,
+            "fiat": [{"code": "USD", "name": "US Dollar", "buy_toman": 291000,
+                      "sell_toman": 293000, "change": "up",
+                      "canonical_url": "https://www.arzbin.com/currency/usd-to-toman"}],
+            "gold": [{"code": "GOLD_GRAM", "name": "Gold", "buy_toman": 0,
+                      "sell_toman": 26000000, "canonical_url": "https://www.arzbin.com/gold"}],
+            "crypto": [{"code": "USDT", "name": "Tether", "toman_price": 298000,
+                        "usd_price": 1.0, "change_24h_pct": 0.2, "change_7d_pct": 0.1,
+                        "is_stale": False, "updated_at": "2026-12-10T20:00:00Z",
+                        "canonical_url": "https://www.arzbin.com/crypto"}],
+        },
         "decision_authority": {
             "buy_sell_instruction": None,
             "order_authorized": False,
@@ -103,6 +115,11 @@ class SharedMacroContextTests(unittest.TestCase):
         self.assertEqual(len(result["recent_headlines"]), 1)
         self.assertEqual(len(result["upcoming_events"]), 1)
         self.assertEqual(result["historical_event_study"]["status"], "DESCRIPTIVE_READY")
+        self.assertEqual(result["local_market_references"]["provider"], "Arzbin")
+        self.assertEqual(result["local_market_references"]["fiat"][0]["sell_toman"], 293000)
+        self.assertIsNone(result["local_market_references"]["gold"][0]["buy_toman"])
+        self.assertTrue(result["local_market_references"]["indicative_only"])
+        self.assertFalse(result["local_market_references"]["affects_trade_direction"])
         self.assertFalse(result["order_authorized"])
         self.assertFalse(result["live_trading_enabled"])
 
