@@ -279,6 +279,7 @@ export default {
  if(u.pathname==="/calendar"){const limit=Math.max(1,Math.min(100,Number(u.searchParams.get("limit"))||50));const rows=await env.DB.prepare("SELECT event_id,source_id,source_url,event_name,event_category,country_code,scheduled_date,scheduled_at_ms,time_zone,time_precision,status,captured_at_ms FROM global_macro_calendar WHERE scheduled_date>=date('now','-1 day') ORDER BY scheduled_date,CASE WHEN scheduled_at_ms IS NULL THEN 1 ELSE 0 END,scheduled_at_ms LIMIT ?").bind(limit).all();return json({rows:rows.results||[]});}
  if(u.pathname==="/news"){const n=Math.max(1,Math.min(100,Number(u.searchParams.get("limit"))||50)),r=await env.DB.prepare("SELECT * FROM global_macro_news ORDER BY COALESCE(published_at_ms,captured_at_ms) DESC LIMIT ?").bind(n).all();return json({rows:r.results||[]});}
  if(u.pathname==="/ai-analysis"){const r=await env.DB.prepare("SELECT * FROM global_ai_analysis ORDER BY analyzed_at_ms DESC LIMIT 1").first();return json(r||{status:"NOT_ANALYZED_YET"});}
- if(u.pathname==="/analysis")return json(await getAnalysis(env));\n if(u.pathname==="/trading-context")return await tradingContext(env);
+ if(u.pathname==="/analysis")return json(await getAnalysis(env));
+ if(u.pathname==="/trading-context")return await tradingContext(env);
  return json({error:"NOT_FOUND"},404);}
 };
