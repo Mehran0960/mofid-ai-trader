@@ -150,6 +150,12 @@ def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: dateti
     elif any(x["status"] in {"BLOCKED_INSUFFICIENT_NATIVE_UNIVERSE","BLOCKED_WEAK_NATIVE_MARKET_BREADTH"} for x in diagnostics.values()):
         status="INSUFFICIENT_HISTORY_OR_MARKET_BREADTH"
     else: status="NO_SETUP_PASSED"
+    context=dict(central_intelligence) if isinstance(central_intelligence,Mapping) else {
+        "status":"NOT_FETCHED","purpose":"RESEARCH_CONTEXT_ONLY"
+    }
+    context["affects_candidate_rank"]=False
+    context["order_authorized"]=False
+    context["live_orders_enabled"]=False
     return {
         "schema_version":1,"observed_at_tehran":current.isoformat(timespec="seconds"),
         "source":"BROKER_MARKET_FEED_PERSISTED_HISTORY","status":status,
