@@ -539,6 +539,8 @@ const CONTEXT_MAX_AGE = Object.freeze({
   calendarSyncMs: 12 * 60 * 60_000
 });
 
+const MIN_FRESH_QUOTE_COUNT = 3;
+
 function validEpoch(value) {
   const number = typeof value === "string" && !/^\d+$/.test(value)
     ? Date.parse(value) : Number(value);
