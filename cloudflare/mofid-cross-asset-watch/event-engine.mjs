@@ -814,7 +814,8 @@ export function buildTradingContextSnapshot({
   upcomingCalendar = [],
   priceAnalysis = null,
   sourceHealth = [],
-  historicalEventStudy = null
+  historicalEventStudy = null,
+  localMarketReferences = null
 } = {}) {
   if (!Number.isSafeInteger(asOfMs) || asOfMs <= 0 ||
       !Array.isArray(upcomingCalendar)) {
@@ -985,6 +986,64 @@ export function buildTradingContextSnapshot({
       trade_authority:false
     } : null;
 
+
+  const localSource = localMarketReferences && typeof localMarketReferences === "object"
+    ? localMarketReferences : {};
+  const safePositive = value => {
+    const number = Number(value);
+    return Number.isFinite(number) && number > 0 ? number : null;
+  };
+  const safeLocalRows = (rows, mapper, limit = 8) =>
+    (Array.isArray(rows) ? rows : []).slice(0, limit)
+      .filter(row => row && typeof row === "object" && !Array.isArray(row))
+      .map(mapper).filter(Boolean);
+  const localStatus = ["READY","PARTIAL","STALE","UNAVAILABLE"].includes(localSource.status)
+    ? localSource.status : "UNAVAILABLE";
+  const safeLocalMarketReferences = {
+    provider: "Arzbin",
+    status: localStatus,
+    captured_at_ms: validEpoch(localSource.captured_at_ms),
+    age_ms: Math.max(0, Number(localSource.age_ms) || 0),
+    indicative_only: true,
+    affects_trade_direction: false,
+    fiat: safeLocalRows(localSource.fiat, row => {
+      const code=String(row.code||"").slice(0,12);
+      const buy=safePositive(row.buy_toman), sell=safePositive(row.sell_toman);
+      const canonicalUrl=httpUrl(row.canonical_url);
+      return code && (buy || sell) && canonicalUrl ? {
+        code,name:String(row.name||"").slice(0,100),
+        buy_toman:buy,sell_toman:sell,
+        change:String(row.change||"").slice(0,20),
+        canonical_url:canonicalUrl
+      } : null;
+    }),
+    gold: safeLocalRows(localSource.gold, row => {
+      const code=String(row.code||"").slice(0,20);
+      const buy=safePositive(row.buy_toman), sell=safePositive(row.sell_toman);
+      const canonicalUrl=httpUrl(row.canonical_url);
+      return code && (buy || sell) && canonicalUrl ? {
+        code,name:String(row.name||"").slice(0,100),
+        category:String(row.category||"").slice(0,20),
+        buy_toman:buy,sell_toman:sell,
+        change:String(row.change||"").slice(0,20),
+        canonical_url:canonicalUrl
+      } : null;
+    }),
+    crypto: safeLocalRows(localSource.crypto, row => {
+      const code=String(row.code||"").slice(0,12);
+      const toman=safePositive(row.toman_price), usd=safePositive(row.usd_price);
+      const canonicalUrl=httpUrl(row.canonical_url);
+      return code && (toman || usd) && canonicalUrl ? {
+        code,name:String(row.name||"").slice(0,80),
+        toman_price:toman,usd_price:usd,
+        change_24h_pct:Number.isFinite(Number(row.change_24h_pct))?Number(row.change_24h_pct):null,
+        change_7d_pct:Number.isFinite(Number(row.change_7d_pct))?Number(row.change_7d_pct):null,
+        is_stale:row.is_stale===true,
+        updated_at:String(row.updated_at||"").slice(0,40),
+        canonical_url:canonicalUrl
+      } : null;
+    })
+  };
   const aiAgeAtAnalysisMs = ageMs(asOfMs, aiDocument?.as_of);
   const status = readyChecks && market.status === "RESEARCH_CONTEXT_ONLY"
     ? "RESEARCH_CONTEXT_READY" : "DEGRADED";
@@ -1043,6 +1102,7 @@ export function buildTradingContextSnapshot({
     } : null,
     historical_event_study: safeHistoricalStudy,
     recent_headlines: headlines,
+    local_market_references: safeLocalMarketReferences,
     source_health: sourceRows.slice(0, 30).map(row => ({
       source_id: String(row.source_id || ""),
       source_name: String(row.source_name || "").slice(0, 120),
