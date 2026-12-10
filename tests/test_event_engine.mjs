@@ -492,7 +492,7 @@ console.log("past calendar events are removed and historical study remains resea
     "SUMMARY:Consumer Price Index release",
     "END:VEVENT",
     "END:VCALENDAR"
-  ].join("\\n");
+  ].join("\n");
   const rows = parseBlsIcsEvents(ics, Date.parse("2026-12-01T00:00:00Z"));
   assert.equal(rows.length, 1);
   assert.equal(rows[0].time_zone, "America/New_York");
