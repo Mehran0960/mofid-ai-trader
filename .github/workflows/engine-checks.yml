@@ -104,6 +104,16 @@ jobs:
           calendar = read_json("/calendar?limit=10")
           assert isinstance(calendar.get("rows"), list), calendar
 
+          context = read_json("/trading-context")
+          assert context.get("schema_version") == 1, context
+          assert context.get("service") == "mofid-cross-asset-watch", context
+          assert context.get("status") in {"RESEARCH_CONTEXT_READY", "DEGRADED"}, context
+          authority = context.get("decision_authority") or {}
+          assert authority.get("buy_sell_instruction") is None, context
+          assert authority.get("order_authorized") is False, context
+          assert authority.get("live_orders_enabled") is False, context
+          assert authority.get("probability") is None, context
+
           print(json.dumps({
               "service": health["service"],
               "live_orders_enabled": health["liveOrdersEnabled"],
@@ -112,6 +122,8 @@ jobs:
               "upcoming_calendar_events": health["upcomingCalendarEvents"],
               "calendar_sync": health["calendarSync"],
               "calendar_endpoint_rows": len(calendar["rows"]),
+              "trading_context_status": context["status"],
+              "trade_orders_authorized": authority["order_authorized"],
               "result": "LIVE_READ_ONLY_SMOKE_OK",
           }, ensure_ascii=False))
           PY

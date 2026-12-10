@@ -1,7 +1,8 @@
 import unittest
+import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from mofid.opportunity_scan import build_opportunity_report
+from mofid.opportunity_scan import build_opportunity_report, fetch_central_intelligence_context
 
 TEHRAN=ZoneInfo("Asia/Tehran")
 NOW=datetime(2026,12,9,10,0,tzinfo=TEHRAN)
@@ -54,3 +55,88 @@ class OpportunityScanTests(unittest.TestCase):
 
 
 if __name__=="__main__": unittest.main()
+
+
+class _FakeResponse:
+    status = 200
+    def __init__(self, payload):
+        self.payload = json.dumps(payload).encode("utf-8")
+    def __enter__(self):
+        return self
+    def __exit__(self, *_args):
+        return False
+    def read(self, _limit):
+        return self.payload
+
+
+def valid_central_context():
+    return {
+        "schema_version":1,
+        "service":"mofid-cross-asset-watch",
+        "status":"RESEARCH_CONTEXT_READY",
+        "as_of":"2026-12-10T03:00:00Z",
+        "freshness":{"quality_checks":{"monitor":True,"quotes":True,"news":True,"ai":True,"calendar":True}},
+        "market_regime":{"status":"RESEARCH_CONTEXT_ONLY","direction":"MIXED","assets":{}},
+        "event_analysis":{"events":[],"calibration_status":"NOT_CALIBRATED"},
+        "calendar":{"upcoming_events":[]},
+        "decision_authority":{
+            "buy_sell_instruction":None,"order_authorized":False,
+            "live_orders_enabled":False,"probability":None
+        }
+    }
+
+
+class CentralIntelligenceIntegrationTests(unittest.TestCase):
+    def test_reader_validates_contract_and_keeps_research_only_boundary(self):
+        payload=valid_central_context()
+        seen={}
+        def opener(request,timeout):
+            seen["url"]=request.full_url
+            seen["method"]=request.get_method()
+            seen["timeout"]=timeout
+            return _FakeResponse(payload)
+        result=fetch_central_intelligence_context(
+            base_url="https://hub.example.test",opener=opener
+        )
+        self.assertEqual(seen["url"],"https://hub.example.test/trading-context")
+        self.assertEqual(seen["method"],"GET")
+        self.assertEqual(seen["timeout"],20)
+        self.assertEqual(result["status"],"RESEARCH_CONTEXT_READY")
+        self.assertFalse(result["affects_candidate_rank"])
+        self.assertFalse(result["order_authorized"])
+        self.assertFalse(result["live_orders_enabled"])
+
+    def test_rejects_context_that_claims_order_authority(self):
+        payload=valid_central_context()
+        payload["decision_authority"]["order_authorized"]=True
+        with self.assertRaisesRegex(RuntimeError,"CENTRAL_INTELLIGENCE_SCHEMA_OR_AUTHORITY_REJECTED"):
+            fetch_central_intelligence_context(
+                base_url="https://hub.example.test",
+                opener=lambda *_args,**_kwargs:_FakeResponse(payload)
+            )
+
+    def test_context_is_attached_but_never_changes_candidate_ranking(self):
+        ordinary=build_opportunity_report(history_rows(),now=NOW)
+        context=valid_central_context()
+        enriched=build_opportunity_report(history_rows(),now=NOW,central_intelligence=context)
+        self.assertEqual(
+            [x["symbol"] for x in ordinary["top_opportunities"]],
+            [x["symbol"] for x in enriched["top_opportunities"]]
+        )
+        self.assertEqual(enriched["central_intelligence"]["status"],"RESEARCH_CONTEXT_READY")
+        self.assertFalse(enriched["central_intelligence"]["affects_candidate_rank"])
+        self.assertFalse(enriched["central_intelligence"]["order_authorized"])
+        self.assertFalse(enriched["execution_authorized"])
+        self.assertFalse(enriched["live_orders_enabled"])
+
+    def test_unavailable_context_does_not_authorize_or_block_read_only_report(self):
+        enriched=build_opportunity_report(
+            history_rows(),now=NOW,
+            central_intelligence={"status":"UNAVAILABLE","order_authorized":False,
+                "live_orders_enabled":False}
+        )
+        self.assertEqual(enriched["status"],"QUALIFIED_WATCHLIST_READY")
+        self.assertEqual(enriched["central_intelligence"]["status"],"UNAVAILABLE")
+        self.assertFalse(enriched["central_intelligence"]["affects_candidate_rank"])
+        self.assertFalse(enriched["central_intelligence"]["order_authorized"])
+        self.assertFalse(enriched["live_orders_enabled"])

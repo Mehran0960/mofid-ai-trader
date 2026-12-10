@@ -7,7 +7,8 @@ import {
   validateAIEventAssessments,
   toGlobalMacroNewsDbRecord,
   decodeAIAnalysisOutput,
-  normalizeAIAnalysis
+  normalizeAIAnalysis,
+  buildTradingContextSnapshot
 } from "./event-engine.mjs";
 
 const SYMBOLS = [
@@ -250,6 +251,26 @@ async function getAnalysis(env){
  let score=0;if(Number.isFinite(sp.return20d))score+=sp.return20d>1?1:sp.return20d< -1?-1:0;if(Number.isFinite(nd.return20d))score+=nd.return20d>1?1:nd.return20d< -1?-1:0;if(Number.isFinite(v.return20d))score+=v.return20d>15?-1:v.return20d< -10?1:0;if(Number.isFinite(d.return20d))score+=d.return20d>1.5?-1:d.return20d< -1.5?1:0;if(Number.isFinite(cu.return20d))score+=cu.return20d>2?1:cu.return20d< -2?-1:0;
  return {status:"RESEARCH_CONTEXT_ONLY",globalRegime:score>=2?"RISK_ON":score<=-2?"RISK_OFF":"MIXED",score,assets,iranLocalMarket:"NOT_CONNECTED: TSETMC currently failing from Worker egress; Fundai requires server-side API key and a credit budget.",execution:{liveOrdersEnabled:false,paperOnly:true},warning:"Global indicators are research context, not causal forecasts or standalone buy/sell signals."};
 }
+async function tradingContext(env) {
+ const nowMs=Date.now();
+ const [run,quotes,newsStats,newsRows,ai,calendarSync,calendarRows,priceAnalysis]=await Promise.all([
+  env.DB.prepare("SELECT run_id,started_at_ms,completed_at_ms,status,successful_symbols,failed_symbols,note_code FROM global_monitor_runs ORDER BY started_at_ms DESC LIMIT 1").first(),
+  env.DB.prepare("SELECT captured_at_ms,COUNT(*) quote_count,SUM(CASE WHEN status='FRESH' THEN 1 ELSE 0 END) fresh_quote_count,SUM(CASE WHEN status='CLOSED_LAST_QUOTE' THEN 1 ELSE 0 END) closed_quote_count FROM global_market_snapshots WHERE captured_at_ms=(SELECT MAX(captured_at_ms) FROM global_market_snapshots) GROUP BY captured_at_ms").first(),
+  env.DB.prepare("SELECT COUNT(*) article_count,SUM(CASE WHEN COALESCE(published_at_ms,captured_at_ms)>=? THEN 1 ELSE 0 END) recent_count,MAX(captured_at_ms) captured_at_ms FROM global_macro_news").bind(nowMs-36*3600000).first(),
+  env.DB.prepare("SELECT feed_id,title,source,url,published_at_ms,captured_at_ms FROM global_macro_news ORDER BY COALESCE(published_at_ms,captured_at_ms) DESC LIMIT 20").all(),
+  env.DB.prepare("SELECT analyzed_at_ms,status,headline_count,analysis_json,error_code FROM global_ai_analysis ORDER BY analyzed_at_ms DESC LIMIT 1").first(),
+  env.DB.prepare("SELECT last_attempt_ms,last_success_ms,last_event_count,error_code FROM global_calendar_sync_state WHERE id=1").first(),
+  env.DB.prepare("SELECT event_id,source_id,event_name,event_category,country_code,scheduled_date,scheduled_at_ms,time_zone,time_precision,status,captured_at_ms FROM global_macro_calendar WHERE scheduled_date>=date('now','-1 day') ORDER BY scheduled_date,CASE WHEN scheduled_at_ms IS NULL THEN 1 ELSE 0 END,scheduled_at_ms LIMIT 20").all(),
+  getAnalysis(env)
+ ]);
+ const context=buildTradingContextSnapshot({
+  asOfMs:nowMs,latestRun:run,quoteSnapshot:quotes,
+  latestNews:{...(newsStats||{}),rows:newsRows?.results||[]},
+  latestAiAnalysis:ai,calendarSync,upcomingCalendar:calendarRows?.results||[],
+  priceAnalysis
+ });
+ return json(context);
+}
 export default {
  async scheduled(controller,env,ctx){const ts=Date.now(),run=String(ts);ctx.waitUntil(collect(env,ts).catch(async error=>{const code=String(error?.message||"COLLECT_FAILED").replace(/[^A-Z0-9_.-]/gi,"").slice(0,100)||"COLLECT_FAILED";try{await env.DB.prepare("UPDATE global_monitor_runs SET completed_at_ms=?,status='FAILED',note_code=? WHERE run_id=?").bind(Date.now(),code,run).run();}catch{}}));},
  async fetch(req,env){const u=new URL(req.url);if(req.method!=="GET")return json({error:"METHOD_NOT_ALLOWED"},405);
@@ -259,5 +280,6 @@ export default {
  if(u.pathname==="/news"){const n=Math.max(1,Math.min(100,Number(u.searchParams.get("limit"))||50)),r=await env.DB.prepare("SELECT * FROM global_macro_news ORDER BY COALESCE(published_at_ms,captured_at_ms) DESC LIMIT ?").bind(n).all();return json({rows:r.results||[]});}
  if(u.pathname==="/ai-analysis"){const r=await env.DB.prepare("SELECT * FROM global_ai_analysis ORDER BY analyzed_at_ms DESC LIMIT 1").first();return json(r||{status:"NOT_ANALYZED_YET"});}
  if(u.pathname==="/analysis")return json(await getAnalysis(env));
+ if(u.pathname==="/trading-context")return await tradingContext(env);
  return json({error:"NOT_FOUND"},404);}
 };
