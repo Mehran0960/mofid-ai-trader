@@ -318,6 +318,30 @@ console.log("unknown but recent market quotes are freshness-classified by timest
 console.log("historical event study is chronological, corroboration-aware, and sample-gated");
 
 
+{
+  const asOf=Date.parse("2026-12-10T09:00:00.000Z");
+  const eventAt=Date.parse("2026-12-02T10:00:00.000Z");
+  const headlines=[{
+    id:"official",feed_id:"fed_monetary",title:"Federal Reserve policy rate decision",
+    source:"Federal Reserve",url:"https://federalreserve.gov/a",
+    published_at_ms:eventAt,captured_at_ms:eventAt+30000
+  }];
+  const dailyBars=[
+    {symbol:"GC=F",bar_time_ms:Date.parse("2026-12-01T05:00:00Z"),close:100},
+    {symbol:"GC=F",bar_time_ms:Date.parse("2026-12-02T05:00:00Z"),close:105},
+    {symbol:"GC=F",bar_time_ms:Date.parse("2026-12-03T05:00:00Z"),close:108},
+    {symbol:"GC=F",bar_time_ms:Date.parse("2026-12-04T05:00:00Z"),close:110}
+  ];
+  const study=buildHistoricalEventStudy({headlines,dailyBars,asOfMs:asOf,horizons:[1],minimumSampleSize:2});
+  const group=study.groups.find(x=>x.symbol==="GC=F");
+  // The Dec 2 bar began before the event but its close was not available at 10:00 UTC.
+  // The baseline must therefore be Dec 1 close (100), not the still-forming Dec 2 close (105).
+  assert.equal(group.mean_return_bps,500);
+}
+console.log("daily event study waits for the full bar interval before using its close");
+
+
+
 
 {
   const now=Date.parse("2026-12-10T03:36:00.000Z");
