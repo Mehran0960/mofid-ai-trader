@@ -261,3 +261,39 @@ console.log("shared trading context tests: 2 groups passed");
   assert.equal(context.decision_authority.order_authorized,false);
 }
 console.log("future-dated timestamps remain fail-closed");
+
+{
+  const now=Date.parse("2026-12-10T03:36:00.000Z");
+  const common={
+    asOfMs:now,
+    latestRun:{started_at_ms:now-30_000,status:"OK"},
+    latestNews:{captured_at_ms:now-30_000,article_count:20,recent_count:10,rows:[]},
+    latestAiAnalysis:{analyzed_at_ms:now-30_000,status:"OK",
+      analysis_json:JSON.stringify({as_of:new Date(now-20_000).toISOString(),events:[],risks_fa:[],missing_evidence_fa:[]})},
+    calendarSync:{last_success_ms:now-30_000,last_event_count:3,error_code:null},
+    upcomingCalendar:[],
+    priceAnalysis:{status:"RESEARCH_CONTEXT_ONLY",globalRegime:"MIXED",assets:{}}
+  };
+  const closedOnly=buildTradingContextSnapshot({
+    ...common,
+    quoteSnapshot:{captured_at_ms:now-30_000,quote_count:15,fresh_quote_count:0,closed_quote_count:15}
+  });
+  assert.equal(closedOnly.status,"DEGRADED");
+  assert.equal(closedOnly.freshness.quality_checks.quotes,false);
+  assert.equal(closedOnly.freshness.minimum_fresh_quote_count,3);
+  assert.equal(closedOnly.decision_authority.order_authorized,false);
+
+  const onlyTwoFresh=buildTradingContextSnapshot({
+    ...common,
+    quoteSnapshot:{captured_at_ms:now-30_000,quote_count:15,fresh_quote_count:2,closed_quote_count:13}
+  });
+  assert.equal(onlyTwoFresh.status,"DEGRADED");
+  assert.equal(onlyTwoFresh.freshness.quality_checks.quotes,false);
+
+  const threeFresh=buildTradingContextSnapshot({
+    ...common,
+    quoteSnapshot:{captured_at_ms:now-30_000,quote_count:15,fresh_quote_count:3,closed_quote_count:12}
+  });
+  assert.equal(threeFresh.freshness.quality_checks.quotes,true);
+}
+console.log("shared context requires fresh live quotes");
