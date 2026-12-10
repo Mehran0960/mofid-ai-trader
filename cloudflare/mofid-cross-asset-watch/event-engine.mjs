@@ -540,13 +540,15 @@ const CONTEXT_MAX_AGE = Object.freeze({
 });
 
 function validEpoch(value) {
-  const number = Number(value);
+  const number = typeof value === "string" && !/^\\d+$/.test(value)
+    ? Date.parse(value) : Number(value);
   return Number.isSafeInteger(number) && number > 0 ? number : null;
 }
 
 function ageMs(nowMs, value) {
   const timestamp = validEpoch(value);
-  return timestamp === null ? null : Math.max(0, nowMs - timestamp);
+  if (timestamp === null || timestamp > nowMs + 5 * 60_000) return null;
+  return Math.max(0, nowMs - timestamp);
 }
 
 /**
@@ -618,7 +620,7 @@ export function buildTradingContextSnapshot({
     ai: aiFresh,
     calendar: calendarFresh
   };
-  const readyChecks = monitorFresh && quotesFresh && newsFresh && aiFresh;
+  const readyChecks = monitorFresh && quotesFresh && newsFresh && aiFresh && calendarFresh;
   const market = priceAnalysis && typeof priceAnalysis === "object"
     ? priceAnalysis : {status:"UNCONFIRMED", globalRegime:"UNCONFIRMED", assets:{}};
   const events = aiDocument ? aiDocument.events.slice(0, 6) : [];
