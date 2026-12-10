@@ -529,3 +529,198 @@ export function computeReleaseSurprise(actual, consensus, tolerance = 0) {
   return {status:"CALCULATED", direction, difference:Number(difference.toFixed(8)), actual:a, consensus:e,
     tolerance:t, interpretation:"RAW_SURPRISE_ONLY_NO_ASSET_DIRECTION_OR_TRADE_SIGNAL"};
 }
+
+
+const CONTEXT_MAX_AGE = Object.freeze({
+  monitorRunMs: 30 * 60_000,
+  quoteSnapshotMs: 30 * 60_000,
+  newsCaptureMs: 30 * 60_000,
+  aiAnalysisMs: 60 * 60_000,
+  calendarSyncMs: 12 * 60 * 60_000
+});
+
+function validEpoch(value) {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
+function ageMs(nowMs, value) {
+  const timestamp = validEpoch(value);
+  return timestamp === null ? null : Math.max(0, nowMs - timestamp);
+}
+
+/**
+ * Creates one shared, read-only research context for downstream brokers.
+ * It intentionally never emits BUY/SELL instructions or calibrated probabilities.
+ */
+export function buildTradingContextSnapshot({
+  asOfMs = Date.now(),
+  latestRun = null,
+  quoteSnapshot = null,
+  latestNews = null,
+  latestAiAnalysis = null,
+  calendarSync = null,
+  upcomingCalendar = [],
+  priceAnalysis = null
+} = {}) {
+  if (!Number.isSafeInteger(asOfMs) || asOfMs <= 0 ||
+      !Array.isArray(upcomingCalendar)) {
+    throw new Error("TRADING_CONTEXT_INPUT_INVALID");
+  }
+
+  const runAgeMs = ageMs(asOfMs, latestRun?.started_at_ms);
+  const quoteAgeMs = ageMs(asOfMs, quoteSnapshot?.captured_at_ms);
+  const newsAgeMs = ageMs(asOfMs, latestNews?.captured_at_ms);
+  const aiAgeMs = ageMs(asOfMs, latestAiAnalysis?.analyzed_at_ms);
+  const calendarAgeMs = ageMs(asOfMs, calendarSync?.last_success_ms);
+
+  const quoteCount = Math.max(0, Number(quoteSnapshot?.quote_count) || 0);
+  const freshQuoteCount = Math.max(0, Number(quoteSnapshot?.fresh_quote_count) || 0);
+  const closedQuoteCount = Math.max(0, Number(quoteSnapshot?.closed_quote_count) || 0);
+  const expectedQuoteCount = 15;
+  const quoteCoverage = quoteCount / expectedQuoteCount;
+  const freshQuoteCoverage = freshQuoteCount / expectedQuoteCount;
+  const recentNewsCount = Math.max(0, Number(latestNews?.recent_count) || 0);
+  const newsArticleCount = Math.max(0, Number(latestNews?.article_count) || 0);
+  const aiStatus = String(latestAiAnalysis?.status || "NOT_ANALYZED");
+  const monitorStatus = String(latestRun?.status || "NOT_RUN");
+  const calendarStatus = String(calendarSync?.error_code ? "PARTIAL" :
+    calendarSync?.last_success_ms ? "OK" : "UNAVAILABLE");
+
+  let aiDocument = null;
+  if (aiStatus === "OK" && typeof latestAiAnalysis?.analysis_json === "string") {
+    try {
+      const parsed = JSON.parse(latestAiAnalysis.analysis_json);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) &&
+          Array.isArray(parsed.events)) {
+        aiDocument = parsed;
+      }
+    } catch {
+      aiDocument = null;
+    }
+  }
+
+  const monitorFresh = runAgeMs !== null && runAgeMs <= CONTEXT_MAX_AGE.monitorRunMs &&
+    monitorStatus === "OK";
+  const quotesFresh = quoteAgeMs !== null && quoteAgeMs <= CONTEXT_MAX_AGE.quoteSnapshotMs &&
+    quoteCoverage >= 0.7;
+  const newsFresh = newsAgeMs !== null && newsAgeMs <= CONTEXT_MAX_AGE.newsCaptureMs &&
+    recentNewsCount > 0;
+  const aiFresh = aiAgeMs !== null && aiAgeMs <= CONTEXT_MAX_AGE.aiAnalysisMs &&
+    aiStatus === "OK" && aiDocument !== null;
+  const calendarFresh = calendarAgeMs !== null &&
+    calendarAgeMs <= CONTEXT_MAX_AGE.calendarSyncMs;
+
+  const qualityChecks = {
+    monitor: monitorFresh,
+    quotes: quotesFresh,
+    news: newsFresh,
+    ai: aiFresh,
+    calendar: calendarFresh
+  };
+  const readyChecks = monitorFresh && quotesFresh && newsFresh && aiFresh;
+  const market = priceAnalysis && typeof priceAnalysis === "object"
+    ? priceAnalysis : {status:"UNCONFIRMED", globalRegime:"UNCONFIRMED", assets:{}};
+  const events = aiDocument ? aiDocument.events.slice(0, 6) : [];
+  const risks = aiDocument && Array.isArray(aiDocument.risks_fa)
+    ? aiDocument.risks_fa.slice(0, 6) : [];
+  const missingEvidence = aiDocument && Array.isArray(aiDocument.missing_evidence_fa)
+    ? aiDocument.missing_evidence_fa.slice(0, 6) : [];
+  const headlines = Array.isArray(latestNews?.rows)
+    ? latestNews.rows.slice(0, 20).map(row => ({
+      feed_id: String(row.feed_id || ""),
+      title: String(row.title || "").slice(0, 300),
+      source: String(row.source || "").slice(0, 120),
+      url: httpUrl(row.url),
+      published_at_ms: validEpoch(row.published_at_ms),
+      captured_at_ms: validEpoch(row.captured_at_ms)
+    })).filter(row => row.title && row.url)
+    : [];
+
+  const calendar = upcomingCalendar.slice(0, 20).map(row => ({
+    event_id: String(row.event_id || ""),
+    source_id: String(row.source_id || ""),
+    event_name: String(row.event_name || "").slice(0, 250),
+    event_category: CATEGORIES.has(row.event_category) ? row.event_category : "OTHER",
+    country_code: String(row.country_code || ""),
+    scheduled_date: String(row.scheduled_date || ""),
+    scheduled_at_ms: validEpoch(row.scheduled_at_ms),
+    time_zone: String(row.time_zone || ""),
+    time_precision: String(row.time_precision || "DATE_ONLY"),
+    status: String(row.status || ""),
+    captured_at_ms: validEpoch(row.captured_at_ms)
+  })).filter(row => row.event_id && row.scheduled_date);
+
+  const aiAgeAtAnalysisMs = ageMs(asOfMs, aiDocument?.as_of);
+  const status = readyChecks && market.status === "RESEARCH_CONTEXT_ONLY"
+    ? "RESEARCH_CONTEXT_READY" : "DEGRADED";
+  return {
+    schema_version: 1,
+    service: "mofid-cross-asset-watch",
+    as_of_ms: asOfMs,
+    as_of: new Date(asOfMs).toISOString(),
+    status,
+    purpose: "SHARED_CROSS_ASSET_RESEARCH_CONTEXT_ONLY",
+    freshness: {
+      max_age_ms: CONTEXT_MAX_AGE,
+      monitor_run_age_ms: runAgeMs,
+      monitor_run_status: monitorStatus,
+      quote_snapshot_age_ms: quoteAgeMs,
+      quote_count: quoteCount,
+      fresh_quote_count: freshQuoteCount,
+      closed_last_quote_count: closedQuoteCount,
+      quote_coverage: Number(quoteCoverage.toFixed(4)),
+      fresh_quote_coverage: Number(freshQuoteCoverage.toFixed(4)),
+      news_capture_age_ms: newsAgeMs,
+      recent_news_count: recentNewsCount,
+      stored_news_count: newsArticleCount,
+      ai_analysis_age_ms: aiAgeMs,
+      ai_analysis_status: aiStatus,
+      ai_analysis_as_of_age_ms: aiAgeAtAnalysisMs,
+      calendar_sync_age_ms: calendarAgeMs,
+      calendar_sync_status: calendarStatus,
+      quality_checks: qualityChecks
+    },
+    market_regime: {
+      status: String(market.status || "UNCONFIRMED"),
+      direction: String(market.globalRegime || "UNCONFIRMED"),
+      score: Number.isFinite(Number(market.score)) ? Number(market.score) : null,
+      assets: market.assets && typeof market.assets === "object" ? market.assets : {},
+      iran_local_market: String(market.iranLocalMarket ||
+        "LOCAL_MARKET_CONFIRMATION_REQUIRED"),
+      warning: String(market.warning ||
+        "Global indicators are research context, not causal forecasts or standalone buy/sell signals.")
+    },
+    event_analysis: aiDocument ? {
+      as_of: String(aiDocument.as_of || ""),
+      evidence_scope: String(aiDocument.evidence_scope || ""),
+      summary_fa: String(aiDocument.summary_fa || "").slice(0, 1000),
+      events,
+      risks_fa: risks,
+      missing_evidence_fa: missingEvidence,
+      calibration_status: "NOT_CALIBRATED",
+      model_confidence: "NOT_CALIBRATED",
+      probability: null,
+      action: "NO_AUTOMATED_TRADE"
+    } : null,
+    recent_headlines: headlines,
+    calendar: {
+      last_success_ms: validEpoch(calendarSync?.last_success_ms),
+      last_event_count: Math.max(0, Number(calendarSync?.last_event_count) || 0),
+      error_code: calendarSync?.error_code ? String(calendarSync.error_code).slice(0, 180) : null,
+      upcoming_events: calendar
+    },
+    decision_authority: {
+      buy_sell_instruction: null,
+      order_authorized: false,
+      live_orders_enabled: false,
+      probability: null,
+      calibration_status: "NOT_CALIBRATED",
+      requires_asset_specific_market_confirmation: true,
+      requires_portfolio_and_execution_risk_gates: true,
+      action_gate: readyChecks
+        ? "BLOCKED_PENDING_ASSET_SPECIFIC_MARKET_AND_PORTFOLIO_CONFIRMATION"
+        : "BLOCKED_STALE_OR_INCOMPLETE_CENTRAL_CONTEXT"
+    }
+  };
+}
