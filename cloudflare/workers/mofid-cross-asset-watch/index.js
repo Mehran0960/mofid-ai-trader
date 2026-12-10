@@ -6,6 +6,7 @@ import {
   parseGdeltArticles,
   validateAIEventAssessments,
   toGlobalMacroNewsDbRecord,
+  isRelevantMacroArticle,
   decodeAIAnalysisOutput,
   normalizeAIAnalysis,
   buildTradingContextSnapshot
@@ -19,16 +20,21 @@ const SYMBOLS = [
 ["USDJPY=X","USD/JPY","fx"],["USDCNY=X","USD/CNY","fx"],["^N225","Nikkei 225","equities"],["BTC-USD","Bitcoin","crypto"]
 ];
 const FEEDS=[
-["fed_monetary","https://www.federalreserve.gov/feeds/press_monetary.xml","Federal Reserve","PRIMARY","MONETARY_POLICY"],
-["bls_economic_data","https://www.bls.gov/feed/bls_latest.rss","Bureau of Labor Statistics","PRIMARY","GROWTH"],
-["eia_press","https://www.eia.gov/rss/press_rss.xml","U.S. Energy Information Administration","PRIMARY","ENERGY"],
-["eia_today","https://www.eia.gov/rss/todayinenergy.xml","U.S. Energy Information Administration","PRIMARY","ENERGY"],
-["ecb_press","https://www.ecb.europa.eu/rss/press.html","European Central Bank","PRIMARY","MONETARY_POLICY"],
-["ecb_stats","https://www.ecb.europa.eu/rss/statpress.html","European Central Bank","PRIMARY","INFLATION"],
-["global_macro","https://news.google.com/rss/search?q=%22Federal+Reserve%22+OR+FOMC+OR+%22interest+rate%22+OR+CPI+OR+PCE+OR+%22Treasury+yield%22+OR+payrolls&hl=en-US&gl=US&ceid=US:en","Google News","AGGREGATED","OTHER"],
-["commodities","https://news.google.com/rss/search?q=gold+OR+bullion+OR+XAU+OR+silver+OR+%22crude+oil%22+OR+OPEC+OR+Brent+OR+WTI+OR+%22natural+gas%22&hl=en-US&gl=US&ceid=US:en","Google News","AGGREGATED","COMMODITIES"],
-["geopolitics","https://news.google.com/rss/search?q=Iran+OR+Israel+OR+%22Strait+of+Hormuz%22+OR+%22Red+Sea%22+OR+sanctions+OR+Ukraine+OR+Taiwan+OR+%22military+escalation%22&hl=en-US&gl=US&ceid=US:en","Google News","AGGREGATED","GEOPOLITICS"],
-["iran_economy","https://news.google.com/rss/search?q=%D8%A8%D9%88%D8%B1%D8%B3+%D8%A7%DB%8C%D8%B1%D8%A7%D9%86+OR+%D9%82%DB%8C%D9%85%D8%AA+%D8%AF%D9%84%D8%A7%D8%B1+OR+%D9%86%D8%B1%D8%AE+%D8%A7%D8%B1%D8%B2+OR+%D8%B5%D9%86%D8%AF%D9%88%D9%82+%D8%B7%D9%84%D8%A7+OR+%D8%A8%D8%A7%D9%86%DA%A9+%D9%85%D8%B1%D8%AC%D8%B2%D9%8A+OR+%D8%AA%D8%AD%D8%B1%D9%8A%D9%85+OR+%D8%AA%D9%86%D8%B4+%D9%86%D8%B8%D8%A7%D9%85%D9%8A&hl=fa&gl=IR&ceid=IR:fa","Iran economy","AGGREGATED","OTHER"]
+ ["fed_monetary","https://www.federalreserve.gov/feeds/press_monetary.xml","Federal Reserve","PRIMARY","MONETARY_POLICY"],
+ ["bls_economic_data","https://www.bls.gov/feed/bls_latest.rss","U.S. Bureau of Labor Statistics","PRIMARY","GROWTH"],
+ ["eia_press","https://www.eia.gov/rss/press_rss.xml","U.S. Energy Information Administration","PRIMARY","ENERGY"],
+ ["eia_today","https://www.eia.gov/rss/todayinenergy.xml","U.S. Energy Information Administration","PRIMARY","ENERGY"],
+ ["ecb_press","https://www.ecb.europa.eu/rss/press.html","European Central Bank","PRIMARY","MONETARY_POLICY"],
+ ["ecb_stats","https://www.ecb.europa.eu/rss/statpress.html","European Central Bank","PRIMARY","INFLATION"],
+ ["bis_press","https://www.bis.org/doclist/all_pressrels.rss","Bank for International Settlements","PRIMARY","FINANCIAL_STABILITY"],
+ ["bis_data_releases","https://data.bis.org/feed.xml","BIS Statistics","PRIMARY","FINANCIAL_STABILITY"],
+ ["boj_news","https://www.boj.or.jp/en/rss/whatsnew.xml","Bank of Japan","PRIMARY","MONETARY_POLICY"],
+ ["global_macro","https://news.google.com/rss/search?q=%22Federal+Reserve%22+OR+FOMC+OR+ECB+OR+BOJ+OR+%22interest+rate%22+OR+CPI+OR+PCE+OR+inflation+OR+payrolls+OR+%22Treasury+yield%22&hl=en-US&gl=US&ceid=US:en","Google News — Global macro","AGGREGATED","OTHER"],
+ ["financial_stability","https://news.google.com/rss/search?q=%22bank+stress%22+OR+%22credit+spreads%22+OR+%22credit+crunch%22+OR+liquidity+OR+%22financial+stability%22+OR+%22sovereign+debt%22+OR+default&hl=en-US&gl=US&ceid=US:en","Google News — Financial stability","AGGREGATED","FINANCIAL_STABILITY"],
+ ["commodities","https://news.google.com/rss/search?q=gold+OR+bullion+OR+XAU+OR+silver+OR+copper+OR+%22crude+oil%22+OR+OPEC+OR+Brent+OR+WTI+OR+%22natural+gas%22&hl=en-US&gl=US&ceid=US:en","Google News — Commodities and energy","AGGREGATED","COMMODITIES"],
+ ["geopolitics","https://news.google.com/rss/search?q=Iran+OR+Israel+OR+%22Strait+of+Hormuz%22+OR+%22Red+Sea%22+OR+sanctions+OR+Ukraine+OR+Taiwan+OR+%22shipping+disruption%22&hl=en-US&gl=US&ceid=US:en","Google News — Geopolitics","AGGREGATED","GEOPOLITICS"],
+ ["iran_economy","https://news.google.com/rss/search?q=%D8%A8%D9%88%D8%B1%D8%B3+%D8%A7%DB%8C%D8%B1%D8%A7%D9%86+OR+%D9%82%DB%8C%D9%85%D8%AA+%D8%AF%D9%84%D8%A7%D8%B1+OR+%D9%86%D8%B1%D8%AE+%D8%A7%D8%B1%D8%B2+OR+%D8%B5%D9%86%D8%AF%D9%88%D9%82+%D8%B7%D9%84%D8%A7+OR+%D8%A8%D8%A7%D9%86%DA%A9+%D9%85%D8%B1%D8%AC%D8%B2%DB%8C+OR+%D8%AA%D8%AD%D8%B1%DB%8C%D9%85+OR+%D9%86%D8%B1%D8%AE+%D8%B3%D9%88%D8%AF+OR+%D9%86%D9%82%D8%AF%DB%8C%D9%86%DA%AF%DB%8C&hl=fa&gl=IR&ceid=IR:fa","Google News — Iran economy","AGGREGATED","OTHER"],
+ ["crypto_markets","https://news.google.com/rss/search?q=Bitcoin+OR+Ethereum+OR+crypto+markets+OR+spot+ETF+OR+stablecoin+regulation&hl=en-US&gl=US&ceid=US:en","Google News — Digital assets","AGGREGATED","CRYPTO"]
 ];
 const SOURCE="Yahoo Finance chart (unofficial public endpoint)";
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","access-control-allow-origin":"*"}});
@@ -57,31 +63,58 @@ async function daily(item,ts){
  if(out.length<60)throw Error("HISTORY_LT_60");return out;
 }
 async function fetchGdeltNews(ts){
- const query='("Federal Reserve" OR FOMC OR CPI OR PCE OR inflation OR "central bank" OR sanctions OR Iran OR Israel OR "Strait of Hormuz" OR OPEC OR oil OR gold OR Bitcoin OR "military deployment" OR Ukraine OR Taiwan)';
+ const query='("Federal Reserve" OR FOMC OR ECB OR BOJ OR CPI OR PCE OR inflation OR "central bank" OR "credit spread" OR "bank stress" OR sanctions OR Iran OR Israel OR "Strait of Hormuz" OR OPEC OR oil OR gold OR Bitcoin OR "shipping disruption" OR Ukraine OR Taiwan)';
  const params=new URLSearchParams({query,mode:"ArtList",format:"json",maxrecords:"75",timespan:"24h",sort:"DateDesc"});
+ const sourceUrl="https://api.gdeltproject.org/api/v2/doc/doc?"+params.toString();
  try{
-  const response=await get("https://api.gdeltproject.org/api/v2/doc/doc?"+params.toString(),12000);
+  const response=await get(sourceUrl,12000);
   const contentType=String(response.headers.get("content-type")||"").toLowerCase();
-  if(!contentType.includes("json"))return [];
+  if(!contentType.includes("json"))return {items:[],ok:false,rawCount:0,acceptedCount:0,errorCode:"NON_JSON_RESPONSE"};
   const payload=await response.json();
-  return parseGdeltArticles(payload,ts,24);
- }catch{return [];}
+  const rawCount=Array.isArray(payload?.articles)?payload.articles.length:0;
+  const items=parseGdeltArticles(payload,ts,24).filter(isRelevantMacroArticle);
+  return {items,ok:true,rawCount,acceptedCount:items.length,errorCode:null};
+ }catch(error){
+  return {items:[],ok:false,rawCount:0,acceptedCount:0,errorCode:errorCode(error,"GDELT_FETCH_FAILED")};
+ }
 }
 async function fetchNews(ts){
- const results=await Promise.all(FEEDS.map(async ([id,url,publisher,tier,category])=>{
+ const feedResults=await Promise.all(FEEDS.map(async ([id,url,publisher,tier,category])=>{
   try{
    const body=await (await get(url,12000)).text();
-   return parseFeedXml(body,{id,publisher,tier,category},ts,14);
-  }catch{return [];}
+   const parsed=parseFeedXml(body,{id,publisher,tier,category},ts,14);
+   const accepted=parsed.filter(isRelevantMacroArticle);
+   return {
+    items:accepted,
+    status:{source_id:id,source_url:url,source_name:publisher,tier,category,
+      last_attempt_ms:ts,last_success_ms:ts,last_item_count:parsed.length,
+      last_accepted_count:accepted.length,error_code:null}
+   };
+  }catch(error){
+   return {
+    items:[],
+    status:{source_id:id,source_url:url,source_name:publisher,tier,category,
+      last_attempt_ms:ts,last_success_ms:null,last_item_count:0,
+      last_accepted_count:0,error_code:errorCode(error,"FEED_FETCH_FAILED")}
+   };
+  }
  }));
  const gdelt=await fetchGdeltNews(ts);
+ const gdeltStatus={source_id:"gdelt_global",
+   source_url:"https://api.gdeltproject.org/api/v2/doc/doc",
+   source_name:"GDELT Project",tier:"AGGREGATED",category:"OTHER",
+   last_attempt_ms:ts,last_success_ms:gdelt.ok?ts:null,
+   last_item_count:gdelt.rawCount||0,last_accepted_count:gdelt.acceptedCount||0,
+   error_code:gdelt.errorCode||null};
  const dedup=new Map();
- for(const row of [...results.flat(),...gdelt]){
+ for(const row of [...feedResults.flatMap(x=>x.items),...gdelt.items]){
   if(!dedup.has(row.url))dedup.set(row.url,row);
  }
- return Array.from(dedup.values()).slice(0,200);
+ const items=Array.from(dedup.values()).sort((a,b)=>
+  Number(b.published_at_ms||b.captured_at_ms||0)-Number(a.published_at_ms||a.captured_at_ms||0)
+ ).slice(0,200);
+ return {items,sourceStatus:[...feedResults.map(x=>x.status),gdeltStatus]};
 }
-
 const AI_MODEL="@cf/meta/llama-3.1-8b-instruct-fp8-fast";
 async function runNewsAI(env,ts){
  const latest=await env.DB.prepare("SELECT analyzed_at_ms FROM global_ai_analysis ORDER BY analyzed_at_ms DESC LIMIT 1").first();
