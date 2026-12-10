@@ -348,8 +348,9 @@ const HISTORICAL_EVENT_STUDY_REFRESH_MS=6*3600000;
 async function refreshHistoricalEventStudy(env,ts,previous){
  const cached=previous?.historicalEventStudy||null;
  const cachedAt=Number(cached?.generated_at_ms||0);
+ const cacheWindow=cached?.status==="UNAVAILABLE"?60*60_000:HISTORICAL_EVENT_STUDY_REFRESH_MS;
  if(cached&&cachedAt>0&&cachedAt<=ts+5*60_000&&
-    ts-cachedAt<HISTORICAL_EVENT_STUDY_REFRESH_MS&&cached.status!=="UNAVAILABLE")return cached;
+    ts-cachedAt<cacheWindow)return cached;
  try{
   const lookbackStart=ts-180*86400000;
   const historyStart=ts-730*86400000;
