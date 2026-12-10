@@ -57,6 +57,44 @@ jobs:
           python -m py_compile mofid/live_market_ingest.py
           python -m unittest discover -s tests -p "test_live_market_ingest.py" -v
 
+      - name: Probe public TSETMC CDN from the GitHub runner (read-only; no ingestion)
+        if: github.event_name != 'schedule'
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python - <<'PY'
+          import json
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          from mofid.market_data import fetch_market_watch
+
+          now = datetime.now(ZoneInfo("Asia/Tehran"))
+          try:
+              snapshot = fetch_market_watch(timeout=12, retries=0)
+              rows = snapshot.get("rows", [])
+              today = now.strftime("%Y%m%d")
+              rows_for_today = sum(
+                  1 for row in rows
+                  if isinstance(row, dict) and str(row.get("dEven") or "").strip() == today
+              )
+              print(json.dumps({
+                  "probe": "TSETMC_PUBLIC_CDN",
+                  "source_reachable": True,
+                  "rows_received": len(rows),
+                  "rows_marked_for_tehran_date": rows_for_today,
+                  "observed_at_tehran": now.isoformat(timespec="seconds"),
+                  "purpose": "NETWORK_REACHABILITY_ONLY_NO_QUOTE_INGESTION"
+              }))
+          except Exception as exc:
+              print(json.dumps({
+                  "probe": "TSETMC_PUBLIC_CDN",
+                  "source_reachable": False,
+                  "error_type": type(exc).__name__,
+                  "observed_at_tehran": now.isoformat(timespec="seconds"),
+                  "purpose": "NETWORK_REACHABILITY_ONLY_NO_QUOTE_INGESTION"
+              }))
+          PY
+
       - name: Check public market-feed health and identity cache (read-only)
         env:
           MOFID_MARKET_FEED_URL: "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
