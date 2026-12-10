@@ -429,6 +429,31 @@ console.log("shared macro context requires fresh multi-tier source coverage");
 }
 console.log("fresh independent primary sources suffice without aggregated news providers");
 
+
+{
+  const now=Date.parse("2026-12-10T03:36:00.000Z");
+  const duplicatePrimary=buildTradingContextSnapshot({
+    asOfMs:now,
+    latestRun:{started_at_ms:now-30_000,status:"OK"},
+    quoteSnapshot:{captured_at_ms:now-30_000,quote_count:15,fresh_quote_count:12,closed_quote_count:3},
+    latestNews:{captured_at_ms:now-30_000,article_count:20,recent_count:10,rows:[]},
+    latestAiAnalysis:{analyzed_at_ms:now-30_000,status:"OK",
+      analysis_json:JSON.stringify({as_of:new Date(now-20_000).toISOString(),events:[]})},
+    calendarSync:{last_success_ms:now-30_000,last_event_count:3,error_code:null},
+    sourceHealth:[
+      {source_id:"fed_monetary",source_name:"Federal Reserve",tier:"PRIMARY",last_success_ms:now-30_000},
+      {source_id:"fed_board_calendar",source_name:"Federal Reserve Board",tier:"PRIMARY",last_success_ms:now-30_000}
+    ],
+    upcomingCalendar:[],
+    priceAnalysis:{status:"RESEARCH_CONTEXT_ONLY",globalRegime:"MIXED",assets:{}}
+  });
+  assert.equal(duplicatePrimary.freshness.fresh_primary_source_count,2);
+  assert.equal(duplicatePrimary.freshness.fresh_primary_publisher_count,1);
+  assert.equal(duplicatePrimary.status,"DEGRADED");
+}
+console.log("two feeds from the same official publisher do not satisfy independent-source health");
+
+
 {
   const now=Date.parse("2026-12-10T13:00:00.000Z");
   const past=Date.parse("2026-12-09T19:00:00.000Z");
