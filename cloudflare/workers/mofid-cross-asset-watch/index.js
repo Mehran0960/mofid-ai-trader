@@ -2,6 +2,7 @@ import {
   parseFeedXml,
   parseFomcCalendarHtml,
   parseFedBoardCalendarHtml,
+  parseBlsIcsEvents,
   parseBeaScheduleHtml,
   parseGdeltArticles,
   validateAIEventAssessments,
@@ -141,9 +142,11 @@ function mergeHeadlines(current=[],previous=[],ts=Date.now()){
   const old=byUrl.get(row.url);
   if(!old||Number(row.captured_at_ms||0)>Number(old.captured_at_ms||0))byUrl.set(row.url,row);
  }
- return [...byUrl.values()].sort((a,b)=>
-  Number(b.published_at_ms||b.captured_at_ms||0)-Number(a.published_at_ms||a.captured_at_ms||0)
- ).slice(0,120);
+ return [...byUrl.values()].sort((a,b)=>{
+  const at=Number(a.published_at_ms||a.captured_at_ms||0)+(a.source_tier==="PRIMARY"?90*60_000:0);
+  const bt=Number(b.published_at_ms||b.captured_at_ms||0)+(b.source_tier==="PRIMARY"?90*60_000:0);
+  return bt-at;
+ }).slice(0,120);
 }
 
 function mergeSourceHealth(current=[],previous=[],ts=Date.now()){
@@ -209,6 +212,7 @@ async function buildCalendarSnapshot(env,ts,previous){
  const specs=[
   {id:"fomc",url:"https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",parse:body=>parseFomcCalendarHtml(body,ts)},
   {id:"fed_board",url:fedBoardUrl,parse:body=>parseFedBoardCalendarHtml(body,ts)},
+  {id:"bls",url:"https://www.bls.gov/schedule/news_release/bls.ics",parse:body=>parseBlsIcsEvents(body,ts)},
   {id:"bea",url:"https://www.bea.gov/news/schedule",parse:body=>parseBeaScheduleHtml(body,ts)}
  ];
  const fetched=await Promise.all(specs.map(async spec=>{
