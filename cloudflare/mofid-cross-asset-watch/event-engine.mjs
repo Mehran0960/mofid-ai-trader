@@ -430,9 +430,12 @@ export function normalizeAIAnalysis(analysis) {
   for (const event of analysis.events.slice(0, 4)) {
     if (!event || typeof event !== "object" || Array.isArray(event)) continue;
     const ids = Array.isArray(event.headline_ids)
-      ? [...new Set(event.headline_ids.map(Number).filter(x => Number.isInteger(x) && x > 0))]
+      ? [...new Set(event.headline_ids.map(Number).filter(x => Number.isInteger(x) && x > 0))].slice(0, 3)
       : [];
-    if (ids.length < 1 || ids.length > 3) continue;
+    // The model occasionally cites more than three candidate headlines.
+    // Keep a bounded, deterministic subset and let the independent evidence
+    // validator decide whether they really corroborate the same event.
+    if (ids.length < 1) continue;
     // Workers AI sometimes returns the seven impact fields directly on the
     // event instead of nesting them under "impacts". Accept both shapes.
     const headline = cleanText(event.headline, 300);
