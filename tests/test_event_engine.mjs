@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { classifyMacroEvent, isRelevantMacroArticle, parseFeedXml, parseBlsIcsEvents, parseFomcCalendarHtml, parseFedBoardCalendarHtml, parseBeaScheduleHtml, parseGdeltArticles, validateAIEventAssessments, computeReleaseSurprise, toGlobalMacroNewsDbRecord, decodeAIAnalysisOutput, normalizeAIAnalysis, buildTradingContextSnapshot } from "../cloudflare/mofid-cross-asset-watch/event-engine.mjs";
+import { classifyMacroEvent, isRelevantMacroArticle, parseFeedXml, parseBlsIcsEvents, parseFomcCalendarHtml, parseFedBoardCalendarHtml, parseBeaScheduleHtml, parseGdeltArticles, validateAIEventAssessments, computeReleaseSurprise, toGlobalMacroNewsDbRecord, decodeAIAnalysisOutput, normalizeAIAnalysis, buildTradingContextSnapshot, buildHistoricalEventStudy, classifyQuoteFreshness } from "../cloudflare/mofid-cross-asset-watch/event-engine.mjs";
 const now = Date.parse("2026-12-08T18:00:00Z");
 
 {
@@ -16,7 +16,8 @@ const now = Date.parse("2026-12-08T18:00:00Z");
 { const html = "<h3>2026 FOMC Meetings</h3><p>January 27-28 Statement</p><p>December 8-9* Statement</p><h3>2025 FOMC Meetings</h3><p>December 9-10* Statement</p>"; const rows=parseFomcCalendarHtml(html,now); assert.equal(rows.length,1); assert.equal(rows[0].scheduled_date,"2026-12-09"); assert.equal(rows[0].scheduled_at_ms,null); }
 { const html = '<table><tr><td>December 10 8:30 AM</td><td>News</td><td><a href="/news/2026/pce">Personal Income and Outlays</a></td></tr></table>'; const rows=parseBeaScheduleHtml(html,now); assert.equal(rows.length,1); assert.equal(rows[0].scheduled_at_ms,Date.parse("2026-12-10T13:30:00Z")); assert.equal(rows[0].source_url,"https://www.bea.gov/news/2026/pce"); }
 { const rows=[{id:1,feed_id:"geopolitics",source:"The Wall Street Journal",url:"https://wsj.com/a",title:"Military deployment"},{id:2,feed_id:"geopolitics",source:"The Wall Street Journal",url:"https://wsj.com/b",title:"Follow-up"}]; const one=validateAIEventAssessments({events:[{headline_ids:[1,2],category:"GEOPOLITICS",impacts:{oil:"BULLISH"}}]},rows); assert.equal(one[0].evidence_status,"SINGLE_SOURCE_UNCONFIRMED"); assert.equal(one[0].impacts.oil,"UNCERTAIN"); assert.equal(one[0].probability,null); }
-{ const rows=[{id:1,feed_id:"geopolitics",source:"WSJ",url:"https://wsj.com/a",title:"Military deployment"},{id:2,feed_id:"global_macro",source:"Reuters",url:"https://reuters.com/b",title:"Deployment confirmed"}]; const two=validateAIEventAssessments({events:[{headline_ids:[1,2],category:"GEOPOLITICS",impacts:{oil:"BULLISH"}}]},rows); assert.equal(two[0].evidence_status,"MULTI_PUBLISHER_CORROBORATED"); assert.equal(two[0].impacts.oil,"BULLISH"); }
+{ const rows=[{id:1,feed_id:"geopolitics",source:"WSJ",url:"https://wsj.com/a",title:"Strait of Hormuz military deployment"},{id:2,feed_id:"global_macro",source:"Reuters",url:"https://reuters.com/b",title:"Military deployment near Strait of Hormuz confirmed"}]; const two=validateAIEventAssessments({events:[{headline_ids:[1,2],category:"GEOPOLITICS",impacts:{oil:"BULLISH"}}]},rows); assert.equal(two[0].evidence_status,"MULTI_PUBLISHER_CORROBORATED"); assert.equal(two[0].impacts.oil,"BULLISH"); }
+{ const unrelated=[{id:1,feed_id:"boj_news",source:"Bank of Japan",url:"https://boj.or.jp/a",title:"Basic Figures on Fails (November)"},{id:2,feed_id:"ecb_press",source:"European Central Bank",url:"https://ecb.europa.eu/b",title:"Frank Elderson interview with Milano Finanza"}]; const mismatch=validateAIEventAssessments({events:[{headline_ids:[1,2],category:"MONETARY_POLICY",impacts:{usd:"BULLISH"}}]},unrelated); assert.equal(mismatch[0].evidence_status,"MULTI_PUBLISHER_EVENT_MISMATCH"); assert.equal(mismatch[0].impacts.usd,"UNCERTAIN"); }
 { const official=validateAIEventAssessments({events:[{headline_ids:[1],category:"MONETARY_POLICY",impacts:{usd:"BEARISH"}}]},[{id:1,feed_id:"fed_monetary",source:"Federal Reserve",url:"https://federalreserve.gov/a",title:"FOMC statement"}]); assert.equal(official[0].evidence_status,"OFFICIAL_PRIMARY_SOURCE"); assert.equal(official[0].impacts.usd,"UNCERTAIN"); }
 { const s=computeReleaseSurprise(3.2,3.0,0.05); assert.equal(s.direction,"ABOVE_EXPECTATION"); assert.equal(s.difference,0.2); assert.equal(computeReleaseSurprise(2.0,null).status,"NOT_CALCULABLE"); }
 
@@ -276,6 +277,72 @@ console.log("shared trading context tests: 2 groups passed");
 }
 console.log("future-dated timestamps remain fail-closed");
 
+
+{
+  const now=Date.parse("2026-12-10T09:00:00.000Z");
+  assert.equal(classifyQuoteFreshness({marketState:"UNKNOWN",quoteTimeMs:now-11*60_000,nowMs:now}),"FRESH");
+  assert.equal(classifyQuoteFreshness({marketState:"UNKNOWN",quoteTimeMs:now-45*60_000,nowMs:now}),"CLOSED_LAST_QUOTE");
+  assert.equal(classifyQuoteFreshness({marketState:"REGULAR",quoteTimeMs:now-20*60_000,nowMs:now}),"FRESH");
+  assert.equal(classifyQuoteFreshness({marketState:"REGULAR",quoteTimeMs:now-120*60_000,nowMs:now}),"STALE");
+  assert.equal(classifyQuoteFreshness({marketState:"UNKNOWN",quoteTimeMs:now+10*60_000,nowMs:now}),"STALE");
+}
+console.log("unknown but recent market quotes are freshness-classified by timestamp");
+
+{
+  const asOf=Date.parse("2026-12-10T09:00:00.000Z");
+  const eventAt=Date.parse("2026-12-05T10:00:00.000Z");
+  const day=86400000;
+  const headlines=[
+    {id:"a",feed_id:"global_macro",title:"Strait of Hormuz shipping disruption raises oil supply risk",source:"Reuters",url:"https://reuters.com/a",published_at_ms:eventAt,captured_at_ms:eventAt+30000},
+    {id:"b",feed_id:"geopolitics",title:"Oil shipping risk rises after Strait of Hormuz disruption",source:"Associated Press",url:"https://apnews.com/b",published_at_ms:eventAt+60*60_000,captured_at_ms:eventAt+60*60_000+30000},
+    {id:"future",feed_id:"global_macro",title:"Another Strait of Hormuz shipping disruption",source:"BBC",url:"https://bbc.com/future",published_at_ms:asOf+60_000,captured_at_ms:asOf+60_000}
+  ];
+  const dailyBars=[
+    {symbol:"CL=F",bar_time_ms:eventAt-2*day,close:80},
+    {symbol:"CL=F",bar_time_ms:eventAt-1*day,close:81},
+    {symbol:"CL=F",bar_time_ms:eventAt+day,close:84},
+    {symbol:"CL=F",bar_time_ms:eventAt+2*day,close:82},
+    {symbol:"CL=F",bar_time_ms:eventAt+3*day,close:85},
+    {symbol:"CL=F",bar_time_ms:eventAt+4*day,close:86},
+    {symbol:"CL=F",bar_time_ms:eventAt+5*day,close:88}
+  ];
+  const study=buildHistoricalEventStudy({headlines,dailyBars,asOfMs:asOf,lookbackDays:180,horizons:[1,3],minimumSampleSize:20});
+  assert.equal(study.eligible_event_count,1);
+  assert.equal(study.independently_corroborated_event_count,1);
+  assert.equal(study.groups.length,2);
+  assert.equal(study.groups[0].sample_count,1);
+  assert.equal(study.groups[0].sample_status,"INSUFFICIENT_SAMPLE");
+  assert.equal(study.forecast_authorized,false);
+  assert.equal(study.trade_authority,false);
+}
+console.log("historical event study is chronological, corroboration-aware, and sample-gated");
+
+
+{
+  const asOf=Date.parse("2026-12-10T09:00:00.000Z");
+  const eventAt=Date.parse("2026-12-02T10:00:00.000Z");
+  const headlines=[{
+    id:"official",feed_id:"fed_monetary",title:"Federal Reserve policy rate decision",
+    source:"Federal Reserve",url:"https://federalreserve.gov/a",
+    published_at_ms:eventAt,captured_at_ms:eventAt+30000
+  }];
+  const dailyBars=[
+    {symbol:"GC=F",bar_time_ms:Date.parse("2026-12-01T05:00:00Z"),close:100},
+    {symbol:"GC=F",bar_time_ms:Date.parse("2026-12-02T05:00:00Z"),close:105},
+    {symbol:"GC=F",bar_time_ms:Date.parse("2026-12-03T05:00:00Z"),close:108},
+    {symbol:"GC=F",bar_time_ms:Date.parse("2026-12-04T05:00:00Z"),close:110}
+  ];
+  const study=buildHistoricalEventStudy({headlines,dailyBars,asOfMs:asOf,horizons:[1],minimumSampleSize:2});
+  const group=study.groups.find(x=>x.symbol==="GC=F");
+  // The Dec 2 bar began before the event but its close was not available at 10:00 UTC.
+  // The baseline must therefore be Dec 1 close (100), not the still-forming Dec 2 close (105).
+  assert.equal(group.mean_return_bps,500);
+}
+console.log("daily event study waits for the full bar interval before using its close");
+
+
+
+
 {
   const now=Date.parse("2026-12-10T03:36:00.000Z");
   const common={
@@ -336,5 +403,82 @@ console.log("shared context requires fresh live quotes");
   assert.equal(context.freshness.quality_checks.primary_sources,false);
   assert.equal(context.decision_authority.order_authorized,false);
 }
-console.log("shared macro context requires fresh multi-tier source coverage"); 
+console.log("shared macro context requires fresh multi-tier source coverage");
+
+
+{
+  const now=Date.parse("2026-12-10T03:36:00.000Z");
+  const context=buildTradingContextSnapshot({
+    asOfMs:now,
+    latestRun:{started_at_ms:now-30_000,status:"OK"},
+    quoteSnapshot:{captured_at_ms:now-30_000,quote_count:15,fresh_quote_count:12,closed_quote_count:3},
+    latestNews:{captured_at_ms:now-30_000,article_count:20,recent_count:10,rows:[]},
+    latestAiAnalysis:{analyzed_at_ms:now-30_000,status:"OK",
+      analysis_json:JSON.stringify({as_of:new Date(now-20_000).toISOString(),events:[],risks_fa:[],missing_evidence_fa:[]})},
+    calendarSync:{last_success_ms:now-30_000,last_event_count:3,error_code:null},
+    sourceHealth:[
+      {source_id:"federal_reserve",tier:"PRIMARY",last_success_ms:now-30_000},
+      {source_id:"bls",tier:"PRIMARY",last_success_ms:now-30_000}
+    ],
+    upcomingCalendar:[],
+    priceAnalysis:{status:"RESEARCH_CONTEXT_ONLY",globalRegime:"MIXED",assets:{}}
+  });
+  assert.equal(context.status,"RESEARCH_CONTEXT_READY");
+  assert.equal(context.freshness.quality_checks.primary_sources,true);
+  assert.equal(context.freshness.fresh_primary_publisher_count,2);
+}
+console.log("fresh independent primary sources suffice without aggregated news providers");
+
+
+{
+  const now=Date.parse("2026-12-10T03:36:00.000Z");
+  const duplicatePrimary=buildTradingContextSnapshot({
+    asOfMs:now,
+    latestRun:{started_at_ms:now-30_000,status:"OK"},
+    quoteSnapshot:{captured_at_ms:now-30_000,quote_count:15,fresh_quote_count:12,closed_quote_count:3},
+    latestNews:{captured_at_ms:now-30_000,article_count:20,recent_count:10,rows:[]},
+    latestAiAnalysis:{analyzed_at_ms:now-30_000,status:"OK",
+      analysis_json:JSON.stringify({as_of:new Date(now-20_000).toISOString(),events:[]})},
+    calendarSync:{last_success_ms:now-30_000,last_event_count:3,error_code:null},
+    sourceHealth:[
+      {source_id:"fed_monetary",source_name:"Federal Reserve",tier:"PRIMARY",last_success_ms:now-30_000},
+      {source_id:"fed_board_calendar",source_name:"Federal Reserve Board",tier:"PRIMARY",last_success_ms:now-30_000}
+    ],
+    upcomingCalendar:[],
+    priceAnalysis:{status:"RESEARCH_CONTEXT_ONLY",globalRegime:"MIXED",assets:{}}
+  });
+  assert.equal(duplicatePrimary.freshness.fresh_primary_source_count,2);
+  assert.equal(duplicatePrimary.freshness.fresh_primary_publisher_count,1);
+  assert.equal(duplicatePrimary.status,"DEGRADED");
+}
+console.log("two feeds from the same official publisher do not satisfy independent-source health");
+
+
+{
+  const now=Date.parse("2026-12-10T13:00:00.000Z");
+  const past=Date.parse("2026-12-09T19:00:00.000Z");
+  const future=Date.parse("2026-12-10T13:30:00.000Z");
+  const context=buildTradingContextSnapshot({
+    asOfMs:now,
+    latestRun:{started_at_ms:now-30_000,status:"OK"},
+    quoteSnapshot:{captured_at_ms:now-30_000,quote_count:15,fresh_quote_count:12,closed_quote_count:3},
+    latestNews:{captured_at_ms:now-30_000,article_count:20,recent_count:10,rows:[]},
+    latestAiAnalysis:{analyzed_at_ms:now-30_000,status:"OK",analysis_json:JSON.stringify({as_of:new Date(now-20_000).toISOString(),events:[]})},
+    calendarSync:{last_success_ms:now-30_000,error_code:null},
+    sourceHealth:[{source_id:"fed",tier:"PRIMARY",last_success_ms:now-30_000},{source_id:"bls",tier:"PRIMARY",last_success_ms:now-30_000}],
+    upcomingCalendar:[
+      {event_id:"past",scheduled_date:"2026-12-09",scheduled_at_ms:past,event_name:"FOMC"},
+      {event_id:"future",scheduled_date:"2026-12-10",scheduled_at_ms:future,event_name:"CPI"},
+      {event_id:"future-date-only",scheduled_date:"2026-12-11",scheduled_at_ms:null,event_name:"FOMC"}
+    ],
+    historicalEventStudy:{schema_version:1,generated_at_ms:now-60_000,status:"INSUFFICIENT_SAMPLE",groups:[],eligible_event_count:1},
+    priceAnalysis:{status:"RESEARCH_CONTEXT_ONLY",globalRegime:"MIXED",assets:{}}
+  });
+  assert.deepEqual(context.calendar.upcoming_events.map(x=>x.event_id),["future","future-date-only"]);
+  assert.equal(context.historical_event_study.eligible_event_count,1);
+  assert.equal(context.historical_event_study.trade_authority,false);
+}
+console.log("past calendar events are removed and historical study remains research-only");
+
+ 
 
