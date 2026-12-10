@@ -158,7 +158,8 @@ def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: dateti
         "rows_accepted":sum(len(v) for v in grouped.values()),"rows_rejected":rejected,
         "instruments_restored":len(isins),"samples_replayed":accepted,
         "fresh_ranked_instruments":len(ranked),"market_states":states,
-        "class_diagnostics":diagnostics,"watchlist":watchlist,"top_opportunities":candidates[:3],\n        "central_intelligence":context,
+        "class_diagnostics":diagnostics,"watchlist":watchlist,"top_opportunities":candidates[:3],
+        "central_intelligence":context,
         "qualification":"READ_ONLY_WATCHLIST_ONLY; NOT_BACKTEST_VALIDATED; FRESH_ACCOUNT_PRICE_BAND_FEE_AND_ORDER_RECONCILIATION_REQUIRED",
         "execution_authorized":False,"live_orders_enabled":False
     }
