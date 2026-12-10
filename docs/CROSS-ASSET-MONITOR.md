@@ -86,3 +86,8 @@ The same hub now exposes `GET /trading-context` for both the Mofid and Tabdeal d
 - The hub continues to use its existing 15-minute Cron. Downstream readers reuse the current Mofid/Tabdeal collection cycles; no new Cron is required.
 
 The Mofid scanner may attach this context to its paper watch report without changing candidate scores until a separately validated out-of-sample study proves incremental value. The Tabdeal FAPI monitor may attach the same context beside crypto trade-flow observations; it cannot use news context as a standalone long/short trigger.
+
+
+### Fresh live-quote gate
+
+A full row count is not enough to call the market snapshot fresh: rows labelled `CLOSED_LAST_QUOTE` are not equivalent to live quotes. The shared `/trading-context` endpoint now requires at least **3 of the 15 monitored instruments** to have fresh quotes, as well as at least 70% total symbol coverage and a recent snapshot. If all prices are merely last-known closed-market quotes, the context is `DEGRADED` and the global regime is not promoted to an actionable research bias. This remains a research gate; it does not authorize orders.
