@@ -539,6 +539,8 @@ const CONTEXT_MAX_AGE = Object.freeze({
   calendarSyncMs: 12 * 60 * 60_000
 });
 
+const MIN_FRESH_QUOTE_COUNT = 3;
+
 function validEpoch(value) {
   const number = typeof value === "string" && !/^\d+$/.test(value)
     ? Date.parse(value) : Number(value);
@@ -605,7 +607,7 @@ export function buildTradingContextSnapshot({
   const monitorFresh = runAgeMs !== null && runAgeMs <= CONTEXT_MAX_AGE.monitorRunMs &&
     monitorStatus === "OK";
   const quotesFresh = quoteAgeMs !== null && quoteAgeMs <= CONTEXT_MAX_AGE.quoteSnapshotMs &&
-    quoteCoverage >= 0.7;
+    quoteCoverage >= 0.7 && freshQuoteCount >= MIN_FRESH_QUOTE_COUNT;
   const newsFresh = newsAgeMs !== null && newsAgeMs <= CONTEXT_MAX_AGE.newsCaptureMs &&
     recentNewsCount > 0;
   const aiFresh = aiAgeMs !== null && aiAgeMs <= CONTEXT_MAX_AGE.aiAnalysisMs &&
@@ -670,6 +672,7 @@ export function buildTradingContextSnapshot({
       quote_snapshot_age_ms: quoteAgeMs,
       quote_count: quoteCount,
       fresh_quote_count: freshQuoteCount,
+      minimum_fresh_quote_count: MIN_FRESH_QUOTE_COUNT,
       closed_last_quote_count: closedQuoteCount,
       quote_coverage: Number(quoteCoverage.toFixed(4)),
       fresh_quote_coverage: Number(freshQuoteCoverage.toFixed(4)),
