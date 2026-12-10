@@ -15,6 +15,7 @@ from .native_quote_signals import DEFAULT_NATIVE_POLICIES, qualify_native_quote_
 
 TEHRAN=ZoneInfo("Asia/Tehran")
 DEFAULT_FEED_URL="https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
+DEFAULT_CENTRAL_INTELLIGENCE_URL="https://mofid-cross-asset-watch.m-hoseyni-6966.workers.dev"
 LOOKBACK_HOURS=6
 SYMBOL_LIMIT=300
 SAMPLES_PER_SYMBOL=40
@@ -44,7 +45,57 @@ def fetch_opportunity_history(*, base_url: str=DEFAULT_FEED_URL, opener: Callabl
     return payload
 
 
-def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: datetime|None=None) -> dict:
+
+def fetch_central_intelligence_context(
+    *,
+    base_url: str=DEFAULT_CENTRAL_INTELLIGENCE_URL,
+    opener: Callable=urlopen,
+) -> dict:
+    """Read the shared macro/news context; never converts it into an order signal."""
+    request=Request(base_url.rstrip("/")+"/trading-context",
+        headers={"Accept":"application/json","User-Agent":"mofid-central-intelligence-reader/1.0"},
+        method="GET")
+    try:
+        with opener(request,timeout=20) as response:
+            if not 200 <= int(getattr(response,"status",200)) < 300:
+                raise RuntimeError("CENTRAL_INTELLIGENCE_HTTP_ERROR")
+            payload=json.loads(response.read(2_000_000).decode("utf-8"))
+    except HTTPError as exc:
+        raise RuntimeError("CENTRAL_INTELLIGENCE_HTTP_"+str(exc.code)) from None
+    except (URLError,TimeoutError,OSError,json.JSONDecodeError):
+        raise RuntimeError("CENTRAL_INTELLIGENCE_UNAVAILABLE") from None
+
+    authority=payload.get("decision_authority") if isinstance(payload,dict) else None
+    if (
+        not isinstance(payload,dict)
+        or payload.get("schema_version")!=1
+        or payload.get("service")!="mofid-cross-asset-watch"
+        or payload.get("status") not in {"RESEARCH_CONTEXT_READY","DEGRADED"}
+        or not isinstance(payload.get("freshness"),dict)
+        or not isinstance(payload.get("market_regime"),dict)
+        or not isinstance(authority,dict)
+        or authority.get("buy_sell_instruction") is not None
+        or authority.get("order_authorized") is not False
+        or authority.get("live_orders_enabled") is not False
+        or authority.get("probability") is not None
+    ):
+        raise RuntimeError("CENTRAL_INTELLIGENCE_SCHEMA_OR_AUTHORITY_REJECTED")
+    return {
+        "schema_version":1,
+        "status":payload["status"],
+        "as_of":payload.get("as_of"),
+        "purpose":"RESEARCH_CONTEXT_ONLY",
+        "freshness":payload["freshness"],
+        "market_regime":payload["market_regime"],
+        "event_analysis":payload.get("event_analysis"),
+        "calendar":payload.get("calendar"),
+        "decision_authority":authority,
+        "affects_candidate_rank":False,
+        "order_authorized":False,
+        "live_orders_enabled":False
+    }
+
+def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: datetime|None=None, central_intelligence: Mapping[str,object]|None=None) -> dict:
     current=now or datetime.now(TEHRAN)
     if current.tzinfo is None or current.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
@@ -107,7 +158,7 @@ def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: dateti
         "rows_accepted":sum(len(v) for v in grouped.values()),"rows_rejected":rejected,
         "instruments_restored":len(isins),"samples_replayed":accepted,
         "fresh_ranked_instruments":len(ranked),"market_states":states,
-        "class_diagnostics":diagnostics,"watchlist":watchlist,"top_opportunities":candidates[:3],
+        "class_diagnostics":diagnostics,"watchlist":watchlist,"top_opportunities":candidates[:3],\n        "central_intelligence":context,
         "qualification":"READ_ONLY_WATCHLIST_ONLY; NOT_BACKTEST_VALIDATED; FRESH_ACCOUNT_PRICE_BAND_FEE_AND_ORDER_RECONCILIATION_REQUIRED",
         "execution_authorized":False,"live_orders_enabled":False
     }
@@ -116,7 +167,15 @@ def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: dateti
 def main() -> int:
     try:
         payload=fetch_opportunity_history(base_url=os.environ.get("MOFID_MARKET_FEED_URL",DEFAULT_FEED_URL))
-        report=build_opportunity_report(payload["rows"])
+        try:
+            central=fetch_central_intelligence_context(
+                base_url=os.environ.get("MOFID_CENTRAL_INTELLIGENCE_URL",DEFAULT_CENTRAL_INTELLIGENCE_URL)
+            )
+        except Exception as exc:
+            central={"status":"UNAVAILABLE","purpose":"RESEARCH_CONTEXT_ONLY",
+                "error_code":type(exc).__name__+":"+str(exc)[:100],
+                "affects_candidate_rank":False,"order_authorized":False,"live_orders_enabled":False}
+        report=build_opportunity_report(payload["rows"],central_intelligence=central)
         path=Path(os.environ.get("MOFID_OPPORTUNITY_REPORT_PATH","reports/market-opportunity-watch.json"))
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
