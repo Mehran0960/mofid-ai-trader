@@ -4,7 +4,6 @@ import {
   parseFedBoardCalendarHtml,
   parseBlsIcsEvents,
   parseBeaScheduleHtml,
-  parseGdeltArticles,
   validateAIEventAssessments,
   toGlobalMacroNewsDbRecord,
   isRelevantMacroArticle,
@@ -68,65 +67,31 @@ async function daily(item,ts){
  for(let i=0;i<times.length;i++){const c=num(q.close?.[i]);if(!(c>0))continue;const t=Number(times[i])*1000;if(!t||t>ts+86400000)continue;out.push({symbol,time:t,date:new Date(t).toISOString().slice(0,10),o:num(q.open?.[i]),h:num(q.high?.[i]),l:num(q.low?.[i]),c,v:num(q.volume?.[i]),captured:ts});}
  if(out.length<60)throw Error("HISTORY_LT_60");return out;
 }
-async function fetchGdeltNews(ts){
- const query='("Federal Reserve" OR FOMC OR ECB OR BOJ OR CPI OR PCE OR inflation OR "central bank" OR "credit spread" OR "bank stress" OR sanctions OR Iran OR Israel OR "Strait of Hormuz" OR OPEC OR oil OR gold OR Bitcoin OR "shipping disruption" OR Ukraine OR Taiwan)';
- const params=new URLSearchParams({query,mode:"ArtList",format:"json",maxrecords:"75",timespan:"24h",sort:"DateDesc"});
- const sourceUrl="https://api.gdeltproject.org/api/v2/doc/doc?"+params.toString();
- try{
-  const response=await get(sourceUrl,12000);
-  const contentType=String(response.headers.get("content-type")||"").toLowerCase();
-  if(!contentType.includes("json"))return {items:[],ok:false,rawCount:0,acceptedCount:0,errorCode:"NON_JSON_RESPONSE"};
-  const payload=await response.json();
-  const rawCount=Array.isArray(payload?.articles)?payload.articles.length:0;
-  const items=parseGdeltArticles(payload,ts,24).filter(isRelevantMacroArticle);
-  return {items,ok:true,rawCount,acceptedCount:items.length,errorCode:null};
- }catch(error){
-  return {items:[],ok:false,rawCount:0,acceptedCount:0,errorCode:errorCode(error,"GDELT_FETCH_FAILED")};
- }
-}
 async function fetchNews(ts){
  const feedResults=await Promise.all(FEEDS.map(async ([id,url,publisher,tier,category])=>{
   try{
    const body=await (await get(url,12000)).text();
    const parsed=parseFeedXml(body,{id,publisher,tier,category},ts,14);
    const accepted=parsed.filter(isRelevantMacroArticle);
-   return {
-    items:accepted,
-    status:{source_id:id,source_url:url,source_name:publisher,tier,category,
-      last_attempt_ms:ts,last_success_ms:ts,last_item_count:parsed.length,
-      last_accepted_count:accepted.length,error_code:null}
-   };
+   return {items:accepted,status:{source_id:id,source_url:url,source_name:publisher,tier,category,last_attempt_ms:ts,last_success_ms:ts,last_item_count:parsed.length,last_accepted_count:accepted.length,error_code:null}};
   }catch(error){
-   return {
-    items:[],
-    status:{source_id:id,source_url:url,source_name:publisher,tier,category,
-      last_attempt_ms:ts,last_success_ms:null,last_item_count:0,
-      last_accepted_count:0,error_code:errorCode(error,"FEED_FETCH_FAILED")}
-   };
+   return {items:[],status:{source_id:id,source_url:url,source_name:publisher,tier,category,last_attempt_ms:ts,last_success_ms:null,last_item_count:0,last_accepted_count:0,error_code:errorCode(error,"FEED_FETCH_FAILED")}};
   }
  }));
- const gdelt=await fetchGdeltNews(ts);
- const gdeltStatus={source_id:"gdelt_global",
-   source_url:"https://api.gdeltproject.org/api/v2/doc/doc",
-   source_name:"GDELT Project",tier:"AGGREGATED",category:"OTHER",
-   last_attempt_ms:ts,last_success_ms:gdelt.ok?ts:null,
-   last_item_count:gdelt.rawCount||0,last_accepted_count:gdelt.acceptedCount||0,
-   error_code:gdelt.errorCode||null};
  const dedup=new Map();
- for(const row of [...feedResults.flatMap(x=>x.items),...gdelt.items]){
-  if(!dedup.has(row.url))dedup.set(row.url,row);
- }
- const items=Array.from(dedup.values()).sort((a,b)=>
-  Number(b.published_at_ms||b.captured_at_ms||0)-Number(a.published_at_ms||a.captured_at_ms||0)
- ).slice(0,200);
- return {items,sourceStatus:[...feedResults.map(x=>x.status),gdeltStatus]};
+ for(const row of feedResults.flatMap(x=>x.items)){if(!dedup.has(row.url))dedup.set(row.url,row);}
+ const items=Array.from(dedup.values()).sort((a,b)=>Number(b.published_at_ms||b.captured_at_ms||0)-Number(a.published_at_ms||a.captured_at_ms||0)).slice(0,200);
+ return {items,sourceStatus:feedResults.map(x=>x.status)};
 }
-
 const AI_MODEL="@cf/meta/llama-3.1-8b-instruct-fp8-fast";
 const SNAPSHOT_KEY="macro-intelligence/latest";
 const SNAPSHOT_TTL_SECONDS=172800;
 const NEWS_WINDOW_MS=72*3600000;
 const CALENDAR_REFRESH_MS=6*3600000;
+const CALENDAR_ERROR_RETRY_MS=30*60_000;
+const ARZBIN_MCP_URL="https://hub.arzbin.com/mcp";
+const ARZBIN_REFRESH_MS=30*60_000;
+const ARZBIN_MAX_STALE_MS=2*60*60_000;
 
 async function readSnapshot(env){
  try{
@@ -199,7 +164,9 @@ async function readExistingCalendar(env,ts){
 
 async function buildCalendarSnapshot(env,ts,previous){
  const previousSync=previous?.calendarSync||{};
- if(previousSync.last_success_ms&&ts-Number(previousSync.last_success_ms)<CALENDAR_REFRESH_MS){
+ const lastAttempt=Number(previousSync.last_attempt_ms||previousSync.last_success_ms||0);
+ const refreshWindow=previousSync.error_code?CALENDAR_ERROR_RETRY_MS:CALENDAR_REFRESH_MS;
+ if(lastAttempt>0&&ts-lastAttempt<refreshWindow){
   const stored=await readExistingCalendar(env,ts);
   return {
    events:mergeCalendarEvents([...(previous.calendarEvents||[]),...stored],ts),
