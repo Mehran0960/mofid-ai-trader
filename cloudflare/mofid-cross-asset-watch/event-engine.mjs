@@ -18,7 +18,7 @@ const RULES = [
   ["EQUITIES", /\b(stock market|equities|shares|s&p 500|nasdaq|dow jones|equity index|stock exchange|market rally|market selloff)\b|بورس|سهام|شاخص کل|بازار سرمایه/i],
   ["CRYPTO", /\b(bitcoin|crypto|cryptocurrency|ethereum|digital assets|spot etf|stablecoin)\b|بیت.?کوین|رمزارز|دارایی دیجیتال/i]
 ];
-const PRIMARY = new Set(["fed_monetary", "bls_economic_data", "eia_press", "eia_today", "ecb_press", "ecb_stats", "bis_press", "bis_data_releases", "boj_news"]);
+const PRIMARY = new Set(["fed_monetary", "bls_economic_data", "eia_press", "eia_today", "ecb_press", "ecb_stats", "bis_press", "bis_data_releases", "boj_news", "cbi_news"]);
 const IMPACT_KEYS = ["gold", "oil", "usd", "risk_assets", "iran_fx", "tehran_equities", "crypto"];
 const DIRECTIONS = new Set(["BULLISH", "BEARISH", "NEUTRAL", "UNCERTAIN"]);
 const HORIZONS = new Set(["INTRADAY", "DAYS", "WEEKS", "UNSPECIFIED"]);
