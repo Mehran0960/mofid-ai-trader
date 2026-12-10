@@ -441,9 +441,10 @@ async function refreshHistoricalEventStudy(env,ts,previous){
 
 async function collect(env,ts){
  const previous=await readSnapshot(env);
- const [quotes,newsFetched]=await Promise.all([
+ const [quotes,newsFetched,iranLocalContext]=await Promise.all([
   fetchQuoteUniverse(ts),
-  fetchNews(ts).catch(error=>({items:[],sourceStatus:[],error:errorCode(error,"NEWS_COLLECTION_FAILED")}))
+  fetchNews(ts).catch(error=>({items:[],sourceStatus:[],error:errorCode(error,"NEWS_COLLECTION_FAILED")})),
+  fetchArzbinLocalContext(ts,previous?.iranLocalContext||null)
  ]);
  let priceResult=previous?.priceAnalysis||null;
  let priceAnalysisAtMs=Number(previous?.priceAnalysisAtMs)||0;
@@ -487,6 +488,7 @@ async function collect(env,ts){
   sourceHealth,
   aiAnalysis,
   historicalEventStudy,
+  iranLocalContext,
   calendarEvents:calendar.events,
   calendarSync:calendar.sync,
   priceAnalysis:priceResult,
@@ -536,7 +538,8 @@ function buildContextFromSnapshot(snapshot,nowMs=Date.now()){
   upcomingCalendar:snapshot.calendarEvents||[],
   priceAnalysis:snapshot.priceAnalysis||null,
   sourceHealth:snapshot.sourceHealth||[],
-  historicalEventStudy:snapshot.historicalEventStudy||null
+  historicalEventStudy:snapshot.historicalEventStudy||null,
+  localMarketReferences:snapshot.iranLocalContext||null
  });
 }
 
@@ -563,6 +566,8 @@ export default {
     calendarSync:snapshot?.calendarSync||{last_attempt_ms:null,last_success_ms:null,last_event_count:0,error_code:"NOT_AVAILABLE"},
     upcomingCalendarEvents:snapshot?.calendarEvents?.length||0,
     source_count:snapshot?.sourceHealth?.length||0,
+    iranLocalContextStatus:snapshot?.iranLocalContext?.status||"UNAVAILABLE",
+    iranLocalContextAgeMs:snapshot?.iranLocalContext?.captured_at_ms?Date.now()-snapshot.iranLocalContext.captured_at_ms:null,
     news_count:snapshot?.headlines?.length||0,
     calendar_count:snapshot?.calendarEvents?.length||0,
     storage:"KV_SINGLE_SNAPSHOT",
