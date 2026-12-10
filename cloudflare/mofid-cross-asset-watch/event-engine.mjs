@@ -495,6 +495,48 @@ function publisherKey(publisher, sourceUrl) {
   return name;
 }
 
+
+const EVENT_MATCH_STOPWORDS = new Set([
+  "the","and","for","with","from","into","onto","over","under","after","before","amid",
+  "this","that","these","those","their","there","here","where","when","what","which",
+  "who","why","how","has","have","had","was","were","are","is","be","been","being",
+  "will","would","could","should","may","might","can","not","but","also","than","then",
+  "while","during","because","about","according","says","said","say","announces","announced",
+  "announce","reported","report","reports","update","updates","latest","breaking","new",
+  "news","official","press","release","statement","interview","figures","figure","data",
+  "today","yesterday","tomorrow","week","month","year","years","daily","monthly",
+  "market","markets","economic","economy","financial","global","world","policy","monetary"
+]);
+
+function eventTitleTokens(row = {}) {
+  let title = clean(String(row.title || "")).toLowerCase();
+  title = title
+    .replace(/\bunited states\b|\bu\.s\.\b|\bu\.s\b/g, " usa ")
+    .replace(/\bfederal reserve\b/g, " fed ")
+    .replace(/\beuropean central bank\b/g, " ecb ")
+    .replace(/\bbank of japan\b/g, " boj ")
+    .replace(/\bcentral bank\b/g, " centralbank ")
+    .replace(/\bstrait of hormuz\b/g, " hormuz ");
+  const tokens = title.match(/[a-z0-9\u0600-\u06ff]+/g) || [];
+  return new Set(tokens.filter(token =>
+    token.length >= 3 && !EVENT_MATCH_STOPWORDS.has(token)
+  ));
+}
+
+export function sameUnderlyingEvent(sources) {
+  if (!Array.isArray(sources) || sources.length < 2) return false;
+  const anchor = eventTitleTokens(sources[0]);
+  if (anchor.size < 2) return false;
+  return sources.slice(1).every(row => {
+    const other = eventTitleTokens(row);
+    if (other.size < 2) return false;
+    let shared = 0;
+    for (const token of anchor) if (other.has(token)) shared++;
+    const denominator = Math.min(anchor.size, other.size);
+    return shared >= 2 && denominator > 0 && shared / denominator >= 0.35;
+  });
+}
+
 export function validateAIEventAssessments(analysis, headlines) {
   const byId = new Map(headlines.map(row => [Number(row.id), row]));
   const output = [];
@@ -507,20 +549,21 @@ export function validateAIEventAssessments(analysis, headlines) {
     const sources = ids.map(id => byId.get(id));
     const publishers = new Set(sources.map(x => publisherKey(x.source, x.url)).filter(Boolean));
     const official = sources.some(x => PRIMARY.has(String(x.feed_id || "")));
-    const corroborated = publishers.size >= 2;
+    const independentlyPublished = publishers.size >= 2;
+    const eventMatched = independentlyPublished && sameUnderlyingEvent(sources);
     const impactsIn = event.impacts || {};
     const conditional = {}, impacts = {};
     for (const key of IMPACT_KEYS) {
       conditional[key] = DIRECTIONS.has(impactsIn[key]) ? impactsIn[key] : "UNCERTAIN";
-      impacts[key] = corroborated ? conditional[key] : "UNCERTAIN";
+      impacts[key] = eventMatched ? conditional[key] : "UNCERTAIN";
     }
     output.push({
       category: CATEGORIES.has(event.category) ? event.category : "OTHER",
       horizon: HORIZONS.has(event.horizon) ? event.horizon : "UNSPECIFIED",
       headline_ids: ids,
       headline: String(event.headline || sources[0].title).slice(0, 300),
-      evidence_status: corroborated ? "MULTI_PUBLISHER_CORROBORATED" : official ? "OFFICIAL_PRIMARY_SOURCE" : "SINGLE_SOURCE_UNCONFIRMED",
-      evidence_strength: corroborated ? "HIGHER_BUT_UNCALIBRATED" : official ? "PRIMARY_SOURCE_FACT_ONLY" : "LOW",
+      evidence_status: eventMatched ? "MULTI_PUBLISHER_CORROBORATED" : independentlyPublished ? "MULTI_PUBLISHER_EVENT_MISMATCH" : official ? "OFFICIAL_PRIMARY_SOURCE" : "SINGLE_SOURCE_UNCONFIRMED",
+      evidence_strength: eventMatched ? "HIGHER_BUT_UNCALIBRATED" : official ? "PRIMARY_SOURCE_FACT_ONLY" : "LOW_EVENT_MATCH",
       independent_publisher_count: publishers.size,
       sources: sources.map(x => ({feed_id:x.feed_id, publisher:x.source || "unknown", url:x.url, published_at_ms:x.published_at_ms || null})),
       impacts, conditional_impacts: conditional,
@@ -531,6 +574,164 @@ export function validateAIEventAssessments(analysis, headlines) {
     });
   }
   return output;
+}
+
+
+function median(values) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a,b) => a-b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid-1] + sorted[mid]) / 2;
+}
+
+export function buildHistoricalEventStudy({
+  headlines = [], dailyBars = [], asOfMs = Date.now(),
+  lookbackDays = 180, horizons = [1,3,5,10], minimumSampleSize = 20
+} = {}) {
+  if (!Number.isSafeInteger(asOfMs) || asOfMs <= 0 ||
+      !Number.isFinite(lookbackDays) || lookbackDays < 1 ||
+      !Number.isSafeInteger(minimumSampleSize) || minimumSampleSize < 2 ||
+      !Array.isArray(headlines) || !Array.isArray(dailyBars)) {
+    throw new Error("HISTORICAL_EVENT_STUDY_INPUT_INVALID");
+  }
+
+  const startMs = asOfMs - lookbackDays * 86400000;
+  const rows = headlines.filter(row => {
+    const published = Number(row.published_at_ms);
+    const captured = Number(row.captured_at_ms);
+    return typeof row.title === "string" && row.title.trim() &&
+      Number.isFinite(published) && published >= startMs && published <= asOfMs &&
+      Number.isFinite(captured) && captured <= asOfMs &&
+      typeof row.url === "string" && /^https?:\/\//i.test(row.url);
+  }).sort((a,b) => Number(a.published_at_ms)-Number(b.published_at_ms));
+
+  const clusters = [];
+  for (const row of rows) {
+    const category = classifyMacroEvent(String(row.title || "") + " " + String(row.snippet || ""));
+    if (category === "OTHER") continue;
+    const publisher = publisherKey(row.source, row.url);
+    if (!publisher) continue;
+    const publishedAt = Number(row.published_at_ms);
+    let match = null;
+    for (let i=clusters.length-1;i>=0;i--) {
+      const cluster = clusters[i];
+      if (cluster.category !== category) continue;
+      if (publishedAt - cluster.firstAtMs > 6*3600000) break;
+      if (sameUnderlyingEvent([cluster.rows[0],row])) { match=cluster; break; }
+    }
+    if (match) {
+      if (!match.publishers.has(publisher)) {
+        match.publishers.add(publisher);
+        match.rows.push(row);
+      }
+    } else {
+      clusters.push({
+        category, firstAtMs:publishedAt, rows:[row], publishers:new Set([publisher])
+      });
+    }
+  }
+
+  const eligible = clusters.filter(cluster =>
+    cluster.publishers.size >= 2 ||
+    cluster.rows.some(row => PRIMARY.has(String(row.feed_id || "")))
+  );
+  const barsBySymbol = new Map();
+  for (const row of dailyBars) {
+    const time = Number(row.bar_time_ms);
+    const close = Number(row.close);
+    if (!row.symbol || !Number.isFinite(time) || time > asOfMs ||
+        !Number.isFinite(close) || close <= 0) continue;
+    if (!barsBySymbol.has(row.symbol)) barsBySymbol.set(row.symbol, []);
+    barsBySymbol.get(row.symbol).push({time,close});
+  }
+  for (const values of barsBySymbol.values()) values.sort((a,b)=>a.time-b.time);
+
+  const groups = new Map();
+  const recentEvents = [];
+  let observations = 0;
+  for (const cluster of eligible) {
+    const eventAtMs = Math.min(...cluster.rows.map(row => Number(row.published_at_ms)));
+    let symbolCount = 0;
+    for (const [symbol,bars] of barsBySymbol) {
+      let baseIndex = -1;
+      for (let i=0;i<bars.length;i++) {
+        if (bars[i].time > eventAtMs) break;
+        baseIndex=i;
+      }
+      if (baseIndex < 0) continue;
+      const base = bars[baseIndex];
+      for (const horizon of horizons) {
+        if (!Number.isSafeInteger(horizon) || horizon < 1) continue;
+        const future = bars[baseIndex+horizon];
+        if (!future) continue;
+        const returnBps = (future.close/base.close-1)*10000;
+        const key = [cluster.category,symbol,horizon].join("|");
+        if (!groups.has(key)) groups.set(key,{
+          category:cluster.category,symbol,horizon_sessions:horizon,
+          returns:[],corroborated_event_count:0,primary_only_event_count:0
+        });
+        const group=groups.get(key);
+        group.returns.push(returnBps);
+        if (cluster.publishers.size>=2) group.corroborated_event_count++;
+        else group.primary_only_event_count++;
+        observations++;
+        symbolCount++;
+      }
+    }
+    recentEvents.push({
+      category:cluster.category,
+      event_at_ms:eventAtMs,
+      headline:String(cluster.rows[0]?.title||"").slice(0,220),
+      publisher_count:cluster.publishers.size,
+      evidence_status:cluster.publishers.size>=2?"MULTI_PUBLISHER_MATCHED":"PRIMARY_SOURCE_ONLY",
+      market_symbols_with_returns:symbolCount
+    });
+  }
+
+  const summaries=[...groups.values()].map(group=>{
+    const values=group.returns;
+    const sorted=[...values].sort((a,b)=>a-b);
+    const mean=values.length?values.reduce((sum,value)=>sum+value,0)/values.length:null;
+    const positive=values.filter(value=>value>0).length;
+    return {
+      category:group.category,
+      symbol:group.symbol,
+      horizon_sessions:group.horizon_sessions,
+      sample_count:values.length,
+      mean_return_bps:mean===null?null:Number(mean.toFixed(2)),
+      median_return_bps:median(values)===null?null:Number(median(values).toFixed(2)),
+      positive_rate_pct:values.length?Number((positive/values.length*100).toFixed(1)):null,
+      p25_return_bps:sorted.length?Number(sorted[Math.floor((sorted.length-1)*0.25)].toFixed(2)):null,
+      p75_return_bps:sorted.length?Number(sorted[Math.floor((sorted.length-1)*0.75)].toFixed(2)):null,
+      corroborated_event_count:group.corroborated_event_count,
+      primary_only_event_count:group.primary_only_event_count,
+      sample_status:values.length>=minimumSampleSize?"DESCRIPTIVE_ONLY":"INSUFFICIENT_SAMPLE"
+    };
+  }).sort((a,b)=>b.sample_count-a.sample_count).slice(0,60);
+
+  const strongGroups=summaries.filter(group=>group.sample_count>=minimumSampleSize).length;
+  return {
+    schema_version:1,
+    service:"mofid-cross-asset-watch",
+    generated_at_ms:asOfMs,
+    status:strongGroups>0?"DESCRIPTIVE_READY":"INSUFFICIENT_SAMPLE",
+    lookback_days:lookbackDays,
+    headline_count:rows.length,
+    eligible_event_count:eligible.length,
+    independently_corroborated_event_count:eligible.filter(x=>x.publishers.size>=2).length,
+    market_observation_count:observations,
+    minimum_sample_size:minimumSampleSize,
+    groups:summaries,
+    recent_events:recentEvents.sort((a,b)=>b.event_at_ms-a.event_at_ms).slice(0,8),
+    forecast_authorized:false,
+    trade_authority:false,
+    caveats:[
+      "Historical associations are descriptive, not causal forecasts.",
+      "An event is measured only against market bars available after its publication timestamp.",
+      "Groups below the minimum sample size are not suitable for trading decisions.",
+      "Current historical news coverage is shorter than the full price-history window."
+    ]
+  };
 }
 
 export function computeReleaseSurprise(actual, consensus, tolerance = 0) {
@@ -545,6 +746,22 @@ export function computeReleaseSurprise(actual, consensus, tolerance = 0) {
     tolerance:t, interpretation:"RAW_SURPRISE_ONLY_NO_ASSET_DIRECTION_OR_TRADE_SIGNAL"};
 }
 
+
+
+export function classifyQuoteFreshness({
+  marketState = "UNKNOWN", quoteTimeMs, nowMs = Date.now()
+} = {}) {
+  const quoteAt=Number(quoteTimeMs), now=Number(nowMs);
+  if (!Number.isFinite(now) || now <= 0 || !Number.isFinite(quoteAt) ||
+      quoteAt <= 0 || quoteAt > now + 5*60_000) return "STALE";
+  const age=Math.max(0,now-quoteAt);
+  const state=String(marketState||"UNKNOWN").toUpperCase();
+  if (["REGULAR","PRE","POST"].includes(state)) {
+    return age <= 90*60_000 ? "FRESH" : "STALE";
+  }
+  if (state === "UNKNOWN" && age <= 30*60_000) return "FRESH";
+  return age <= 4*86400000 ? "CLOSED_LAST_QUOTE" : "STALE";
+}
 
 const CONTEXT_MAX_AGE = Object.freeze({
   monitorRunMs: 30 * 60_000,
@@ -581,7 +798,8 @@ export function buildTradingContextSnapshot({
   calendarSync = null,
   upcomingCalendar = [],
   priceAnalysis = null,
-  sourceHealth = []
+  sourceHealth = [],
+  historicalEventStudy = null
 } = {}) {
   if (!Number.isSafeInteger(asOfMs) || asOfMs <= 0 ||
       !Array.isArray(upcomingCalendar)) {
@@ -612,12 +830,23 @@ export function buildTradingContextSnapshot({
     return successAt !== null && successAt <= asOfMs &&
       asOfMs - successAt <= 45 * 60_000;
   });
-  const freshPrimarySourceCount = recentSourceRows.filter(row =>
-    String(row.tier || "").toUpperCase() === "PRIMARY").length;
+  const freshPrimaryRows = recentSourceRows.filter(row =>
+    String(row.tier || "").toUpperCase() === "PRIMARY");
+  const freshPrimarySourceCount = freshPrimaryRows.length;
   const freshAggregatedSourceCount = recentSourceRows.filter(row =>
     String(row.tier || "").toUpperCase() === "AGGREGATED").length;
-  const primarySourcesFresh = freshPrimarySourceCount >= 2 &&
-    freshAggregatedSourceCount >= 1 && recentSourceRows.length >= 3;
+  const primaryPublisherKey = sourceId => {
+    const id=String(sourceId||"").toLowerCase();
+    if (id.startsWith("ecb_")) return "ecb";
+    if (id.startsWith("eia_")) return "eia";
+    if (id.startsWith("bis_")) return "bis";
+    return id;
+  };
+  const freshPrimaryPublisherCount = new Set(
+    freshPrimaryRows.map(row=>primaryPublisherKey(row.source_id)).filter(Boolean)
+  ).size;
+  // Aggregators discover leads; they are not required when independent official sources are healthy.
+  const primarySourcesFresh = freshPrimaryPublisherCount >= 2;
 
   let aiDocument = null;
   if (aiStatus === "OK" && typeof latestAiAnalysis?.analysis_json === "string") {
@@ -670,7 +899,13 @@ export function buildTradingContextSnapshot({
     })).filter(row => row.title && row.url)
     : [];
 
-  const calendar = upcomingCalendar.slice(0, 20).map(row => ({
+  const todayUtc = new Date(asOfMs).toISOString().slice(0,10);
+  const calendar = upcomingCalendar.filter(row => {
+    const scheduledAt=validEpoch(row?.scheduled_at_ms);
+    if (scheduledAt !== null) return scheduledAt > asOfMs;
+    const date=String(row?.scheduled_date||"");
+    return /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= todayUtc;
+  }).slice(0,20).map(row => ({
     event_id: String(row.event_id || ""),
     source_id: String(row.source_id || ""),
     event_name: String(row.event_name || "").slice(0, 250),
@@ -683,6 +918,47 @@ export function buildTradingContextSnapshot({
     status: String(row.status || ""),
     captured_at_ms: validEpoch(row.captured_at_ms)
   })).filter(row => row.event_id && row.scheduled_date);
+
+  const studySource = historicalEventStudy && typeof historicalEventStudy === "object"
+    ? historicalEventStudy : null;
+  const studyAt = validEpoch(studySource?.generated_at_ms);
+  const safeHistoricalStudy = studySource && studySource.schema_version === 1 &&
+    studyAt !== null && studyAt <= asOfMs + 5*60_000 ? {
+      schema_version:1,
+      status:String(studySource.status||"INSUFFICIENT_SAMPLE").slice(0,40),
+      generated_at_ms:studyAt,
+      age_ms:Math.max(0,asOfMs-studyAt),
+      lookback_days:Math.max(0,Number(studySource.lookback_days)||0),
+      headline_count:Math.max(0,Number(studySource.headline_count)||0),
+      eligible_event_count:Math.max(0,Number(studySource.eligible_event_count)||0),
+      independently_corroborated_event_count:Math.max(0,Number(studySource.independently_corroborated_event_count)||0),
+      market_observation_count:Math.max(0,Number(studySource.market_observation_count)||0),
+      minimum_sample_size:Math.max(2,Number(studySource.minimum_sample_size)||20),
+      groups:(Array.isArray(studySource.groups)?studySource.groups:[]).slice(0,40).map(group=>({
+        category:String(group.category||"OTHER").slice(0,40),
+        symbol:String(group.symbol||"").slice(0,40),
+        horizon_sessions:Math.max(1,Number(group.horizon_sessions)||1),
+        sample_count:Math.max(0,Number(group.sample_count)||0),
+        mean_return_bps:Number.isFinite(Number(group.mean_return_bps))?Number(group.mean_return_bps):null,
+        median_return_bps:Number.isFinite(Number(group.median_return_bps))?Number(group.median_return_bps):null,
+        positive_rate_pct:Number.isFinite(Number(group.positive_rate_pct))?Number(group.positive_rate_pct):null,
+        p25_return_bps:Number.isFinite(Number(group.p25_return_bps))?Number(group.p25_return_bps):null,
+        p75_return_bps:Number.isFinite(Number(group.p75_return_bps))?Number(group.p75_return_bps):null,
+        corroborated_event_count:Math.max(0,Number(group.corroborated_event_count)||0),
+        primary_only_event_count:Math.max(0,Number(group.primary_only_event_count)||0),
+        sample_status:String(group.sample_status||"INSUFFICIENT_SAMPLE").slice(0,40)
+      })),
+      recent_events:(Array.isArray(studySource.recent_events)?studySource.recent_events:[]).slice(0,8).map(event=>({
+        category:String(event.category||"OTHER").slice(0,40),
+        event_at_ms:validEpoch(event.event_at_ms),
+        headline:String(event.headline||"").slice(0,220),
+        publisher_count:Math.max(0,Number(event.publisher_count)||0),
+        evidence_status:String(event.evidence_status||"UNCONFIRMED").slice(0,40),
+        market_symbols_with_returns:Math.max(0,Number(event.market_symbols_with_returns)||0)
+      })),
+      forecast_authorized:false,
+      trade_authority:false
+    } : null;
 
   const aiAgeAtAnalysisMs = ageMs(asOfMs, aiDocument?.as_of);
   const status = readyChecks && market.status === "RESEARCH_CONTEXT_ONLY"
@@ -702,6 +978,9 @@ export function buildTradingContextSnapshot({
       quote_count: quoteCount,
       fresh_quote_count: freshQuoteCount,
       minimum_fresh_quote_count: MIN_FRESH_QUOTE_COUNT,
+      fresh_primary_source_count: freshPrimarySourceCount,
+      fresh_primary_publisher_count: freshPrimaryPublisherCount,
+      fresh_aggregated_source_count: freshAggregatedSourceCount,
       closed_last_quote_count: closedQuoteCount,
       quote_coverage: Number(quoteCoverage.toFixed(4)),
       fresh_quote_coverage: Number(freshQuoteCoverage.toFixed(4)),
@@ -737,6 +1016,7 @@ export function buildTradingContextSnapshot({
       probability: null,
       action: "NO_AUTOMATED_TRADE"
     } : null,
+    historical_event_study: safeHistoricalStudy,
     recent_headlines: headlines,
     source_health: sourceRows.slice(0, 30).map(row => ({
       source_id: String(row.source_id || ""),
