@@ -1003,7 +1003,8 @@ export function buildTradingContextSnapshot({
     provider: "Arzbin",
     status: localStatus,
     captured_at_ms: validEpoch(localSource.captured_at_ms),
-    age_ms: Math.max(0, Number(localSource.age_ms) || 0),
+    age_ms: validEpoch(localSource.captured_at_ms) === null
+      ? null : Math.max(0, Number(localSource.age_ms) || 0),
     indicative_only: true,
     affects_trade_direction: false,
     fiat: safeLocalRows(localSource.fiat, row => {
