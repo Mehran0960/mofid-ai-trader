@@ -119,8 +119,17 @@ const AI_MODEL="@cf/meta/llama-3.1-8b-instruct-fp8-fast";
 async function runNewsAI(env,ts){
  const latest=await env.DB.prepare("SELECT analyzed_at_ms FROM global_ai_analysis ORDER BY analyzed_at_ms DESC LIMIT 1").first();
  if(latest?.analyzed_at_ms && ts-Number(latest.analyzed_at_ms)<30*60000)return "COOLDOWN";
- const rows=await env.DB.prepare("SELECT feed_id,title,snippet,source,url,published_at_ms FROM global_macro_news WHERE COALESCE(published_at_ms,captured_at_ms)>=? ORDER BY COALESCE(published_at_ms,captured_at_ms) DESC LIMIT 12").bind(ts-36*3600000).all();
- const headlines=(rows.results||[]).map((row,index)=>({...row,id:index+1}));
+ const [primaryRows,aggregatedRows]=await Promise.all([
+  env.DB.prepare("SELECT feed_id,source_tier,category,title,snippet,source,url,published_at_ms,captured_at_ms FROM global_macro_news WHERE source_tier='PRIMARY' AND COALESCE(published_at_ms,captured_at_ms)>=? ORDER BY COALESCE(published_at_ms,captured_at_ms) DESC LIMIT 12").bind(ts-36*3600000).all(),
+  env.DB.prepare("SELECT feed_id,source_tier,category,title,snippet,source,url,published_at_ms,captured_at_ms FROM global_macro_news WHERE source_tier<>'PRIMARY' AND COALESCE(published_at_ms,captured_at_ms)>=? ORDER BY COALESCE(published_at_ms,captured_at_ms) DESC LIMIT 24").bind(ts-36*3600000).all()
+ ]);
+ const merged=new Map();
+ for(const row of [...(primaryRows.results||[]),...(aggregatedRows.results||[])])if(!merged.has(row.url))merged.set(row.url,row);
+ const headlines=Array.from(merged.values()).sort((a,b)=>{
+  const at=Number(a.published_at_ms||a.captured_at_ms||0)+(a.source_tier==="PRIMARY"?90*60000:0);
+  const bt=Number(b.published_at_ms||b.captured_at_ms||0)+(b.source_tier==="PRIMARY"?90*60000:0);
+  return bt-at;
+ }).slice(0,20).map((row,index)=>({...row,id:index+1}));
  if(!headlines.length)return "NO_HEADLINES";
  if(!env.AI || typeof env.AI.run!=="function"){
   await env.DB.prepare("INSERT INTO global_ai_analysis(analyzed_at_ms,model_id,status,headline_count,error_code) VALUES(?,?,?,?,'AI_BINDING_MISSING')").bind(ts,AI_MODEL,"UNAVAILABLE",headlines.length).run();
@@ -165,7 +174,7 @@ async function runNewsAI(env,ts){
   "Create at most four distinct events. Each event must cite one to three headline IDs that genuinely describe the same underlying event. Do not combine unrelated headlines into one event. If no clear event exists, return an empty events array.",
   "Use only real supplied headline IDs. Do not invent dates, prices, statistics, consensus, probabilities, facts or source details. Do not claim to have read full articles.",
   "A single publisher, syndicated copies, duplicate links, opinion articles and unverified social posts are not independent corroboration. Distinguish an official primary-source announcement from independent multi-publisher corroboration.",
-  "The category must be exactly one of MONETARY_POLICY, INFLATION, GROWTH, GEOPOLITICS, ENERGY, COMMODITIES, FX, RATES, EQUITIES, CRYPTO, OTHER.",
+  "The category must be exactly one of MONETARY_POLICY, INFLATION, GROWTH, FINANCIAL_STABILITY, FISCAL_POLICY, TRADE_POLICY, GEOPOLITICS, ENERGY, COMMODITIES, FX, RATES, EQUITIES, CRYPTO, OTHER.",
   "The horizon must be exactly one of INTRADAY, DAYS, WEEKS, UNSPECIFIED. Each impact must be exactly one of BULLISH, BEARISH, NEUTRAL, UNCERTAIN.",
   "Every event must include headline_ids, a real source-grounded headline, category, horizon, all seven impact keys (gold, oil, usd, risk_assets, iran_fx, tehran_equities, crypto), and a Persian reason_fa.",
   "Use conditional impact hypotheses only. Never infer a market-wide regime from headlines; price-derived regime is separately measured. Never provide buy, sell, hold, order or allocation instructions.",
@@ -262,8 +271,22 @@ async function collect(env,ts){
  const old=await env.DB.prepare("SELECT symbol,MAX(captured_at_ms) updated FROM global_daily_bars GROUP BY symbol").all(),m=new Map((old.results||[]).map(x=>[x.symbol,Number(x.updated)]));
  const due=SYMBOLS.filter(x=>!m.has(x[0])||ts-m.get(x[0])>20*3600000).slice(0,2);let bars=0,historyOK=0;
  for(let i=0;i<due.length;i+=4){const chunk=await Promise.all(due.slice(i,i+4).map(async item=>{try{return await daily(item,ts);}catch{return [];}}));for(const rows of chunk){if(!rows.length)continue;historyOK++;bars+=rows.length;const stmts=rows.map(x=>env.DB.prepare("INSERT INTO global_daily_bars(symbol,bar_time_ms,trade_date,open,high,low,close,volume,captured_at_ms,source) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(symbol,bar_time_ms) DO UPDATE SET open=excluded.open,high=excluded.high,low=excluded.low,close=excluded.close,volume=excluded.volume,captured_at_ms=excluded.captured_at_ms,source=excluded.source").bind(x.symbol,x.time,x.date,x.o,x.h,x.l,x.c,x.v,x.captured,SOURCE));for(let j=0;j<stmts.length;j+=80)await env.DB.batch(stmts.slice(j,j+80));}}
- const lastNews=await env.DB.prepare("SELECT MAX(captured_at_ms) t FROM global_macro_news").first();let headlines=[];
- if(!lastNews?.t||ts-Number(lastNews.t)>15*60000){headlines=await fetchNews(ts);const newsRows=headlines.map(toGlobalMacroNewsDbRecord).filter(Boolean);const stmts=newsRows.map(x=>env.DB.prepare("INSERT OR IGNORE INTO global_macro_news(article_id,feed_id,title,source,url,published_at_ms,captured_at_ms,snippet) VALUES(?,?,?,?,?,?,?,?)").bind(x.article_id,x.feed_id,x.title,x.source,x.url,x.published_at_ms,x.captured_at_ms,x.snippet));for(let i=0;i<stmts.length;i+=80)await env.DB.batch(stmts.slice(i,i+80));}
+ const sourceSync=await env.DB.prepare("SELECT MAX(last_attempt_ms) last_attempt_ms FROM global_macro_source_status").first();
+ let headlines=[],sourceStatuses=[];
+ if(!sourceSync?.last_attempt_ms||ts-Number(sourceSync.last_attempt_ms)>15*60000){
+  const fetched=await fetchNews(ts);
+  headlines=fetched.items;
+  sourceStatuses=fetched.sourceStatus;
+  const newsRows=headlines.map(toGlobalMacroNewsDbRecord).filter(Boolean);
+  const newsStmts=newsRows.map(x=>env.DB.prepare(
+   "INSERT OR IGNORE INTO global_macro_news(article_id,feed_id,title,source,url,published_at_ms,captured_at_ms,snippet,source_tier,category) VALUES(?,?,?,?,?,?,?,?,?,?)"
+  ).bind(x.article_id,x.feed_id,x.title,x.source,x.url,x.published_at_ms,x.captured_at_ms,x.snippet,x.source_tier,x.category));
+  for(let i=0;i<newsStmts.length;i+=80)await env.DB.batch(newsStmts.slice(i,i+80));
+  const sourceStmts=sourceStatuses.map(x=>env.DB.prepare(
+   "INSERT INTO global_macro_source_status(source_id,source_url,source_name,tier,category,last_attempt_ms,last_success_ms,last_item_count,last_accepted_count,error_code,updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_id) DO UPDATE SET source_url=excluded.source_url,source_name=excluded.source_name,tier=excluded.tier,category=excluded.category,last_attempt_ms=excluded.last_attempt_ms,last_success_ms=excluded.last_success_ms,last_item_count=excluded.last_item_count,last_accepted_count=excluded.last_accepted_count,error_code=excluded.error_code,updated_at_ms=excluded.updated_at_ms"
+  ).bind(x.source_id,x.source_url,x.source_name,x.tier,x.category,x.last_attempt_ms,x.last_success_ms,x.last_item_count,x.last_accepted_count,x.error_code,ts));
+  if(sourceStmts.length)await env.DB.batch(sourceStmts);
+ }
  const ok=quotes.filter(x=>["FRESH","CLOSED_LAST_QUOTE"].includes(x.status)).length,failed=quotes.length-ok,status=ok>=Math.ceil(SYMBOLS.length*.7)?"OK":"DEGRADED";
  await env.DB.prepare("UPDATE global_monitor_runs SET completed_at_ms=?,status=?,successful_symbols=?,failed_symbols=?,daily_bars_updated=?,news_items=?,note_code=? WHERE run_id=?").bind(Date.now(),status,ok,failed,bars,headlines.length,"daily_history_ok_"+historyOK+"_of_"+due.length,run).run();
  let aiStatus="NOT_RUN";try{aiStatus=await runNewsAI(env,ts);}catch{aiStatus="FAILED";}
@@ -286,21 +309,24 @@ async function getAnalysis(env){
 }
 async function tradingContext(env) {
  const nowMs=Date.now();
- const [run,quotes,newsStats,newsRows,ai,calendarSync,calendarRows,priceAnalysis]=await Promise.all([
+ const [run,quotes,newsStats,newsRows,ai,calendarSync,calendarRows,priceAnalysis,sourceRows]=await Promise.all([
   env.DB.prepare("SELECT run_id,started_at_ms,completed_at_ms,status,successful_symbols,failed_symbols,note_code FROM global_monitor_runs ORDER BY started_at_ms DESC LIMIT 1").first(),
   env.DB.prepare("SELECT captured_at_ms,COUNT(*) quote_count,SUM(CASE WHEN status='FRESH' THEN 1 ELSE 0 END) fresh_quote_count,SUM(CASE WHEN status='CLOSED_LAST_QUOTE' THEN 1 ELSE 0 END) closed_quote_count FROM global_market_snapshots WHERE captured_at_ms=(SELECT MAX(captured_at_ms) FROM global_market_snapshots) GROUP BY captured_at_ms").first(),
-  env.DB.prepare("SELECT COUNT(*) article_count,SUM(CASE WHEN COALESCE(published_at_ms,captured_at_ms)>=? THEN 1 ELSE 0 END) recent_count,MAX(captured_at_ms) captured_at_ms FROM global_macro_news").bind(nowMs-36*3600000).first(),
-  env.DB.prepare("SELECT feed_id,title,source,url,published_at_ms,captured_at_ms FROM global_macro_news ORDER BY COALESCE(published_at_ms,captured_at_ms) DESC LIMIT 20").all(),
+  env.DB.prepare("SELECT COUNT(*) article_count,SUM(CASE WHEN COALESCE(published_at_ms,captured_at_ms)>=? THEN 1 ELSE 0 END) recent_count FROM global_macro_news").bind(nowMs-36*3600000).first(),
+  env.DB.prepare("SELECT feed_id,source_tier,category,title,source,url,published_at_ms,captured_at_ms FROM global_macro_news ORDER BY CASE WHEN source_tier='PRIMARY' THEN 0 ELSE 1 END,COALESCE(published_at_ms,captured_at_ms) DESC LIMIT 40").all(),
   env.DB.prepare("SELECT analyzed_at_ms,status,headline_count,analysis_json,error_code FROM global_ai_analysis ORDER BY analyzed_at_ms DESC LIMIT 1").first(),
   env.DB.prepare("SELECT last_attempt_ms,last_success_ms,last_event_count,error_code FROM global_calendar_sync_state WHERE id=1").first(),
   env.DB.prepare("SELECT event_id,source_id,event_name,event_category,country_code,scheduled_date,scheduled_at_ms,time_zone,time_precision,status,captured_at_ms FROM global_macro_calendar WHERE scheduled_date>=date('now','-1 day') ORDER BY scheduled_date,CASE WHEN scheduled_at_ms IS NULL THEN 1 ELSE 0 END,scheduled_at_ms LIMIT 20").all(),
-  getAnalysis(env)
+  getAnalysis(env),
+  env.DB.prepare("SELECT source_id,source_name,tier,category,last_attempt_ms,last_success_ms,last_item_count,last_accepted_count,error_code FROM global_macro_source_status ORDER BY CASE WHEN tier='PRIMARY' THEN 0 ELSE 1 END,source_name").all()
  ]);
+ const sourceHealth=sourceRows?.results||[];
+ const lastNewsAttempt=sourceHealth.reduce((max,row)=>Math.max(max,Number(row.last_attempt_ms)||0),0)||null;
  const context=buildTradingContextSnapshot({
   asOfMs:nowMs,latestRun:run,quoteSnapshot:quotes,
-  latestNews:{...(newsStats||{}),rows:newsRows?.results||[]},
+  latestNews:{...(newsStats||{}),captured_at_ms:lastNewsAttempt,rows:newsRows?.results||[]},
   latestAiAnalysis:ai,calendarSync,upcomingCalendar:calendarRows?.results||[],
-  priceAnalysis
+  priceAnalysis,sourceHealth
  });
  return json(context);
 }
@@ -310,7 +336,8 @@ export default {
  if(u.pathname==="/health"){const [run,cnt,h,n,ai,calendar,sync]=await Promise.all([env.DB.prepare("SELECT * FROM global_monitor_runs ORDER BY started_at_ms DESC LIMIT 1").first(),env.DB.prepare("SELECT COUNT(*) n FROM global_market_snapshots WHERE captured_at_ms=(SELECT MAX(captured_at_ms) FROM global_market_snapshots)").first(),env.DB.prepare("SELECT COUNT(DISTINCT symbol) n,MAX(captured_at_ms) t FROM global_daily_bars").first(),env.DB.prepare("SELECT COUNT(*) n,MAX(captured_at_ms) t FROM global_macro_news").first(),env.DB.prepare("SELECT analyzed_at_ms,status,model_id,headline_count,error_code FROM global_ai_analysis ORDER BY analyzed_at_ms DESC LIMIT 1").first(),env.DB.prepare("SELECT COUNT(*) n FROM global_macro_calendar WHERE scheduled_date>=date('now','-1 day')").first(),env.DB.prepare("SELECT last_attempt_ms,last_success_ms,last_event_count,error_code FROM global_calendar_sync_state WHERE id=1").first()]);return json({service:"mofid-cross-asset-watch",schedule:"*/15 * * * *",lastRun:run||null,latestQuotes:cnt?.n||0,dailyHistorySymbols:h?.n||0,dailyHistoryUpdatedAt:h?.t||null,newsCount:n?.n||0,newsUpdatedAt:n?.t||null,lastAIAnalysis:ai||null,upcomingCalendarEvents:calendar?.n||0,calendarSync:sync||null,liveOrdersEnabled:false});}
  if(u.pathname==="/latest"){const r=await env.DB.prepare("SELECT * FROM global_market_snapshots WHERE captured_at_ms=(SELECT MAX(captured_at_ms) FROM global_market_snapshots) ORDER BY symbol").all();return json({rows:r.results||[]});}
  if(u.pathname==="/calendar"){const limit=Math.max(1,Math.min(100,Number(u.searchParams.get("limit"))||50));const rows=await env.DB.prepare("SELECT event_id,source_id,source_url,event_name,event_category,country_code,scheduled_date,scheduled_at_ms,time_zone,time_precision,status,captured_at_ms FROM global_macro_calendar WHERE scheduled_date>=date('now','-1 day') ORDER BY scheduled_date,CASE WHEN scheduled_at_ms IS NULL THEN 1 ELSE 0 END,scheduled_at_ms LIMIT ?").bind(limit).all();return json({rows:rows.results||[]});}
- if(u.pathname==="/news"){const n=Math.max(1,Math.min(100,Number(u.searchParams.get("limit"))||50)),r=await env.DB.prepare("SELECT * FROM global_macro_news ORDER BY COALESCE(published_at_ms,captured_at_ms) DESC LIMIT ?").bind(n).all();return json({rows:r.results||[]});}
+ if(u.pathname==="/sources"){const r=await env.DB.prepare("SELECT source_id,source_url,source_name,tier,category,last_attempt_ms,last_success_ms,last_item_count,last_accepted_count,error_code,updated_at_ms FROM global_macro_source_status ORDER BY CASE WHEN tier='PRIMARY' THEN 0 ELSE 1 END,source_name").all();return json({rows:r.results||[]});}
+  if(u.pathname==="/news"){const n=Math.max(1,Math.min(100,Number(u.searchParams.get("limit"))||50)),r=await env.DB.prepare("SELECT * FROM global_macro_news ORDER BY COALESCE(published_at_ms,captured_at_ms) DESC LIMIT ?").bind(n).all();return json({rows:r.results||[]});}
  if(u.pathname==="/ai-analysis"){const r=await env.DB.prepare("SELECT * FROM global_ai_analysis ORDER BY analyzed_at_ms DESC LIMIT 1").first();return json(r||{status:"NOT_ANALYZED_YET"});}
  if(u.pathname==="/analysis")return json(await getAnalysis(env));
  if(u.pathname==="/trading-context")return await tradingContext(env);
