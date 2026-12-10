@@ -4,7 +4,6 @@ import {
   parseFedBoardCalendarHtml,
   parseBlsIcsEvents,
   parseBeaScheduleHtml,
-  parseGdeltArticles,
   validateAIEventAssessments,
   toGlobalMacroNewsDbRecord,
   isRelevantMacroArticle,
@@ -68,71 +67,126 @@ async function daily(item,ts){
  for(let i=0;i<times.length;i++){const c=num(q.close?.[i]);if(!(c>0))continue;const t=Number(times[i])*1000;if(!t||t>ts+86400000)continue;out.push({symbol,time:t,date:new Date(t).toISOString().slice(0,10),o:num(q.open?.[i]),h:num(q.high?.[i]),l:num(q.low?.[i]),c,v:num(q.volume?.[i]),captured:ts});}
  if(out.length<60)throw Error("HISTORY_LT_60");return out;
 }
-async function fetchGdeltNews(ts){
- const query='("Federal Reserve" OR FOMC OR ECB OR BOJ OR CPI OR PCE OR inflation OR "central bank" OR "credit spread" OR "bank stress" OR sanctions OR Iran OR Israel OR "Strait of Hormuz" OR OPEC OR oil OR gold OR Bitcoin OR "shipping disruption" OR Ukraine OR Taiwan)';
- const params=new URLSearchParams({query,mode:"ArtList",format:"json",maxrecords:"75",timespan:"24h",sort:"DateDesc"});
- const sourceUrl="https://api.gdeltproject.org/api/v2/doc/doc?"+params.toString();
- try{
-  const response=await get(sourceUrl,12000);
-  const contentType=String(response.headers.get("content-type")||"").toLowerCase();
-  if(!contentType.includes("json"))return {items:[],ok:false,rawCount:0,acceptedCount:0,errorCode:"NON_JSON_RESPONSE"};
-  const payload=await response.json();
-  const rawCount=Array.isArray(payload?.articles)?payload.articles.length:0;
-  const items=parseGdeltArticles(payload,ts,24).filter(isRelevantMacroArticle);
-  return {items,ok:true,rawCount,acceptedCount:items.length,errorCode:null};
- }catch(error){
-  return {items:[],ok:false,rawCount:0,acceptedCount:0,errorCode:errorCode(error,"GDELT_FETCH_FAILED")};
- }
-}
 async function fetchNews(ts){
  const feedResults=await Promise.all(FEEDS.map(async ([id,url,publisher,tier,category])=>{
   try{
    const body=await (await get(url,12000)).text();
    const parsed=parseFeedXml(body,{id,publisher,tier,category},ts,14);
    const accepted=parsed.filter(isRelevantMacroArticle);
-   return {
-    items:accepted,
-    status:{source_id:id,source_url:url,source_name:publisher,tier,category,
-      last_attempt_ms:ts,last_success_ms:ts,last_item_count:parsed.length,
-      last_accepted_count:accepted.length,error_code:null}
-   };
+   return {items:accepted,status:{source_id:id,source_url:url,source_name:publisher,tier,category,last_attempt_ms:ts,last_success_ms:ts,last_item_count:parsed.length,last_accepted_count:accepted.length,error_code:null}};
   }catch(error){
-   return {
-    items:[],
-    status:{source_id:id,source_url:url,source_name:publisher,tier,category,
-      last_attempt_ms:ts,last_success_ms:null,last_item_count:0,
-      last_accepted_count:0,error_code:errorCode(error,"FEED_FETCH_FAILED")}
-   };
+   return {items:[],status:{source_id:id,source_url:url,source_name:publisher,tier,category,last_attempt_ms:ts,last_success_ms:null,last_item_count:0,last_accepted_count:0,error_code:errorCode(error,"FEED_FETCH_FAILED")}};
   }
  }));
- const gdelt=await fetchGdeltNews(ts);
- const gdeltStatus={source_id:"gdelt_global",
-   source_url:"https://api.gdeltproject.org/api/v2/doc/doc",
-   source_name:"GDELT Project",tier:"AGGREGATED",category:"OTHER",
-   last_attempt_ms:ts,last_success_ms:gdelt.ok?ts:null,
-   last_item_count:gdelt.rawCount||0,last_accepted_count:gdelt.acceptedCount||0,
-   error_code:gdelt.errorCode||null};
  const dedup=new Map();
- for(const row of [...feedResults.flatMap(x=>x.items),...gdelt.items]){
-  if(!dedup.has(row.url))dedup.set(row.url,row);
- }
- const items=Array.from(dedup.values()).sort((a,b)=>
-  Number(b.published_at_ms||b.captured_at_ms||0)-Number(a.published_at_ms||a.captured_at_ms||0)
- ).slice(0,200);
- return {items,sourceStatus:[...feedResults.map(x=>x.status),gdeltStatus]};
+ for(const row of feedResults.flatMap(x=>x.items)){if(!dedup.has(row.url))dedup.set(row.url,row);}
+ const items=Array.from(dedup.values()).sort((a,b)=>Number(b.published_at_ms||b.captured_at_ms||0)-Number(a.published_at_ms||a.captured_at_ms||0)).slice(0,200);
+ return {items,sourceStatus:feedResults.map(x=>x.status)};
 }
-
 const AI_MODEL="@cf/meta/llama-3.1-8b-instruct-fp8-fast";
 const SNAPSHOT_KEY="macro-intelligence/latest";
 const SNAPSHOT_TTL_SECONDS=172800;
 const NEWS_WINDOW_MS=72*3600000;
 const CALENDAR_REFRESH_MS=6*3600000;
+const CALENDAR_ERROR_RETRY_MS=30*60_000;
+const ARZBIN_MCP_URL="https://hub.arzbin.com/mcp";
+const ARZBIN_REFRESH_MS=30*60_000;
+const ARZBIN_MAX_STALE_MS=2*60*60_000;
 
 async function readSnapshot(env){
  try{
   const raw=await env.SHARED_MACRO_STATE.get(SNAPSHOT_KEY);
   return raw?JSON.parse(raw):null;
  }catch{return null;}
+}
+
+async function callArzbinTool(name,args,id){
+ const response=await fetch(ARZBIN_MCP_URL,{
+  method:"POST",
+  headers:{"content-type":"application/json","accept":"application/json, text/event-stream"},
+  body:JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params:{name,arguments:args}}),
+  signal:AbortSignal.timeout(9000)
+ });
+ if(!response.ok)throw Error("ARZBIN_HTTP_"+response.status);
+ const raw=await response.text();
+ const dataLine=raw.split(/\r?\n/).filter(line=>line.startsWith("data:")).pop();
+ if(!dataLine)throw Error("ARZBIN_MCP_EMPTY_RESPONSE");
+ let envelope;
+ try{envelope=JSON.parse(dataLine.slice(5).trim());}catch{throw Error("ARZBIN_MCP_INVALID_JSON");}
+ if(envelope.error||!envelope.result)throw Error("ARZBIN_MCP_TOOL_FAILED");
+ const result=envelope.result;
+ if(result.structuredContent&&typeof result.structuredContent==="object")return result.structuredContent;
+ const block=Array.isArray(result.content)?result.content.find(x=>x?.type==="text")?.text:null;
+ if(typeof block==="string"){try{return JSON.parse(block);}catch{throw Error("ARZBIN_MCP_INVALID_TOOL_DATA");}}
+ throw Error("ARZBIN_MCP_MISSING_TOOL_DATA");
+}
+
+function arzbinTimestamp(value,now){
+ const parsed=Date.parse(String(value||""));
+ return Number.isFinite(parsed)&&parsed>0&&parsed<=now+5*60_000&&now-parsed<=ARZBIN_MAX_STALE_MS?parsed:null;
+}
+function arzbinPrice(value){
+ const parsed=Number(value);
+ return Number.isFinite(parsed)&&parsed>0?parsed:null;
+}
+function normalizeArzbinFiat(raw,now){
+ const timestamp=arzbinTimestamp(raw?.generatedAtUtc,now);
+ if(!timestamp)return [];
+ return (Array.isArray(raw?.data)?raw.data:[]).slice(0,8).map(row=>{
+  const code=String(row?.code||"").trim().toUpperCase();
+  const buy=arzbinPrice(row?.buy),sell=arzbinPrice(row?.sell),url=String(row?.canonicalUrl||"");
+  if(!["USD","EUR","AED","GBP","TRY"].includes(code)||(!buy&&!sell)||!url.startsWith("https://www.arzbin.com/"))return null;
+  return {code,name:String(row?.name||"").slice(0,100),buy_toman:buy,sell_toman:sell,change:String(row?.change||"").slice(0,20),canonical_url:url.slice(0,500)};
+ }).filter(Boolean);
+}
+function normalizeArzbinGold(raw){
+ return (Array.isArray(raw?.data)?raw.data:[]).slice(0,8).map(row=>{
+  const code=String(row?.code||"").trim().toUpperCase();
+  const buy=arzbinPrice(row?.buy),sell=arzbinPrice(row?.sell),url=String(row?.canonicalUrl||"");
+  if(!["EMAMI","AZADI","GOLD_GRAM","NIM","ROB"].includes(code)||(!buy&&!sell)||!url.startsWith("https://www.arzbin.com/"))return null;
+  return {code,name:String(row?.name||"").slice(0,100),category:String(row?.category||"").slice(0,20),buy_toman:buy,sell_toman:sell,change:String(row?.change||"").slice(0,20),canonical_url:url.slice(0,500)};
+ }).filter(Boolean);
+}
+function normalizeArzbinCrypto(raw,now){
+ return (Array.isArray(raw?.data)?raw.data:[]).slice(0,8).map(row=>{
+  const code=String(row?.code||"").trim().toUpperCase();
+  const toman=arzbinPrice(row?.tomanPrice),usd=arzbinPrice(row?.usdPrice),url=String(row?.canonicalUrl||"");
+  const updated=arzbinTimestamp(row?.updatedAt,now);
+  if(!["USDT","BTC","ETH","SOL","XRP","DOGE"].includes(code)||(!toman&&!usd)||!updated||row?.isStale===true||!url.startsWith("https://www.arzbin.com/"))return null;
+  return {code,name:String(row?.name||"").slice(0,80),toman_price:toman,usd_price:usd,
+   change_24h_pct:Number.isFinite(Number(row?.change24h))?Number(row.change24h):null,
+   change_7d_pct:Number.isFinite(Number(row?.change7d))?Number(row.change7d):null,
+   is_stale:false,updated_at:new Date(updated).toISOString(),canonical_url:url.slice(0,500)};
+ }).filter(Boolean);
+}
+
+async function fetchArzbinLocalContext(now,previous){
+ const previousAt=Number(previous?.captured_at_ms||0);
+ if(previousAt>0&&now-previousAt<ARZBIN_REFRESH_MS&&["READY","PARTIAL"].includes(previous?.status)){
+  return {...previous,age_ms:Math.max(0,now-previousAt),cached:true};
+ }
+ const specs=[
+  ["fiat","get_latest_fiat_rates",{codes:["USD","EUR","AED"]},now+1],
+  ["gold","get_latest_gold_rates",{types:["EMAMI","AZADI","GOLD_GRAM"]},now+2],
+  ["crypto","get_latest_crypto_rates",{symbols:["USDT","BTC","ETH"]},now+3]
+ ];
+ const results=await Promise.all(specs.map(async ([key,name,args,id])=>{
+  try{return {key,data:await callArzbinTool(name,args,id),ok:true};}catch{return {key,data:null,ok:false};}
+ }));
+ const keyed=Object.fromEntries(results.map(row=>[row.key,row]));
+ const fiat=keyed.fiat?.ok?normalizeArzbinFiat(keyed.fiat.data,now):[];
+ const gold=keyed.gold?.ok?normalizeArzbinGold(keyed.gold.data):[];
+ const crypto=keyed.crypto?.ok?normalizeArzbinCrypto(keyed.crypto.data,now):[];
+ const any=fiat.length+gold.length+crypto.length>0;
+ const complete=fiat.some(row=>row.code==="USD")&&gold.length>0&&crypto.some(row=>row.code==="USDT");
+ if(any)return {provider:"Arzbin",status:complete?"READY":"PARTIAL",captured_at_ms:now,age_ms:0,fetched_at_ms:now,fiat,gold,crypto,
+  indicative_only:true,affects_trade_direction:false,order_authorized:false,live_orders_enabled:false,
+  failed_categories:results.filter(row=>!row.ok).map(row=>row.key)};
+ if(previousAt>0&&now-previousAt<=ARZBIN_MAX_STALE_MS)return {...previous,status:"STALE",age_ms:Math.max(0,now-previousAt),
+  last_error:"ARZBIN_REFRESH_FAILED",affects_trade_direction:false,order_authorized:false,live_orders_enabled:false};
+ return {provider:"Arzbin",status:"UNAVAILABLE",captured_at_ms:now,age_ms:null,fetched_at_ms:now,fiat:[],gold:[],crypto:[],
+  indicative_only:true,affects_trade_direction:false,order_authorized:false,live_orders_enabled:false,
+  failed_categories:results.filter(row=>!row.ok).map(row=>row.key)};
 }
 
 function mergeHeadlines(current=[],previous=[],ts=Date.now()){
@@ -199,7 +253,9 @@ async function readExistingCalendar(env,ts){
 
 async function buildCalendarSnapshot(env,ts,previous){
  const previousSync=previous?.calendarSync||{};
- if(previousSync.last_success_ms&&ts-Number(previousSync.last_success_ms)<CALENDAR_REFRESH_MS){
+ const lastAttempt=Number(previousSync.last_attempt_ms||previousSync.last_success_ms||0);
+ const refreshWindow=previousSync.error_code?CALENDAR_ERROR_RETRY_MS:CALENDAR_REFRESH_MS;
+ if(lastAttempt>0&&ts-lastAttempt<refreshWindow){
   const stored=await readExistingCalendar(env,ts);
   return {
    events:mergeCalendarEvents([...(previous.calendarEvents||[]),...stored],ts),
@@ -385,9 +441,10 @@ async function refreshHistoricalEventStudy(env,ts,previous){
 
 async function collect(env,ts){
  const previous=await readSnapshot(env);
- const [quotes,newsFetched]=await Promise.all([
+ const [quotes,newsFetched,iranLocalContext]=await Promise.all([
   fetchQuoteUniverse(ts),
-  fetchNews(ts).catch(error=>({items:[],sourceStatus:[],error:errorCode(error,"NEWS_COLLECTION_FAILED")}))
+  fetchNews(ts).catch(error=>({items:[],sourceStatus:[],error:errorCode(error,"NEWS_COLLECTION_FAILED")})),
+  fetchArzbinLocalContext(ts,previous?.iranLocalContext||null)
  ]);
  let priceResult=previous?.priceAnalysis||null;
  let priceAnalysisAtMs=Number(previous?.priceAnalysisAtMs)||0;
@@ -431,6 +488,7 @@ async function collect(env,ts){
   sourceHealth,
   aiAnalysis,
   historicalEventStudy,
+  iranLocalContext,
   calendarEvents:calendar.events,
   calendarSync:calendar.sync,
   priceAnalysis:priceResult,
@@ -480,7 +538,8 @@ function buildContextFromSnapshot(snapshot,nowMs=Date.now()){
   upcomingCalendar:snapshot.calendarEvents||[],
   priceAnalysis:snapshot.priceAnalysis||null,
   sourceHealth:snapshot.sourceHealth||[],
-  historicalEventStudy:snapshot.historicalEventStudy||null
+  historicalEventStudy:snapshot.historicalEventStudy||null,
+  localMarketReferences:snapshot.iranLocalContext||null
  });
 }
 
@@ -507,6 +566,8 @@ export default {
     calendarSync:snapshot?.calendarSync||{last_attempt_ms:null,last_success_ms:null,last_event_count:0,error_code:"NOT_AVAILABLE"},
     upcomingCalendarEvents:snapshot?.calendarEvents?.length||0,
     source_count:snapshot?.sourceHealth?.length||0,
+    iranLocalContextStatus:snapshot?.iranLocalContext?.status||"UNAVAILABLE",
+    iranLocalContextAgeMs:snapshot?.iranLocalContext?.captured_at_ms?Date.now()-snapshot.iranLocalContext.captured_at_ms:null,
     news_count:snapshot?.headlines?.length||0,
     calendar_count:snapshot?.calendarEvents?.length||0,
     storage:"KV_SINGLE_SNAPSHOT",

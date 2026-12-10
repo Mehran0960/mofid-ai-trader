@@ -45,6 +45,71 @@ def _safe_http_url(value: object) -> str:
     return text if parsed.scheme in {"http", "https"} and parsed.netloc else ""
 
 
+
+def _positive_number(value: object) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if number > 0 and number < float("inf") else None
+
+
+def _normalize_local_market_references(value: object, *, now_ms: int) -> dict:
+    raw = value if isinstance(value, dict) else {}
+    status = raw.get("status")
+    if status not in {"READY", "PARTIAL", "STALE", "UNAVAILABLE"}:
+        status = "UNAVAILABLE"
+    captured = _epoch(raw.get("captured_at_ms"))
+    age = max(0, now_ms - captured) if captured else None
+
+    fiat = []
+    for row in (raw.get("fiat") if isinstance(raw.get("fiat"), list) else [])[:8]:
+        if not isinstance(row, dict):
+            continue
+        url = _safe_http_url(row.get("canonical_url"))
+        code = _text(row.get("code"), 12).upper()
+        buy, sell = _positive_number(row.get("buy_toman")), _positive_number(row.get("sell_toman"))
+        if code not in {"USD", "EUR", "AED", "GBP", "TRY"} or not url or not (buy or sell):
+            continue
+        fiat.append({"code": code, "name": _text(row.get("name"), 100),
+                     "buy_toman": buy, "sell_toman": sell,
+                     "change": _text(row.get("change"), 20), "canonical_url": url})
+
+    gold = []
+    for row in (raw.get("gold") if isinstance(raw.get("gold"), list) else [])[:8]:
+        if not isinstance(row, dict):
+            continue
+        url = _safe_http_url(row.get("canonical_url"))
+        code = _text(row.get("code"), 20).upper()
+        buy, sell = _positive_number(row.get("buy_toman")), _positive_number(row.get("sell_toman"))
+        if code not in {"EMAMI", "AZADI", "GOLD_GRAM", "NIM", "ROB"} or not url or not (buy or sell):
+            continue
+        gold.append({"code": code, "name": _text(row.get("name"), 100),
+                     "category": _text(row.get("category"), 20),
+                     "buy_toman": buy, "sell_toman": sell,
+                     "change": _text(row.get("change"), 20), "canonical_url": url})
+
+    crypto = []
+    for row in (raw.get("crypto") if isinstance(raw.get("crypto"), list) else [])[:8]:
+        if not isinstance(row, dict):
+            continue
+        url = _safe_http_url(row.get("canonical_url"))
+        code = _text(row.get("code"), 12).upper()
+        toman, usd = _positive_number(row.get("toman_price")), _positive_number(row.get("usd_price"))
+        if code not in {"USDT", "BTC", "ETH", "SOL", "XRP", "DOGE"} or not url or not (toman or usd):
+            continue
+        crypto.append({"code": code, "name": _text(row.get("name"), 80),
+                       "toman_price": toman, "usd_price": usd,
+                       "change_24h_pct": row.get("change_24h_pct") if isinstance(row.get("change_24h_pct"), (int, float)) else None,
+                       "change_7d_pct": row.get("change_7d_pct") if isinstance(row.get("change_7d_pct"), (int, float)) else None,
+                       "is_stale": row.get("is_stale") is True,
+                       "updated_at": _text(row.get("updated_at"), 40), "canonical_url": url})
+
+    return {"provider": "Arzbin", "status": status, "captured_at_ms": captured,
+            "age_ms": age, "indicative_only": True, "affects_trade_direction": False,
+            "fiat": fiat, "gold": gold, "crypto": crypto}
+
+
 def unavailable_shared_macro_context(reason: str) -> dict:
     return {
         "status": "UNAVAILABLE",
@@ -59,6 +124,7 @@ def unavailable_shared_macro_context(reason: str) -> dict:
         "upcoming_events": [],
         "events": [],
         "historical_event_study": None,
+        "local_market_references": {"provider": "Arzbin", "status": "UNAVAILABLE", "indicative_only": True, "affects_trade_direction": False, "fiat": [], "gold": [], "crypto": []},
         "research_only": True,
         "affects_trade_direction": False,
         "order_authorized": False,
@@ -202,6 +268,7 @@ def normalize_shared_macro_context(payload: object, *, now_ms: int | None = None
         "upcoming_events": upcoming,
         "events": events,
         "historical_event_study": study_summary,
+        "local_market_references": _normalize_local_market_references(payload.get("local_market_references"), now_ms=now),
         "research_only": True,
         "affects_trade_direction": False,
         "order_authorized": False,

@@ -240,6 +240,35 @@ console.log("event-engine tests: 14 groups passed");
   assert.equal(context.decision_authority.order_authorized,false);
   assert.equal(context.decision_authority.live_orders_enabled,false);
 }
+
+{
+  const now=Date.parse("2026-12-10T20:00:00.000Z");
+  const context=buildTradingContextSnapshot({
+    asOfMs:now,
+    latestRun:{started_at_ms:now-60_000,status:"OK"},
+    quoteSnapshot:{captured_at_ms:now-60_000,quote_count:15,fresh_quote_count:12,closed_quote_count:3},
+    latestNews:{captured_at_ms:now-60_000,article_count:20,recent_count:10,rows:[]},
+    calendarSync:{last_success_ms:now-60_000,last_event_count:4,error_code:null},
+    sourceHealth:[
+      {source_id:"fed",tier:"PRIMARY",last_success_ms:now-30_000},
+      {source_id:"cbi",tier:"PRIMARY",last_success_ms:now-30_000}
+    ],
+    priceAnalysis:{status:"RESEARCH_CONTEXT_ONLY",globalRegime:"MIXED",score:0,assets:{}},
+    localMarketReferences:{
+      provider:"untrusted-label",status:"READY",captured_at_ms:now-30_000,age_ms:30_000,
+      fiat:[{code:"USD",name:"US Dollar",buy_toman:291000,sell_toman:293000,change:"up",canonical_url:"https://www.arzbin.com/currency/usd-to-toman"}],
+      gold:[{code:"GOLD_GRAM",name:"Gold",buy_toman:0,sell_toman:26000000,canonical_url:"https://www.arzbin.com/gold"}],
+      crypto:[{code:"USDT",name:"Tether",toman_price:298000,usd_price:1,change_24h_pct:0.2,change_7d_pct:0.1,is_stale:false,updated_at:"2026-12-10T20:00:00Z",canonical_url:"https://www.arzbin.com/crypto"}]
+    }
+  });
+  assert.equal(context.local_market_references.provider,"Arzbin");
+  assert.equal(context.local_market_references.fiat[0].sell_toman,293000);
+  assert.equal(context.local_market_references.gold[0].buy_toman,null);
+  assert.equal(context.local_market_references.indicative_only,true);
+  assert.equal(context.local_market_references.affects_trade_direction,false);
+  assert.equal(context.decision_authority.order_authorized,false);
+}
+
 {
   const now=Date.parse("2026-12-10T03:15:00.000Z");
   const context=buildTradingContextSnapshot({

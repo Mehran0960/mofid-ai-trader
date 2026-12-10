@@ -89,6 +89,7 @@ def fetch_central_intelligence_context(
         "market_regime":payload["market_regime"],
         "event_analysis":payload.get("event_analysis"),
         "calendar":payload.get("calendar"),
+        "local_market_references":payload.get("local_market_references") if isinstance(payload.get("local_market_references"),dict) else None,
         "decision_authority":authority,
         "affects_candidate_rank":False,
         "order_authorized":False,
