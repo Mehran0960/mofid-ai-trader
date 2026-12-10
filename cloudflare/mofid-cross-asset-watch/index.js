@@ -214,7 +214,7 @@ async function buildCalendarSnapshot(env,ts,previous){
   {id:"fed_board",url:fedBoardUrl,parse:body=>parseFedBoardCalendarHtml(body,ts)},
   {id:"bls",url:"https://www.bls.gov/schedule/news_release/bls.ics",parse:body=>parseBlsIcsEvents(body,ts)},
   {id:"bea",url:"https://www.bea.gov/news/schedule",parse:body=>parseBeaScheduleHtml(body,ts)}
- ];;
+ ];
  const fetched=await Promise.all(specs.map(async spec=>{
   try{
    const body=await (await get(spec.url,15000)).text();
