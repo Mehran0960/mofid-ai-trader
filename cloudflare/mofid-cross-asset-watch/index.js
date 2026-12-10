@@ -165,12 +165,7 @@ function mergeSourceHealth(current=[],previous=[],ts=Date.now()){
 }
 
 async function fetchQuoteUniverse(ts){
- const out=[];
- for(let i=0;i<SYMBOLS.length;i+=5){
-  const batch=await Promise.all(SYMBOLS.slice(i,i+5).map(x=>quote(x,ts)));
-  out.push(...batch);
- }
- return out;
+ return Promise.all(SYMBOLS.map(x=>quote(x,ts)));
 }
 
 function quoteSummary(quotes,ts){
@@ -343,11 +338,20 @@ async function analyzeNews(env,ts,headlines,quotes,priceAnalysis){
 
 async function collect(env,ts){
  const previous=await readSnapshot(env);
- const [quotes,newsFetched,priceResult]=await Promise.all([
+ const [quotes,newsFetched]=await Promise.all([
   fetchQuoteUniverse(ts),
-  fetchNews(ts).catch(error=>({items:[],sourceStatus:[],error:errorCode(error,"NEWS_COLLECTION_FAILED")})),
-  getAnalysis(env).catch(error=>({status:"UNCONFIRMED",globalRegime:"UNCONFIRMED",assets:{},reason:errorCode(error,"DAILY_HISTORY_UNAVAILABLE")}))
+  fetchNews(ts).catch(error=>({items:[],sourceStatus:[],error:errorCode(error,"NEWS_COLLECTION_FAILED")}))
  ]);
+ let priceResult=previous?.priceAnalysis||null;
+ let priceAnalysisAtMs=Number(previous?.priceAnalysisAtMs)||0;
+ if(!priceResult||!priceAnalysisAtMs||ts-priceAnalysisAtMs>=6*3600000){
+  try{
+   priceResult=await getAnalysis(env);
+   priceAnalysisAtMs=ts;
+  }catch(error){
+   priceResult=priceResult||{status:"UNCONFIRMED",globalRegime:"UNCONFIRMED",assets:{},reason:errorCode(error,"DAILY_HISTORY_UNAVAILABLE")};
+  }
+ }
  const currentHeadlines=Array.isArray(newsFetched.items)?newsFetched.items:[];
  const headlines=mergeHeadlines(currentHeadlines,previous?.headlines||[],ts);
  const previousSources=Array.isArray(previous?.sourceHealth)?previous.sourceHealth:[];
@@ -381,6 +385,7 @@ async function collect(env,ts){
   calendarEvents:calendar.events,
   calendarSync:calendar.sync,
   priceAnalysis:priceResult,
+  priceAnalysisAtMs,
   collection:{
    news_status:newsFetched.error?"ERROR":(successfulSources.length>=3?"OK":"PARTIAL"),
    news_source_successes:successfulSources.length,
@@ -472,7 +477,7 @@ function metrics(rows){
  return {status:n>=60?"USABLE_FOR_RESEARCH":"LIMITED_HISTORY",n,return1d:ret(1),return5d:ret(5),return20d:ret(20),return60d:ret(60),sma20:s20,sma50:s50,sma200:s200,trend:s20&&s50&&last>s20&&s20>s50?"UPTREND":s20&&s50&&last<s20&&s20<s50?"DOWNTREND":"MIXED"};
 }
 async function getAnalysis(env){
- const q=await env.DB.prepare("SELECT symbol,bar_time_ms,close FROM global_daily_bars ORDER BY symbol,bar_time_ms DESC").all(),g={};
+ const q=await env.DB.prepare("SELECT symbol,bar_time_ms,close FROM (SELECT symbol,bar_time_ms,close,ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY bar_time_ms DESC) AS row_num FROM global_daily_bars) WHERE row_num<=250 ORDER BY symbol,bar_time_ms DESC").all(),g={};
  for(const x of q.results||[]){g[x.symbol]??=[];if(g[x.symbol].length<250)g[x.symbol].push(x);}
  const assets={};for(const [sym,name,group] of SYMBOLS)assets[sym]={name,group,...metrics((g[sym]||[]).slice().reverse())};
  const sp=assets["^GSPC"]||{},nd=assets["^NDX"]||{},v=assets["^VIX"]||{},d=assets["DX-Y.NYB"]||{},cu=assets["HG=F"]||{},valid=[sp.return20d,nd.return20d,v.return20d,d.return20d].filter(Number.isFinite);
