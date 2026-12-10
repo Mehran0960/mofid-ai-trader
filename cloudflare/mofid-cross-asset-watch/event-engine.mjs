@@ -4,22 +4,26 @@ const MONTHS = {
 };
 
 const RULES = [
-  ["MONETARY_POLICY", /\b(fomc|federal reserve|central bank|interest rate|rate decision|ecb|bank of england|boj|monetary policy)\b|نرخ بهره|بانک مرکزی|سیاست پولی/i],
-  ["INFLATION", /\b(cpi|pce|ppi|inflation|consumer price|producer price|wage growth)\b|تورم|شاخص قیمت/i],
-  ["GROWTH", /\b(gdp|payrolls|employment|unemployment|retail sales|industrial production|pmi|recession)\b|رشد اقتصادی|اشتغال/i],
-  ["GEOPOLITICS", /\b(war|military|missile|troops|naval|sanction|sanctions|ceasefire|invasion|conflict|strait of hormuz|red sea|taiwan|ukraine|iran|israel)\b|جنگ|تحریم|تنش|ناو|موشک|تنگه هرمز/i],
-  ["ENERGY", /\b(oil|crude|brent|wti|natural gas|opec|petroleum|energy supply|pipeline|lng)\b|نفت|گاز|انرژی|اوپک/i],
-  ["COMMODITIES", /\b(gold|silver|copper|aluminum|wheat|corn|soybean|commodity|commodities)\b|طلا|نقره|مس|آلومینیوم|کالا/i],
-  ["FX", /\b(fx|foreign exchange|currency|dollar|euro|yen|yuan|exchange rate)\b|ارز|دلار|یورو|نرخ ارز/i],
-  ["RATES", /\b(treasury yield|bond yield|yield curve|auction|government bond)\b|بازده اوراق|حراج اوراق/i],
-  ["EQUITIES", /\b(stock market|equities|shares|s&p 500|nasdaq|dow jones|equity index)\b|بورس|سهام|شاخص/i],
-  ["CRYPTO", /\b(bitcoin|crypto|cryptocurrency|ethereum|digital assets)\b|بیت.?کوین|رمزارز/i]
+  ["MONETARY_POLICY", /\b(fomc|federal reserve|central bank|interest rate|rate decision|ecb|bank of england|boj|monetary policy|policy rate|quantitative easing|quantitative tightening)\b|نرخ بهره|بانک مرکزی|سیاست پولی|پایه پولی/i],
+  ["INFLATION", /\b(cpi|pce|ppi|inflation|consumer price|producer price|wage growth|price pressures)\b|تورم|شاخص قیمت|هزینه زندگی/i],
+  ["GROWTH", /\b(gdp|payrolls|employment|unemployment|retail sales|industrial production|pmi|recession|consumer spending|business activity)\b|رشد اقتصادی|اشتغال|تولید ناخالص/i],
+  ["FINANCIAL_STABILITY", /\b(bank run|bank failure|bank stress|financial stability|credit crunch|credit spread|liquidity stress|systemic risk|capital adequacy|sovereign default|debt crisis|funding stress)\b|بحران بانکی|ریسک سیستمی|ثبات مالی|بحران بدهی|نقدینگی بانکی/i],
+  ["FISCAL_POLICY", /\b(budget deficit|fiscal policy|government debt|debt ceiling|sovereign debt|public spending|tax policy|government borrowing)\b|کسری بودجه|سیاست مالی|بدهی دولت|مالیات|اوراق دولتی/i],
+  ["TRADE_POLICY", /\b(tariff|tariffs|trade war|trade restriction|export control|import duty|trade deal|customs duty)\b|تعرفه|جنگ تجاری|محدودیت صادرات|محدودیت واردات/i],
+  ["GEOPOLITICS", /\b(war|military|missile|troops|naval|sanction|sanctions|ceasefire|invasion|conflict|strait of hormuz|red sea|taiwan|ukraine|iran|israel|shipping disruption|supply disruption)\b|جنگ|تحریم|تنش|ناو|موشک|تنگه هرمز|اختلال کشتیرانی/i],
+  ["ENERGY", /\b(oil|crude|brent|wti|natural gas|opec|petroleum|energy supply|pipeline|lng|refinery|oil production)\b|نفت|گاز|انرژی|اوپک|پالایشگاه/i],
+  ["COMMODITIES", /\b(gold|silver|copper|aluminum|wheat|corn|soybean|commodity|commodities|precious metals)\b|طلا|نقره|مس|آلومینیوم|کالا|فلزات گرانبها/i],
+  ["FX", /\b(fx|foreign exchange|currency|dollar|euro|yen|yuan|exchange rate|devaluation|foreign reserves)\b|ارز|دلار|یورو|نرخ ارز|ذخایر ارزی|کاهش ارزش پول/i],
+  ["RATES", /\b(treasury yield|bond yield|yield curve|auction|government bond|bond market|real yield)\b|بازده اوراق|حراج اوراق|بازار بدهی/i],
+  ["EQUITIES", /\b(stock market|equities|shares|s&p 500|nasdaq|dow jones|equity index|stock exchange|market rally|market selloff)\b|بورس|سهام|شاخص کل|بازار سرمایه/i],
+  ["CRYPTO", /\b(bitcoin|crypto|cryptocurrency|ethereum|digital assets|spot etf|stablecoin)\b|بیت.?کوین|رمزارز|دارایی دیجیتال/i]
 ];
-const PRIMARY = new Set(["fed_monetary", "bls_economic_data", "eia_press", "eia_today", "ecb_press", "ecb_stats"]);
+const PRIMARY = new Set(["fed_monetary", "bls_economic_data", "eia_press", "eia_today", "ecb_press", "ecb_stats", "bis_press", "bis_data_releases", "boj_news"]);
 const IMPACT_KEYS = ["gold", "oil", "usd", "risk_assets", "iran_fx", "tehran_equities", "crypto"];
 const DIRECTIONS = new Set(["BULLISH", "BEARISH", "NEUTRAL", "UNCERTAIN"]);
-const CATEGORIES = new Set(["MONETARY_POLICY", "INFLATION", "GROWTH", "GEOPOLITICS", "ENERGY", "COMMODITIES", "FX", "RATES", "EQUITIES", "CRYPTO", "OTHER"]);
-const HORIZONS = new Set(["INTRADAY", "DAYS", "WEEKS", "UNSPECIFIED"]);
+const CATEGORIES = new Set(["MONETARY_POLICY", "INFLATION", "GROWTH", "FINANCIAL_STABILITY", "FISCAL_POLICY", "TRADE_POLICY", "GEOPOLITICS", "ENERGY", "COMMODITIES", "FX", "RATES", "EQUITIES", "CRYPTO", "OTHER"]);
+const MACRO_RELEVANCE = /\b(econom(?:y|ic|ics)|financial|finance|market|markets|central bank|interest rate|policy rate|inflation|cpi|pce|ppi|gdp|payroll|employment|unemployment|treasury|bond|yield|credit|liquidity|bank|debt|deficit|currency|dollar|euro|yen|yuan|exchange rate|forex|fx|gold|silver|copper|oil|crude|brent|wti|opec|natural gas|energy|commodity|commodities|stock market|equities|shares|equity index|bitcoin|crypto|cryptocurrency|ethereum|etf|tariff|sanction|sanctions|trade war|export control|shipping|strait of hormuz|red sea|iran|israel|ukraine|taiwan|geopolitical|sovereign|default|imf|world bank|bis|ecb|boj|fomc|federal reserve|fed)\b|اقتصاد|اقتصادی|مالی|بازار|بانک مرکزی|نرخ بهره|تورم|شاخص قیمت|اشتغال|بیکاری|تولید ناخالص|اوراق|بازده|اعتبار|نقدینگی|بانک|بدهی|کسری بودجه|ارز|دلار|یورو|نرخ ارز|طلا|نقره|مس|نفت|گاز|انرژی|اوپک|بورس|سهام|شاخص کل|بیت.?کوین|رمزارز|صندوق|تعرفه|تحریم|جنگ|تنگه هرمز|کشتیرانی|صادرات|واردات/i;
+const OFF_TOPIC = /\b(athletics|baseball|basketball|football|soccer|nfl|nba|nhl|mlb|hockey|college sports|sports betting|funeral|mortuary|obituary|racing|race results|wedding|celebrity gossip)\b|فوتبال|بسکتبال|والیبال|ورزشی|درگذشت|مراسم خاکسپاری/i;
 
 function decode(value = "") {
   return String(value).replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
@@ -62,6 +66,14 @@ export function classifyMacroEvent(value = "") {
   const source = String(value);
   for (const [category, pattern] of RULES) if (pattern.test(source)) return category;
   return "OTHER";
+}
+
+export function isRelevantMacroArticle(row = {}) {
+  if (String(row.source_tier || "").toUpperCase() === "PRIMARY") return true;
+  const text = String(row.title || "") + " " + String(row.snippet || "");
+  if (!MACRO_RELEVANCE.test(text)) return false;
+  if (OFF_TOPIC.test(text) && !/\b(financial|econom|market|inflation|central bank|interest rate|oil|gold|currency|trade policy|tariff|sanction)\b|اقتصاد|مالی|بازار|تورم|نرخ ارز|نرخ بهره|بانک مرکزی|طلا|نفت|تحریم/i.test(text)) return false;
+  return true;
 }
 
 export function parseFeedXml(xml, metadata, capturedAt = Date.now(), maxAgeDays = 14) {
@@ -327,7 +339,9 @@ export function toGlobalMacroNewsDbRecord(row) {
     url,
     published_at_ms: Number.isFinite(publishedAt) ? Math.trunc(publishedAt) : null,
     captured_at_ms: capturedAt,
-    snippet: typeof row?.snippet === "string" ? row.snippet.slice(0, 1200) : null
+    snippet: typeof row?.snippet === "string" ? row.snippet.slice(0, 1200) : null,
+    source_tier: String(row?.source_tier || (PRIMARY.has(feedId) ? "PRIMARY" : "AGGREGATED")).toUpperCase(),
+    category: CATEGORIES.has(row?.category) ? row.category : classifyMacroEvent(title)
   };
 }
 
@@ -565,7 +579,8 @@ export function buildTradingContextSnapshot({
   latestAiAnalysis = null,
   calendarSync = null,
   upcomingCalendar = [],
-  priceAnalysis = null
+  priceAnalysis = null,
+  sourceHealth = []
 } = {}) {
   if (!Number.isSafeInteger(asOfMs) || asOfMs <= 0 ||
       !Array.isArray(upcomingCalendar)) {
@@ -590,6 +605,18 @@ export function buildTradingContextSnapshot({
   const monitorStatus = String(latestRun?.status || "NOT_RUN");
   const calendarStatus = String(calendarSync?.error_code ? "PARTIAL" :
     calendarSync?.last_success_ms ? "OK" : "UNAVAILABLE");
+  const sourceRows = Array.isArray(sourceHealth) ? sourceHealth : [];
+  const recentSourceRows = sourceRows.filter(row => {
+    const successAt = validEpoch(row?.last_success_ms);
+    return successAt !== null && successAt <= asOfMs &&
+      asOfMs - successAt <= 45 * 60_000;
+  });
+  const freshPrimarySourceCount = recentSourceRows.filter(row =>
+    String(row.tier || "").toUpperCase() === "PRIMARY").length;
+  const freshAggregatedSourceCount = recentSourceRows.filter(row =>
+    String(row.tier || "").toUpperCase() === "AGGREGATED").length;
+  const primarySourcesFresh = freshPrimarySourceCount >= 2 &&
+    freshAggregatedSourceCount >= 1 && recentSourceRows.length >= 3;
 
   let aiDocument = null;
   if (aiStatus === "OK" && typeof latestAiAnalysis?.analysis_json === "string") {
@@ -620,9 +647,10 @@ export function buildTradingContextSnapshot({
     quotes: quotesFresh,
     news: newsFresh,
     ai: aiFresh,
-    calendar: calendarFresh
+    calendar: calendarFresh,
+    primary_sources: primarySourcesFresh
   };
-  const readyChecks = monitorFresh && quotesFresh && newsFresh && aiFresh && calendarFresh;
+  const readyChecks = monitorFresh && quotesFresh && newsFresh && aiFresh && calendarFresh && primarySourcesFresh;
   const market = priceAnalysis && typeof priceAnalysis === "object"
     ? priceAnalysis : {status:"UNCONFIRMED", globalRegime:"UNCONFIRMED", assets:{}};
   const events = aiDocument ? aiDocument.events.slice(0, 6) : [];
@@ -709,6 +737,17 @@ export function buildTradingContextSnapshot({
       action: "NO_AUTOMATED_TRADE"
     } : null,
     recent_headlines: headlines,
+    source_health: sourceRows.slice(0, 30).map(row => ({
+      source_id: String(row.source_id || ""),
+      source_name: String(row.source_name || "").slice(0, 120),
+      tier: String(row.tier || "AGGREGATED"),
+      category: String(row.category || "OTHER"),
+      last_attempt_ms: validEpoch(row.last_attempt_ms),
+      last_success_ms: validEpoch(row.last_success_ms),
+      last_item_count: Math.max(0, Number(row.last_item_count) || 0),
+      last_accepted_count: Math.max(0, Number(row.last_accepted_count) || 0),
+      error_code: row.error_code ? String(row.error_code).slice(0, 100) : null
+    })),
     calendar: {
       last_success_ms: validEpoch(calendarSync?.last_success_ms),
       last_event_count: Math.max(0, Number(calendarSync?.last_event_count) || 0),
