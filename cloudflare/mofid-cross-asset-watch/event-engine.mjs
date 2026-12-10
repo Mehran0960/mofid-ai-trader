@@ -841,15 +841,21 @@ export function buildTradingContextSnapshot({
   const freshPrimarySourceCount = freshPrimaryRows.length;
   const freshAggregatedSourceCount = recentSourceRows.filter(row =>
     String(row.tier || "").toUpperCase() === "AGGREGATED").length;
-  const primaryPublisherKey = sourceId => {
-    const id=String(sourceId||"").toLowerCase();
-    if (id.startsWith("ecb_")) return "ecb";
-    if (id.startsWith("eia_")) return "eia";
-    if (id.startsWith("bis_")) return "bis";
-    return id;
+  const primaryPublisherKey = row => {
+    const id=String(row?.source_id||"").toLowerCase();
+    const name=String(row?.source_name||"").toLowerCase();
+    const identity=id+" "+name;
+    if (id.startsWith("ecb_") || /european central bank/.test(name)) return "ecb";
+    if (id.startsWith("eia_") || /energy information administration/.test(name)) return "eia";
+    if (id.startsWith("bis_") || /bank for international settlements/.test(name)) return "bis";
+    if (id.startsWith("fed_") || id.startsWith("federal_reserve") || /federal reserve/.test(name)) return "fed";
+    if (id.startsWith("bls_") || id.startsWith("bureau_of_labor") || /bureau of labor statistics/.test(name)) return "bls";
+    if (id.startsWith("boj_") || id.startsWith("bank_of_japan") || /bank of japan/.test(name)) return "boj";
+    if (id.startsWith("cbi_") || id.startsWith("central_bank_of_iran") || /central bank of iran|بانک مرکزی ایران/.test(name)) return "cbi";
+    return id || identity.trim();
   };
   const freshPrimaryPublisherCount = new Set(
-    freshPrimaryRows.map(row=>primaryPublisherKey(row.source_id)).filter(Boolean)
+    freshPrimaryRows.map(primaryPublisherKey).filter(Boolean)
   ).size;
   // Aggregators discover leads; they are not required when independent official sources are healthy.
   const primarySourcesFresh = freshPrimaryPublisherCount >= 2;
