@@ -159,6 +159,12 @@ export function parseBlsIcsEvents(ics, nowMs = Date.now()) {
     const value = start.slice(colon + 1).trim();
     const zoneMatch = params.match(/TZID=([^;:]+)/i);
     let zone = zoneMatch ? zoneMatch[1] : "America/New_York";
+    const zoneAliases = new Map([
+      ["US-Eastern", "America/New_York"],
+      ["US/Eastern", "America/New_York"],
+      ["EST5EDT", "America/New_York"]
+    ]);
+    zone = zoneAliases.get(zone) || zone;
     const name = unescapeIcs(summary.slice(summary.indexOf(":") + 1));
     let date = null, timeMs = null, precision = "DATE_ONLY";
     if (/^\d{8}$/.test(value)) {
@@ -892,7 +898,11 @@ export function buildTradingContextSnapshot({
     calendar: calendarFresh,
     primary_sources: primarySourcesFresh
   };
-  const readyChecks = monitorFresh && quotesFresh && newsFresh && aiFresh && calendarFresh && primarySourcesFresh;
+  // AI is a supplemental interpretation layer, not a prerequisite for sharing
+  // verified primary-source news, market quotes, calendars or observed regime data.
+  // Keep quality_checks.ai visible; downstream consumers can show headlines and
+  // calendars while explicitly reporting that event interpretation is unavailable.
+  const readyChecks = monitorFresh && quotesFresh && newsFresh && calendarFresh && primarySourcesFresh;
   const market = priceAnalysis && typeof priceAnalysis === "object"
     ? priceAnalysis : {status:"UNCONFIRMED", globalRegime:"UNCONFIRMED", assets:{}};
   const events = aiDocument ? aiDocument.events.slice(0, 6) : [];
