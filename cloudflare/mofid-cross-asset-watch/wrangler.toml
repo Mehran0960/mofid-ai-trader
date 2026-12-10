@@ -11,5 +11,9 @@ database_id = "11d3472f-a95d-4648-9807-7d6ab85b8756"
 [triggers]
 crons = ["*/15 * * * *"]
 
+[[kv_namespaces]]
+binding = "SHARED_MACRO_STATE"
+id = "6c76b0458ee6470b8af91330d15d9818"
+
 [ai]
 binding = "AI"
