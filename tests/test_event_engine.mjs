@@ -127,6 +127,13 @@ const now = Date.parse("2026-12-08T18:00:00Z");
   assert.equal(decoded.analysis.events.length,1);
   assert.equal(normalizeAIAnalysis(decoded.analysis).events.length,1);
 
+  const manyHeadlineIds = normalizeAIAnalysis({
+    ...workerAiShape,
+    events:[{...workerAiShape.events[0],headline_ids:[3,4,9,10,12,4,-1,"bad"]}]
+  });
+  assert.ok(manyHeadlineIds);
+  assert.deepEqual(manyHeadlineIds.events[0].headline_ids,[3,4,9]);
+
   const malformed = decodeAIAnalysisOutput({response:encoded.slice(0,-5)});
   assert.equal(malformed.analysis,null);
 
