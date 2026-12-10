@@ -240,3 +240,24 @@ console.log("event-engine tests: 14 groups passed");
   assert.equal(context.decision_authority.order_authorized,false);
 }
 console.log("shared trading context tests: 2 groups passed");
+
+{
+  const now=Date.parse("2026-12-10T03:15:00.000Z");
+  const context=buildTradingContextSnapshot({
+    asOfMs:now,
+    latestRun:{started_at_ms:now+10*60_000,status:"OK"},
+    quoteSnapshot:{captured_at_ms:String(now-60_000),quote_count:15,fresh_quote_count:15,closed_quote_count:0},
+    latestNews:{captured_at_ms:now-60_000,article_count:20,recent_count:10,rows:[]},
+    latestAiAnalysis:{analyzed_at_ms:String(now-30_000),status:"OK",
+      analysis_json:JSON.stringify({as_of:new Date(now-20_000).toISOString(),events:[],risks_fa:[],missing_evidence_fa:[]})},
+    calendarSync:{last_success_ms:now-60_000,last_event_count:1,error_code:null},
+    upcomingCalendar:[],
+    priceAnalysis:{status:"RESEARCH_CONTEXT_ONLY",globalRegime:"MIXED",assets:{}}
+  });
+  assert.equal(context.status,"DEGRADED");
+  assert.equal(context.freshness.monitor_run_age_ms,null);
+  assert.equal(context.freshness.quote_snapshot_age_ms,60_000);
+  assert.equal(context.freshness.ai_analysis_as_of_age_ms,20_000);
+  assert.equal(context.decision_authority.order_authorized,false);
+}
+console.log("future-dated timestamps remain fail-closed");
