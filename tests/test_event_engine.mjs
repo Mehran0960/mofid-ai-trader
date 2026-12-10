@@ -269,6 +269,25 @@ console.log("event-engine tests: 14 groups passed");
   assert.equal(context.decision_authority.order_authorized,false);
 }
 
+
+{
+  const now=Date.parse("2026-12-10T20:10:00.000Z");
+  const context=buildTradingContextSnapshot({
+    asOfMs:now,
+    latestRun:{started_at_ms:now-60_000,status:"OK"},
+    quoteSnapshot:{captured_at_ms:now-60_000,quote_count:15,fresh_quote_count:12,closed_quote_count:3},
+    latestNews:{captured_at_ms:now-60_000,article_count:20,recent_count:10,rows:[]},
+    calendarSync:{last_success_ms:now-60_000,last_event_count:4,error_code:null},
+    sourceHealth:[{source_id:"fed",tier:"PRIMARY",last_success_ms:now-30_000}],
+    priceAnalysis:{status:"RESEARCH_CONTEXT_ONLY",globalRegime:"MIXED",score:0,assets:{}}
+  });
+  assert.equal(context.local_market_references.status,"UNAVAILABLE");
+  assert.equal(context.local_market_references.captured_at_ms,null);
+  assert.equal(context.local_market_references.age_ms,null);
+  assert.equal(context.local_market_references.indicative_only,true);
+  assert.equal(context.decision_authority.order_authorized,false);
+}
+
 {
   const now=Date.parse("2026-12-10T03:15:00.000Z");
   const context=buildTradingContextSnapshot({
