@@ -499,3 +499,31 @@ console.log("past calendar events are removed and historical study remains resea
   assert.equal(rows[0].scheduled_at_ms, Date.parse("2026-12-15T13:30:00Z"));
 }
 
+
+
+{
+  const now=Date.parse("2026-12-10T20:20:00.000Z");
+  const context=buildTradingContextSnapshot({
+    asOfMs:now,
+    latestRun:{started_at_ms:now-30_000,status:"OK"},
+    quoteSnapshot:{captured_at_ms:now-30_000,quote_count:15,fresh_quote_count:14,closed_quote_count:1},
+    latestNews:{captured_at_ms:now-30_000,article_count:80,recent_count:40,rows:[]},
+    latestAiAnalysis:{analyzed_at_ms:now-30_000,status:"INVALID_OUTPUT",analysis_json:null},
+    calendarSync:{last_success_ms:now-5*60_000,last_event_count:17,error_code:"PARTIAL:BLS_ALIAS"},
+    sourceHealth:[
+      {source_id:"fed_monetary",source_name:"Federal Reserve",tier:"PRIMARY",last_success_ms:now-30_000},
+      {source_id:"bls_economic_data",source_name:"Bureau of Labor Statistics",tier:"PRIMARY",last_success_ms:now-30_000},
+      {source_id:"cbi_news",source_name:"Central Bank of Iran",tier:"PRIMARY",last_success_ms:now-30_000}
+    ],
+    upcomingCalendar:[],
+    priceAnalysis:{status:"RESEARCH_CONTEXT_ONLY",globalRegime:"RISK_OFF",assets:{}}
+  });
+  assert.equal(context.status,"RESEARCH_CONTEXT_READY");
+  assert.equal(context.market_regime.direction,"RISK_OFF");
+  assert.equal(context.freshness.quality_checks.ai,false);
+  assert.equal(context.event_analysis,null);
+  assert.equal(context.decision_authority.order_authorized,false);
+  assert.equal(context.decision_authority.live_orders_enabled,false);
+}
+console.log("valid core shared context is available while AI analysis remains visibly unavailable");
+
