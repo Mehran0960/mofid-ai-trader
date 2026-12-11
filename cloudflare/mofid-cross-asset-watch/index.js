@@ -487,7 +487,7 @@ async function collect(env,ts){
   fetchQuoteUniverse(ts),
   fetchNews(ts).catch(error=>({items:[],sourceStatus:[],error:errorCode(error,"NEWS_COLLECTION_FAILED")})),
   fetchArzbinLocalContext(ts,previous?.iranLocalContext||null),
-  collectBinancePublicDerivativesBenchmark({nowMs:ts}).catch(error=>({
+  collectBybitPublicDerivativesBenchmark({nowMs:ts}).catch(error=>({
    schema_version:1,provider:"Bybit V5 public linear market data",status:"UNAVAILABLE",
    captured_at_ms:ts,symbol_count:4,ready_symbol_count:0,partial_symbol_count:4,
    markets:[],error_code:errorCode(error,"CRYPTO_BENCHMARK_FAILED"),
