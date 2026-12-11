@@ -32,15 +32,15 @@ Fifteen macro series are currently requested from the Yahoo Finance chart endpoi
 
 ## 4. Crypto derivatives market-structure benchmark
 
-The Worker reads Bybit V5 official public market-data endpoints (no account authentication and no order endpoints) for BTCUSDT, ETHUSDT, SOLUSDT and ADAUSDT:
+The Worker uses Gate.io API v4 public USDT perpetual-futures endpoints (no account authentication and no order endpoints) for BTC_USDT, ETH_USDT, SOL_USDT and ADA_USDT. The primary REST host is `https://api.gateio.ws`; the official alternative futures host is `https://fx-api.gateio.ws`.
 
-- Tickers: mark/index price, funding rate, next funding time and current open interest.
-- Open-interest history: hourly change in contract open interest when timestamps are comparable.
-- Recent public trades: buyer-initiated versus seller-initiated notional, calculated from trade side, price and size.
+- Active contract list: current mark price, index price, funding rate and next funding time.
+- Contract statistics: open interest in contracts and USD, timestamped historical observations, long/short taker ratio, and long/short taker size.
+- Open-interest change is calculated only when two timestamped observations have comparable intervals; missing or stale statistics stay null.
 
-The adapter checks timestamps independently for each metric, rejects stale/future values, and marks a symbol partial when a required observation is missing. This is one venue's view of derivatives positioning, not a market-wide measure and not a directional signal. It is exposed at /crypto-derivatives. The first collection attempts after deploy must establish actual regional API access; a code-level integration is not evidence that the remote service is reachable.
+The source adapter checks timestamps independently for each metric, rejects future/stale values, and marks symbols partial when required observations are missing. Gate.io is one venue's view of derivatives positioning, not a market-wide measure and not a directional signal. It is exposed at `/crypto-derivatives`.
 
-Every scheduled run is archived by UTC day in KV, with a 90-day TTL and bounded daily record count. Research history is read from /crypto-derivatives/history?days=7 (maximum 30 days per request). Records are observations as first collected; they must not be backfilled with later values or treated as if they were available earlier.
+Every scheduled run is archived by UTC day in KV, with a 90-day TTL and bounded daily record count. Research history is read from `/crypto-derivatives/history?days=7` (maximum 30 days per request). Records are observations as first collected; they must not be backfilled with later values or treated as if they were available earlier.
 
 ## 5. Optional providers not connected
 

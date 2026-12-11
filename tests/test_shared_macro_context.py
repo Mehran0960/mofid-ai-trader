@@ -127,7 +127,7 @@ class SharedMacroContextTests(unittest.TestCase):
         payload = valid_payload()
         payload["crypto_derivatives"] = {
             "schema_version": 1,
-            "provider": "Bybit V5 public linear market data",
+            "provider": "Gate.io API v4 public USDT perpetual futures",
             "status": "READY",
             "captured_at_ms": NOW - 30_000,
             "markets": [{
@@ -136,6 +136,7 @@ class SharedMacroContextTests(unittest.TestCase):
                 "funding_rate": 0.0001,
                 "mark_index_basis_bps": 2.0,
                 "open_interest_contracts": 123.0,
+                "open_interest_value_usd": 123456.0, "taker_long_size": 120.0, "taker_short_size": 100.0,
                 "open_interest_value_1h_change_pct": 1.5,
                 "taker_buy_sell_ratio": 1.2,
                 "checks": {"ticker": True, "openInterestHistory": True, "takerTrades": True},
@@ -165,7 +166,7 @@ class SharedMacroContextTests(unittest.TestCase):
         }
         result = normalize_shared_macro_context(payload, now_ms=NOW)
         self.assertEqual(result["crypto_derivatives"]["status"], "UNAVAILABLE")
-        payload["crypto_derivatives"]["provider"] = "Bybit V5 public linear market data"
+        payload["crypto_derivatives"]["provider"] = "Gate.io API v4 public USDT perpetual futures"
         payload["crypto_derivatives"]["captured_at_ms"] = NOW - 25 * 60_000
         result = normalize_shared_macro_context(payload, now_ms=NOW)
         self.assertEqual(result["crypto_derivatives"]["status"], "STALE")

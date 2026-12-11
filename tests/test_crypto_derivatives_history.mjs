@@ -5,12 +5,13 @@ import {
   normalizeCryptoHistoryDays
 } from "../cloudflare/mofid-cross-asset-watch/crypto-derivatives-history.mjs";
 
-const provider="Bybit V5 public linear market data";
+const provider="Gate.io API v4 public USDT perpetual futures";
 const start=Date.parse("2026-12-11T00:00:00.000Z");
 function snapshot(at,value=0.0001){
   return {
     provider,status:"READY",captured_at_ms:at,ready_symbol_count:1,partial_symbol_count:0,
-    markets:[{symbol:"BTCUSDT",status:"READY",mark_price:101,index_price:100.9,
+    markets:[{symbol:"BTCUSDT",status:"READY",mark_price:101,index_price:100.9,open_interest_value_usd:102000,
+      taker_long_size:125,taker_short_size:100,
       next_funding_time_ms:at+8*60*60_000,funding_rate:value,
       mark_index_basis_bps:2,open_interest_contracts:1000,
       open_interest_value_1h_change_pct:1.5,taker_buy_sell_ratio:1.2,
@@ -30,6 +31,9 @@ assert.equal(normalizeCryptoHistoryDays("x"),7);
   assert.equal(first.payload.records[0].markets[0].symbol,"BTCUSDT");
   assert.equal(first.payload.records[0].markets[0].mark_price,101);
   assert.equal(first.payload.records[0].markets[0].index_price,100.9);
+  assert.equal(first.payload.records[0].markets[0].open_interest_value_usd,102000);
+  assert.equal(first.payload.records[0].markets[0].taker_long_size,125);
+  assert.equal(first.payload.records[0].markets[0].taker_short_size,100);
   assert.equal(first.payload.research_only,true);
   assert.equal(first.payload.order_authorized,false);
   const second=appendCryptoDerivativesHistory(JSON.stringify(first.payload),snapshot(start+30*60_000));
