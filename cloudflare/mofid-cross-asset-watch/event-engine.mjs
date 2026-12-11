@@ -15,7 +15,7 @@ const RULES = [
   ["COMMODITIES", /\b(gold|silver|copper|aluminum|wheat|corn|soybean|commodity|commodities|precious metals)\b|طلا|نقره|مس|آلومینیوم|کالا|فلزات گرانبها/i],
   ["FX", /\b(fx|foreign exchange|currency|dollar|euro|yen|yuan|exchange rate|devaluation|foreign reserves)\b|ارز|دلار|یورو|نرخ ارز|ذخایر ارزی|کاهش ارزش پول/i],
   ["RATES", /\b(treasury yield|bond yield|yield curve|auction|government bond|bond market|real yield)\b|بازده اوراق|حراج اوراق|بازار بدهی/i],
-  ["EQUITIES", /\b(stock market|equities|shares|s&p 500|nasdaq|dow jones|equity index|stock exchange|market rally|market selloff)\b|بورس|سهام|شاخص کل|بازار سرمایه/i],
+  ["EQUITIES", /\b(stock markets?|equities|shares|s&p 500|nasdaq|dow jones|equity indexes?|stock exchange|market rally|market selloff)\b|بورس|سهام|شاخص کل|بازار سرمایه/i],
   ["CRYPTO", /\b(bitcoin|crypto|cryptocurrency|ethereum|digital assets|spot etf|stablecoin)\b|بیت.?کوین|رمزارز|دارایی دیجیتال/i]
 ];
 const PRIMARY = new Set(["fed_monetary", "bls_economic_data", "eia_press", "eia_today", "ecb_press", "ecb_stats", "bis_press", "bis_data_releases", "boj_news", "cbi_news"]);
