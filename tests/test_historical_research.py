@@ -21,7 +21,7 @@ class HistoricalUniverseTests(unittest.TestCase):
         self.assertEqual([row["symbol"] for row in selected], ["TOP", "NEW"])
         self.assertEqual(selected[0]["ins_code"], "987654321")
 
-    def test_optional_max_symbols_expands_daily_scan_without_changing_default(self):
+    def test_historical_research_defaults_to_fifty_and_accepts_explicit_limit(self):
         rows = [
             {"insCode": str(100000 + i), "lva": f"S{i}", "qTotCap": 5000 - i}
             for i in range(55)
@@ -30,7 +30,7 @@ class HistoricalUniverseTests(unittest.TestCase):
         _, expanded_selected = select_liquid_universe(
             rows, fallback_date=20261206, max_symbols=50
         )
-        self.assertEqual(len(default_selected), 30)
+        self.assertEqual(len(default_selected), 50)
         self.assertEqual(len(expanded_selected), 50)
         self.assertEqual(expanded_selected[0]["symbol"], "S0")
         with self.assertRaises(ValueError):
