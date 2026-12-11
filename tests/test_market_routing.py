@@ -186,5 +186,67 @@ class MarketRoutingTests(unittest.TestCase):
         )
         self.assertEqual([item["symbol"] for item in mapped],["دارای معامله"])
 
+
+    def test_native_quote_universe_rotates_alphabetical_overflow_within_each_class(self):
+        catalogue = [
+            {"name": "فولاد", "isin": "EQ1", "is_active": True, "market_class": "equity"},
+            {"name": "کگل", "isin": "EQ2", "is_active": True, "market_class": "equity"},
+        ]
+        first = select_broker_native_quote_universe(
+            catalogue, limit=1, class_limits={"equity": 1}, rotation_slot=0
+        )
+        second = select_broker_native_quote_universe(
+            catalogue, limit=1, class_limits={"equity": 1}, rotation_slot=1
+        )
+        self.assertEqual(first[0]["isin"], "EQ1")
+        self.assertEqual(second[0]["isin"], "EQ2")
+
+    def test_tsetmc_crosswalk_stratifies_and_rotates_across_all_asset_classes(self):
+        class_limits = {
+            "equity": 130, "gold_silver": 60, "fixed_income": 80,
+            "agriculture": 20, "instrument_specific": 10,
+        }
+        catalogue = []
+        market_rows = []
+        index = 0
+        for market_class, count in {
+            "equity": 140, "gold_silver": 65, "fixed_income": 85,
+            "agriculture": 25, "instrument_specific": 15,
+        }.items():
+            for offset in range(count):
+                index += 1
+                name = f"{market_class.upper()}{offset:03d}"
+                catalogue.append({
+                    "name": name, "isin": f"ISIN{index:06d}",
+                    "is_active": True, "market_class": market_class,
+                })
+                market_rows.append({
+                    "symbol": name, "ins_code": str(100000 + index),
+                    "dEven": 20261211, "hEven": 100000,
+                    "traded_value": 1_000_000_000 - index,
+                })
+        now = datetime(2026, 12, 11, 10, 0, tzinfo=ZoneInfo("Asia/Tehran"))
+        first = map_tsetmc_universe_to_broker(
+            market_rows, catalogue, limit=300, now=now,
+            class_limits=class_limits, rotation_slot=0,
+        )
+        second = map_tsetmc_universe_to_broker(
+            market_rows, catalogue, limit=300, now=now,
+            class_limits=class_limits, rotation_slot=1,
+        )
+        def counts(rows):
+            return {
+                name: sum(1 for row in rows if row["market_class"] == name)
+                for name in class_limits
+            }
+        self.assertEqual(counts(first), class_limits)
+        self.assertEqual(counts(second), class_limits)
+        self.assertNotEqual(
+            {row["isin"] for row in first if row["market_class"] == "equity"},
+            {row["isin"] for row in second if row["market_class"] == "equity"},
+        )
+        self.assertEqual(len(first), 300)
+        self.assertTrue(all(row["tsetmc_ins_code"] for row in first))
+
 if __name__ == "__main__":
     unittest.main()
