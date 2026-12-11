@@ -22,7 +22,10 @@ function cleanMarket(row) {
   return {
     symbol,
     status: row.status === "READY" ? "READY" : "PARTIAL",
+    mark_price: safeNumber(row.mark_price),
+    index_price: safeNumber(row.index_price),
     funding_rate: safeNumber(row.funding_rate),
+    next_funding_time_ms: validTimestamp(row.next_funding_time_ms),
     mark_index_basis_bps: safeNumber(row.mark_index_basis_bps),
     open_interest_contracts: safeNumber(row.open_interest_contracts),
     open_interest_value_1h_change_pct: safeNumber(row.open_interest_value_1h_change_pct),
