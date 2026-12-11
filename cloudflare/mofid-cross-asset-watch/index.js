@@ -599,6 +599,7 @@ export default {
    return json(buildContextFromSnapshot(snapshot));
   }
   if(url.pathname==="/latest")return json({captured_at_ms:snapshot?.captured_at_ms||null,rows:snapshot?.quotes||[]});
+  if(url.pathname==="/crypto-derivatives")return json(snapshot?.cryptoDerivatives||{schema_version:1,status:"UNAVAILABLE",markets:[],research_only:true,affects_trade_direction:false,order_authorized:false,live_trading_enabled:false});
   if(url.pathname==="/calendar")return json({rows:(snapshot?.calendarEvents||[]).slice(0,Math.max(1,Math.min(100,Number(url.searchParams.get("limit"))||50)))});
   if(url.pathname==="/sources")return json({rows:snapshot?.sourceHealth||[]});
   if(url.pathname==="/news")return json({rows:(snapshot?.headlines||[]).slice(0,Math.max(1,Math.min(120,Number(url.searchParams.get("limit"))||50)))});
