@@ -127,7 +127,7 @@ class SharedMacroContextTests(unittest.TestCase):
         payload = valid_payload()
         payload["crypto_derivatives"] = {
             "schema_version": 1,
-            "provider": "Binance USD-M public REST market data",
+            "provider": "Bybit V5 public linear market data",
             "status": "READY",
             "captured_at_ms": NOW - 30_000,
             "markets": [{
@@ -138,7 +138,7 @@ class SharedMacroContextTests(unittest.TestCase):
                 "open_interest_contracts": 123.0,
                 "open_interest_value_1h_change_pct": 1.5,
                 "taker_buy_sell_ratio": 1.2,
-                "checks": {"premium": True, "openInterest": True, "taker": True, "oiHistory": True},
+                "checks": {"ticker": True, "openInterestHistory": True, "takerTrades": True},
                 "observed_at_ms": {"premium": NOW - 20_000, "open_interest": NOW - 10_000,
                                    "taker_ratio": NOW - 600_000},
             }],
@@ -165,7 +165,7 @@ class SharedMacroContextTests(unittest.TestCase):
         }
         result = normalize_shared_macro_context(payload, now_ms=NOW)
         self.assertEqual(result["crypto_derivatives"]["status"], "UNAVAILABLE")
-        payload["crypto_derivatives"]["provider"] = "Binance USD-M public REST market data"
+        payload["crypto_derivatives"]["provider"] = "Bybit V5 public linear market data"
         payload["crypto_derivatives"]["captured_at_ms"] = NOW - 25 * 60_000
         result = normalize_shared_macro_context(payload, now_ms=NOW)
         self.assertEqual(result["crypto_derivatives"]["status"], "STALE")
