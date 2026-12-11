@@ -110,6 +110,87 @@ def _normalize_local_market_references(value: object, *, now_ms: int) -> dict:
             "fiat": fiat, "gold": gold, "crypto": crypto}
 
 
+
+def _normalize_crypto_derivatives(value: object, *, now_ms: int) -> dict:
+    unavailable = {
+        "provider": "Binance USD-M public REST market data",
+        "status": "UNAVAILABLE",
+        "captured_at_ms": None,
+        "age_ms": None,
+        "markets": [],
+        "research_only": True,
+        "affects_trade_direction": False,
+        "order_authorized": False,
+        "live_trading_enabled": False,
+    }
+    if not isinstance(value, dict) or value.get("schema_version") != 1:
+        return unavailable
+    if value.get("provider") != "Binance USD-M public REST market data":
+        return unavailable
+    captured = _epoch(value.get("captured_at_ms"))
+    if captured is None or captured > now_ms + MAX_FUTURE_SKEW_MS:
+        return unavailable
+    age = max(0, now_ms - captured)
+    if age > 20 * 60_000:
+        return {**unavailable, "status": "STALE", "captured_at_ms": captured, "age_ms": age}
+    status = value.get("status")
+    if status not in {"READY", "PARTIAL", "UNAVAILABLE"}:
+        return unavailable
+
+    markets = []
+    raw_markets = value.get("markets")
+    if isinstance(raw_markets, list):
+        for row in raw_markets[:8]:
+            if not isinstance(row, dict):
+                continue
+            symbol = _text(row.get("symbol"), 20).upper()
+            if symbol not in {"BTCUSDT", "ETHUSDT", "SOLUSDT", "ADAUSDT"}:
+                continue
+            checks = row.get("checks") if isinstance(row.get("checks"), dict) else {}
+            observed = row.get("observed_at_ms") if isinstance(row.get("observed_at_ms"), dict) else {}
+            markets.append({
+                "symbol": symbol,
+                "status": row.get("status") if row.get("status") in {"READY", "PARTIAL"} else "PARTIAL",
+                "funding_rate": _finite_number(row.get("funding_rate")),
+                "mark_index_basis_bps": _finite_number(row.get("mark_index_basis_bps")),
+                "open_interest_contracts": _positive_number(row.get("open_interest_contracts")),
+                "open_interest_value_1h_change_pct": _finite_number(row.get("open_interest_value_1h_change_pct")),
+                "taker_buy_sell_ratio": _positive_number(row.get("taker_buy_sell_ratio")),
+                "checks": {
+                    "premium": checks.get("premium") is True,
+                    "open_interest": checks.get("openInterest") is True,
+                    "taker": checks.get("taker") is True,
+                    "oi_history": checks.get("oiHistory") is True,
+                },
+                "observed_at_ms": {
+                    "premium": _epoch(observed.get("premium")),
+                    "open_interest": _epoch(observed.get("open_interest")),
+                    "taker_ratio": _epoch(observed.get("taker_ratio")),
+                },
+            })
+    if status == "READY" and not any(row["status"] == "READY" for row in markets):
+        status = "PARTIAL"
+    return {
+        "provider": "Binance USD-M public REST market data",
+        "status": status,
+        "captured_at_ms": captured,
+        "age_ms": age,
+        "markets": markets,
+        "research_only": True,
+        "affects_trade_direction": False,
+        "order_authorized": False,
+        "live_trading_enabled": False,
+    }
+
+
+def _finite_number(value: object) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if number == number and abs(number) != float("inf") else None
+
+
 def unavailable_shared_macro_context(reason: str) -> dict:
     return {
         "status": "UNAVAILABLE",
@@ -125,6 +206,7 @@ def unavailable_shared_macro_context(reason: str) -> dict:
         "events": [],
         "historical_event_study": None,
         "local_market_references": {"provider": "Arzbin", "status": "UNAVAILABLE", "indicative_only": True, "affects_trade_direction": False, "fiat": [], "gold": [], "crypto": []},
+        "crypto_derivatives": {"provider": "Binance USD-M public REST market data", "status": "UNAVAILABLE", "captured_at_ms": None, "age_ms": None, "markets": [], "research_only": True, "affects_trade_direction": False, "order_authorized": False, "live_trading_enabled": False},
         "research_only": True,
         "affects_trade_direction": False,
         "order_authorized": False,
@@ -269,6 +351,7 @@ def normalize_shared_macro_context(payload: object, *, now_ms: int | None = None
         "events": events,
         "historical_event_study": study_summary,
         "local_market_references": _normalize_local_market_references(payload.get("local_market_references"), now_ms=now),
+        "crypto_derivatives": _normalize_crypto_derivatives(payload.get("crypto_derivatives"), now_ms=now),
         "research_only": True,
         "affects_trade_direction": False,
         "order_authorized": False,
