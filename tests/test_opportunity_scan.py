@@ -29,6 +29,11 @@ class OpportunityScanTests(unittest.TestCase):
         self.assertEqual(report["status"],"QUALIFIED_WATCHLIST_READY")
         self.assertGreaterEqual(report["samples_replayed"],20*6)
         self.assertEqual(len(report["top_opportunities"]),3)
+        self.assertEqual(len(report["discovery_candidates"]),20)
+        self.assertEqual(report["candidate_summary"]["discovery_candidates"],20)
+        self.assertEqual(report["candidate_summary"]["paper_eligible"],0)
+        self.assertTrue(all(x["candidate_status"]=="DISCOVERY_ONLY" and
+            x["execution_authorized"] is False for x in report["discovery_candidates"]))
         self.assertTrue(all(x["execution_authorized"] is False and x["live_execution_allowed"] is False
             and x["evidence_status"]=="NOT_BACKTEST_VALIDATED" for x in report["top_opportunities"]))
 
@@ -49,6 +54,10 @@ class OpportunityScanTests(unittest.TestCase):
         report=build_opportunity_report(history_rows(symbols=8),now=NOW)
         self.assertNotEqual(report["status"],"QUALIFIED_WATCHLIST_READY")
         self.assertEqual(report["top_opportunities"],[])
+        self.assertEqual(len(report["discovery_candidates"]),8)
+        self.assertEqual(report["qualified_opportunities"],[])
+        self.assertEqual(report["candidate_summary"]["qualified_watch_candidates"],0)
+        self.assertTrue(all(x["execution_authorized"] is False for x in report["discovery_candidates"]))
 
     def test_naive_datetime_is_rejected(self):
         with self.assertRaises(ValueError): build_opportunity_report([],now=datetime(2026,12,9,10,0))
