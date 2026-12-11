@@ -126,10 +126,16 @@ jobs:
           assert crypto_derivatives.get("status") in {"READY", "PARTIAL", "UNAVAILABLE"}, crypto_derivatives
           assert isinstance(crypto_derivatives.get("captured_at_ms"), int), crypto_derivatives
           assert 0 <= int(__import__("time").time() * 1000) - crypto_derivatives["captured_at_ms"] <= 20 * 60_000, crypto_derivatives
-          assert crypto_derivatives.get("ready_symbol_count", 0) >= 1, crypto_derivatives
+          ready_symbols = crypto_derivatives.get("ready_symbol_count", 0)
+          symbol_count = crypto_derivatives.get("symbol_count", 0)
+          assert isinstance(ready_symbols, int) and 0 <= ready_symbols <= symbol_count, crypto_derivatives
+          assert crypto_derivatives.get("research_only") is True, crypto_derivatives
           assert crypto_derivatives.get("affects_trade_direction") is False, crypto_derivatives
           assert crypto_derivatives.get("order_authorized") is False, crypto_derivatives
           assert crypto_derivatives.get("live_trading_enabled") is False, crypto_derivatives
+          # A public derivatives provider outage is a degraded research input, not a
+          # reason to fail the core service-health gate or authorise/stop trading.
+          crypto_derivatives_degraded = ready_symbols == 0
 
           calendar = read_json("/calendar?limit=10")
           assert isinstance(calendar.get("rows"), list), calendar
@@ -151,13 +157,15 @@ jobs:
               "news_count": health.get("newsCount"),
               "upcoming_calendar_events": health["upcomingCalendarEvents"],
               "crypto_derivatives_status": crypto_derivatives["status"],
-              "crypto_derivatives_ready_symbols": crypto_derivatives.get("ready_symbol_count", 0),
+              "crypto_derivatives_ready_symbols": ready_symbols,
+              "crypto_derivatives_degraded": crypto_derivatives_degraded,
               "crypto_derivatives_history_records": crypto_history.get("record_count", 0),
               "calendar_sync": health["calendarSync"],
               "calendar_endpoint_rows": len(calendar["rows"]),
               "trading_context_status": context["status"],
               "trade_orders_authorized": authority["order_authorized"],
               "result": "LIVE_READ_ONLY_SMOKE_OK",
+              "research_data_quality": "DEGRADED_EXTERNAL_DERIVATIVES" if crypto_derivatives_degraded else "OK",
           }, ensure_ascii=False))
           PY
 
