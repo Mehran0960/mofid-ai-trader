@@ -13,7 +13,7 @@ import {
   classifyQuoteFreshness,
   buildHistoricalEventStudy
 } from "./event-engine.mjs";
-import {collectBinancePublicDerivativesBenchmark} from "./crypto-derivatives-benchmark.mjs";
+import {collectBybitPublicDerivativesBenchmark} from "./bybit-public-derivatives.mjs";
 import {
  appendCryptoDerivativesHistory,
  cryptoDerivativesHistoryKey,
@@ -468,7 +468,7 @@ async function readCryptoDerivativesHistory(env,days,limit){
   try{
    const archive=JSON.parse(raw);
    if(archive?.schema_version!==1||
-      archive?.provider!=="Binance USD-M public REST market data"||
+      archive?.provider!=="Bybit V5 public linear market data"||
       archive?.date_utc!==day||!Array.isArray(archive.records))continue;
    for(const row of archive.records){
     const timestamp=Number(row?.captured_at_ms);
@@ -488,7 +488,7 @@ async function collect(env,ts){
   fetchNews(ts).catch(error=>({items:[],sourceStatus:[],error:errorCode(error,"NEWS_COLLECTION_FAILED")})),
   fetchArzbinLocalContext(ts,previous?.iranLocalContext||null),
   collectBinancePublicDerivativesBenchmark({nowMs:ts}).catch(error=>({
-   schema_version:1,provider:"Binance USD-M public REST market data",status:"UNAVAILABLE",
+   schema_version:1,provider:"Bybit V5 public linear market data",status:"UNAVAILABLE",
    captured_at_ms:ts,symbol_count:4,ready_symbol_count:0,partial_symbol_count:4,
    markets:[],error_code:errorCode(error,"CRYPTO_BENCHMARK_FAILED"),
    evidence_role:"PUBLIC_DERIVATIVES_MARKET_STRUCTURE_ONLY",research_only:true,
@@ -601,7 +601,7 @@ function buildContextFromSnapshot(snapshot,nowMs=Date.now()){
   localMarketReferences:snapshot.iranLocalContext||null
  });
  context.crypto_derivatives=snapshot.cryptoDerivatives||{
-  schema_version:1,status:"UNAVAILABLE",provider:"Binance USD-M public REST market data",
+  schema_version:1,status:"UNAVAILABLE",provider:"Bybit V5 public linear market data",
   captured_at_ms:null,markets:[],research_only:true,affects_trade_direction:false,
   order_authorized:false,live_trading_enabled:false
  };
@@ -654,7 +654,7 @@ export default {
    const limit=Math.min(3000,Math.max(1,Math.trunc(Number(url.searchParams.get("limit"))||500)));
    const records=await readCryptoDerivativesHistory(env,days,limit);
    return json({
-    schema_version:1,provider:"Binance USD-M public REST market data",
+    schema_version:1,provider:"Bybit V5 public linear market data",
     status:records.length?"HISTORY_READY":"NO_HISTORY_YET",
     days_requested:days,record_count:records.length,records,
     research_only:true,affects_trade_direction:false,order_authorized:false,live_trading_enabled:false

@@ -113,7 +113,7 @@ def _normalize_local_market_references(value: object, *, now_ms: int) -> dict:
 
 def _normalize_crypto_derivatives(value: object, *, now_ms: int) -> dict:
     unavailable = {
-        "provider": "Binance USD-M public REST market data",
+        "provider": "Bybit V5 public linear market data",
         "status": "UNAVAILABLE",
         "captured_at_ms": None,
         "age_ms": None,
@@ -125,7 +125,7 @@ def _normalize_crypto_derivatives(value: object, *, now_ms: int) -> dict:
     }
     if not isinstance(value, dict) or value.get("schema_version") != 1:
         return unavailable
-    if value.get("provider") != "Binance USD-M public REST market data":
+    if value.get("provider") != "Bybit V5 public linear market data":
         return unavailable
     captured = _epoch(value.get("captured_at_ms"))
     if captured is None or captured > now_ms + MAX_FUTURE_SKEW_MS:
@@ -157,21 +157,21 @@ def _normalize_crypto_derivatives(value: object, *, now_ms: int) -> dict:
                 "open_interest_value_1h_change_pct": _finite_number(row.get("open_interest_value_1h_change_pct")),
                 "taker_buy_sell_ratio": _positive_number(row.get("taker_buy_sell_ratio")),
                 "checks": {
-                    "premium": checks.get("premium") is True,
-                    "open_interest": checks.get("openInterest") is True,
-                    "taker": checks.get("taker") is True,
-                    "oi_history": checks.get("oiHistory") is True,
+                    "premium": checks.get("ticker") is True,
+                    "open_interest": checks.get("ticker") is True,
+                    "taker": checks.get("takerTrades") is True,
+                    "oi_history": checks.get("openInterestHistory") is True,
                 },
                 "observed_at_ms": {
-                    "premium": _epoch(observed.get("premium")),
-                    "open_interest": _epoch(observed.get("open_interest")),
-                    "taker_ratio": _epoch(observed.get("taker_ratio")),
+                    "premium": _epoch(observed.get("ticker")),
+                    "open_interest": _epoch(observed.get("open_interest_history")),
+                    "taker_ratio": _epoch(observed.get("latest_trade")),
                 },
             })
     if status == "READY" and not any(row["status"] == "READY" for row in markets):
         status = "PARTIAL"
     return {
-        "provider": "Binance USD-M public REST market data",
+        "provider": "Bybit V5 public linear market data",
         "status": status,
         "captured_at_ms": captured,
         "age_ms": age,
@@ -206,7 +206,7 @@ def unavailable_shared_macro_context(reason: str) -> dict:
         "events": [],
         "historical_event_study": None,
         "local_market_references": {"provider": "Arzbin", "status": "UNAVAILABLE", "indicative_only": True, "affects_trade_direction": False, "fiat": [], "gold": [], "crypto": []},
-        "crypto_derivatives": {"provider": "Binance USD-M public REST market data", "status": "UNAVAILABLE", "captured_at_ms": None, "age_ms": None, "markets": [], "research_only": True, "affects_trade_direction": False, "order_authorized": False, "live_trading_enabled": False},
+        "crypto_derivatives": {"provider": "Bybit V5 public linear market data", "status": "UNAVAILABLE", "captured_at_ms": None, "age_ms": None, "markets": [], "research_only": True, "affects_trade_direction": False, "order_authorized": False, "live_trading_enabled": False},
         "research_only": True,
         "affects_trade_direction": False,
         "order_authorized": False,

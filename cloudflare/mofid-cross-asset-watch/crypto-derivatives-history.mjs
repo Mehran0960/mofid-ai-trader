@@ -1,4 +1,4 @@
-const PROVIDER = "Binance USD-M public REST market data";
+const PROVIDER = "Bybit V5 public linear market data";
 const PREFIX = "crypto-derivatives/history/";
 const MAX_DAILY_RECORDS = 110;
 const DAY_MS = 86_400_000;
@@ -26,15 +26,16 @@ function cleanMarket(row) {
     index_price: safeNumber(row.index_price),
     funding_rate: safeNumber(row.funding_rate),
     next_funding_time_ms: validTimestamp(row.next_funding_time_ms),
+    next_funding_time_ms: validTimestamp(row.next_funding_time_ms),
     mark_index_basis_bps: safeNumber(row.mark_index_basis_bps),
     open_interest_contracts: safeNumber(row.open_interest_contracts),
     open_interest_value_1h_change_pct: safeNumber(row.open_interest_value_1h_change_pct),
     taker_buy_sell_ratio: safeNumber(row.taker_buy_sell_ratio),
     checks: {
-      premium: checks.premium === true,
-      open_interest: checks.openInterest === true,
-      taker: checks.taker === true,
-      oi_history: checks.oiHistory === true
+      premium: checks.ticker === true,
+      open_interest: checks.openInterestHistory === true,
+      taker: checks.takerTrades === true,
+      oi_history: checks.openInterestHistory === true
     },
     errors: Array.isArray(row.errors) ? row.errors.map(x => String(x).slice(0, 80)).slice(0, 4) : []
   };
