@@ -371,7 +371,7 @@ async function analyzeNews(env,ts,headlines,quotes,priceAnalysis){
   "A primary-source publication establishes only that the official source published it; it does not corroborate its own economic implications. Two distinct independent publishers are needed, and their headlines must describe the same underlying event, before impacts can be stronger than UNCERTAIN.",
   "Never group two stories merely because they share a publisher, institution, country, or broad macro category.",
   "Categories: MONETARY_POLICY, INFLATION, GROWTH, FINANCIAL_STABILITY, FISCAL_POLICY, TRADE_POLICY, GEOPOLITICS, ENERGY, COMMODITIES, FX, RATES, EQUITIES, CRYPTO, OTHER.",
-  "Horizons: INTRADAY, DAYS, WEEKS, UNSPECIFIED. Impacts: BULLISH, BEARISH, NEUTRAL, UNCERTAIN.",
+  "Horizons: INTRADAY, DAYS, WEEKS, MONTHS, LONG_TERM, UNSPECIFIED. Use MONTHS for roughly 1-6 months and LONG_TERM for structural or multi-quarter effects; do not omit a longer opportunity because a shorter one is preferred. Impacts: BULLISH, BEARISH, NEUTRAL, UNCERTAIN.",
   "Every event must contain headline_ids, headline, category, horizon, all impact keys gold, oil, usd, risk_assets, iran_fx, tehran_equities, crypto, plus Persian reason_fa.",
   "Use conditional hypotheses only. Never provide buy/sell/hold, allocation, order or leverage instructions. Headlines cannot authorize trades; price/portfolio/risk confirmation is separate.",
   "Return keys summary_fa, events, risks_fa and missing_evidence_fa. If evidence is insufficient, use an empty events array."
@@ -415,7 +415,7 @@ async function refreshHistoricalEventStudy(env,ts,previous){
  if(cached&&cachedAt>0&&cachedAt<=ts+5*60_000&&
     ts-cachedAt<cacheWindow)return cached;
  try{
-  const lookbackStart=ts-180*86400000;
+  const lookbackStart=ts-365*86400000;
   const historyStart=ts-730*86400000;
   const [news,bars]=await Promise.all([
    env.DB.prepare(
@@ -430,7 +430,7 @@ async function refreshHistoricalEventStudy(env,ts,previous){
   ]);
   return buildHistoricalEventStudy({
    headlines:news.results||[],dailyBars:bars.results||[],asOfMs:ts,
-   lookbackDays:180,horizons:[1,3,5,10],minimumSampleSize:20
+   lookbackDays:365,horizons:[1,3,5,10,20,60,120,252],minimumSampleSize:20
   });
  }catch(error){
   if(cached)return cached;
