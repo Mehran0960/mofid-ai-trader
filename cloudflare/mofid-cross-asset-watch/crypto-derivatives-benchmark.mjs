@@ -21,6 +21,10 @@ function finiteNumber(value) {
   return Number.isFinite(number) ? number : null;
 }
 
+function rounded(value, places = 6) {
+  return value === null || value === undefined ? null : Number(Number(value).toFixed(places));
+}
+
 function validTimestamp(value) {
   const number = finiteNumber(value);
   return Number.isSafeInteger(number) && number > 0 ? number : null;
@@ -88,7 +92,7 @@ function normalizeMarket(symbol, results, nowMs) {
   const oiHistoryFresh = oiLatest && timestampState(oiLatest.time, nowMs, MAX_HOURLY_AGE_MS) === "FRESH";
   const oiHistoryComparable = Boolean(oiPrevious && oiGap >= 45 * 60_000 && oiGap <= 90 * 60_000);
   const oiChange1hPct = oiLatest && oiPrevious && oiPrevious.value > 0 && oiHistoryFresh && oiHistoryComparable
-    ? ((oiLatest.value / oiPrevious.value) - 1) * 100 : null;
+    ? rounded(((oiLatest.value / oiPrevious.value) - 1) * 100) : null;
 
   const checks = {
     premium: premiumTime !== null && timestampState(premiumTime, nowMs, MAX_CURRENT_AGE_MS) === "FRESH" &&
@@ -119,7 +123,7 @@ function normalizeMarket(symbol, results, nowMs) {
     mark_price: checks.premium ? markPrice : null,
     index_price: checks.premium ? indexPrice : null,
     mark_index_basis_bps: checks.premium
-      ? ((markPrice / indexPrice) - 1) * 10_000 : null,
+      ? rounded(((markPrice / indexPrice) - 1) * 10_000) : null,
     next_funding_time_ms: validTimestamp(premium?.nextFundingTime),
     open_interest_contracts: checks.openInterest ? currentOpenInterest : null,
     open_interest_value_1h_change_pct: checks.oiHistory ? oiChange1hPct : null,
