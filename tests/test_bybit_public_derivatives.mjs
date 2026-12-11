@@ -90,9 +90,9 @@ await assert.rejects(collectBybitPublicDerivativesBenchmark({
 
 {
   const worker=await readFile(new URL("../cloudflare/mofid-cross-asset-watch/index.js",import.meta.url),"utf8");
-  assert.match(worker,/import \\{collectBybitPublicDerivativesBenchmark\\} from "\.\/bybit-public-derivatives\\.mjs"/);
-  assert.match(worker,/collectBybitPublicDerivativesBenchmark\\(\\{nowMs:ts\\}\\)/);
-  assert.doesNotMatch(worker,/collectBinancePublicDerivativesBenchmark/);
+  assert.ok(worker.includes('import {collectBybitPublicDerivativesBenchmark} from "./bybit-public-derivatives.mjs";'));
+  assert.ok(worker.includes("collectBybitPublicDerivativesBenchmark({nowMs:ts})"));
+  assert.equal(worker.includes("collectBinancePublicDerivativesBenchmark"),false);
 }
 
 console.log("Bybit public derivatives tests: 7 groups passed");
