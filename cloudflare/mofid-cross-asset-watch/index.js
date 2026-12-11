@@ -637,7 +637,7 @@ export default {
     iranLocalContextAgeMs:snapshot?.iranLocalContext?.captured_at_ms?Date.now()-snapshot.iranLocalContext.captured_at_ms:null,
     news_count:snapshot?.headlines?.length||0,
     calendar_count:snapshot?.calendarEvents?.length||0,
-    storage:"KV_SINGLE_SNAPSHOT",
+    storage:"KV_SNAPSHOT_PLUS_DAILY_CRYPTO_HISTORY",
     liveOrdersEnabled:false
    });
   }
