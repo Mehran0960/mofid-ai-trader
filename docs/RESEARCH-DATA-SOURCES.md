@@ -32,14 +32,13 @@ Fifteen macro series are currently requested from the Yahoo Finance chart endpoi
 
 ## 4. Crypto derivatives market-structure benchmark
 
-The Worker reads public Binance USD-M market-data endpoints (no account authentication and no order endpoints) for BTCUSDT, ETHUSDT, SOLUSDT and ADAUSDT:
+The Worker reads Bybit V5 official public market-data endpoints (no account authentication and no order endpoints) for BTCUSDT, ETHUSDT, SOLUSDT and ADAUSDT:
 
-- Premium index: mark/index price, funding rate and next funding time.
-- Open interest: current contract open interest.
-- Open-interest history: hourly change in open-interest value when timestamps are comparable.
-- Taker long/short ratio: buy/sell activity for the latest hourly sample.
+- Tickers: mark/index price, funding rate, next funding time and current open interest.
+- Open-interest history: hourly change in contract open interest when timestamps are comparable.
+- Recent public trades: buyer-initiated versus seller-initiated notional, calculated from trade side, price and size.
 
-The adapter checks timestamps independently for each metric, rejects stale/future values, and marks a symbol partial when a required observation is missing. This is one venue's view of derivatives positioning, not a market-wide measure and not a directional signal. It is exposed at /crypto-derivatives.
+The adapter checks timestamps independently for each metric, rejects stale/future values, and marks a symbol partial when a required observation is missing. This is one venue's view of derivatives positioning, not a market-wide measure and not a directional signal. It is exposed at /crypto-derivatives. The first collection attempts after deploy must establish actual regional API access; a code-level integration is not evidence that the remote service is reachable.
 
 Every scheduled run is archived by UTC day in KV, with a 90-day TTL and bounded daily record count. Research history is read from /crypto-derivatives/history?days=7 (maximum 30 days per request). Records are observations as first collected; they must not be backfilled with later values or treated as if they were available earlier.
 
