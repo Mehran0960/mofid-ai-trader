@@ -118,7 +118,7 @@ function normalizeMarket(symbol,contract,statsResult,nowMs){
 }
 
 export async function collectGatePublicDerivativesBenchmark({
-  nowMs=Date.now(),fetchImpl=globalThis.fetch,timeoutMs=8_000,
+  nowMs=Date.now(),fetchImpl=globalThis.fetch,timeoutMs=12_000,
   symbols=GATE_BENCHMARK_SYMBOLS,hosts=GATE_PUBLIC_HOSTS
 }={}){
   if(!Number.isSafeInteger(nowMs)||nowMs<=0||typeof fetchImpl!=="function"||
