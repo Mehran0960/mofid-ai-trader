@@ -13,7 +13,7 @@ import {
   classifyQuoteFreshness,
   buildHistoricalEventStudy
 } from "./event-engine.mjs";
-import {collectBinancePublicDerivativesBenchmark} from "./crypto-derivatives-benchmark.mjs";
+import {collectBybitPublicDerivativesBenchmark} from "./bybit-public-derivatives.mjs";
 import {
  appendCryptoDerivativesHistory,
  cryptoDerivativesHistoryKey,
