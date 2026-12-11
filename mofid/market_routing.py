@@ -61,11 +61,22 @@ NATIVE_QUOTE_CLASS_LIMITS = {
 }
 
 
+def _rotating_class_window(rows: Sequence[dict], cap: int, rotation_slot: int) -> list[dict]:
+    """Return one deterministic, non-repeating class window for this rotation slot."""
+    if cap <= 0 or not rows:
+        return []
+    if len(rows) <= cap:
+        return list(rows)
+    start = (rotation_slot * cap) % len(rows)
+    return [rows[(start + offset) % len(rows)] for offset in range(cap)]
+
+
 def select_broker_native_quote_universe(
     catalogue: Sequence[Mapping[str, object]],
     *,
     limit: int = 300,
     class_limits: Mapping[str, int] | None = None,
+    rotation_slot: int = 0,
 ) -> list[dict]:
     """Select active Mofid symbols for quote capture without a TSETMC crosswalk.
 
@@ -75,6 +86,8 @@ def select_broker_native_quote_universe(
     """
     if limit < 1 or limit > 1000:
         raise ValueError("limit must be between 1 and 1000")
+    if not isinstance(rotation_slot, int) or rotation_slot < 0:
+        raise ValueError("rotation_slot must be a non-negative integer")
     caps = dict(class_limits or NATIVE_QUOTE_CLASS_LIMITS)
     if any(not isinstance(value, int) or value < 0 for value in caps.values()):
         raise ValueError("class limits must be non-negative integers")
@@ -110,7 +123,10 @@ def select_broker_native_quote_universe(
     selected: list[dict] = []
     selected_isins: set[str] = set()
     for market_class, cap in caps.items():
-        for item in by_class.get(market_class, [])[:cap]:
+        class_window = _rotating_class_window(
+            by_class.get(market_class, []), cap, rotation_slot
+        )
+        for item in class_window:
             if item["isin"] not in selected_isins and len(selected) < limit:
                 selected.append(item)
                 selected_isins.add(item["isin"])
@@ -172,6 +188,8 @@ def map_tsetmc_universe_to_broker(
     limit: int = 500,
     now: datetime | None = None,
     max_age_seconds: int = 240,
+    class_limits: Mapping[str, int] | None = None,
+    rotation_slot: int = 0,
 ) -> list[dict]:
     """Crosswalk liquid TSETMC rows to unique active Mofid ISINs by exact ticker.
 
@@ -183,6 +201,11 @@ def map_tsetmc_universe_to_broker(
         raise ValueError("limit must be between 1 and 1000")
     if max_age_seconds < 1 or max_age_seconds > 3600:
         raise ValueError("max_age_seconds must be between 1 and 3600")
+    if not isinstance(rotation_slot, int) or rotation_slot < 0:
+        raise ValueError("rotation_slot must be a non-negative integer")
+    caps = dict(class_limits or NATIVE_QUOTE_CLASS_LIMITS)
+    if any(not isinstance(value, int) or value < 0 for value in caps.values()):
+        raise ValueError("class limits must be non-negative integers")
     current = None
     if now is not None:
         if now.tzinfo is None:
@@ -262,4 +285,35 @@ def map_tsetmc_universe_to_broker(
         seen_codes.add(code)
 
     candidates.sort(key=lambda row: (-row["traded_value_rial"], row["symbol"]))
-    return candidates[:limit]
+
+    # Small caller-supplied limits keep the legacy global-turnover semantics;
+    # production uses the full 300-slot budget, split across asset classes.
+    if limit < sum(caps.values()):
+        return candidates[:limit]
+
+    by_class: dict[str, list[dict]] = defaultdict(list)
+    for row in candidates:
+        by_class[str(row.get("market_class") or "instrument_specific")].append(row)
+
+    selected: list[dict] = []
+    selected_codes: set[str] = set()
+    for market_class, cap in caps.items():
+        window = _rotating_class_window(by_class.get(market_class, []), cap, rotation_slot)
+        for row in window:
+            if row["tsetmc_ins_code"] not in selected_codes and len(selected) < limit:
+                selected.append(row)
+                selected_codes.add(row["tsetmc_ins_code"])
+
+    # Fill unused class capacity from the remaining freshest, highest-turnover
+    # instruments without letting a large class displace the initial quotas.
+    if len(selected) < limit:
+        for row in candidates:
+            code = row["tsetmc_ins_code"]
+            if code not in selected_codes:
+                selected.append(row)
+                selected_codes.add(code)
+                if len(selected) >= limit:
+                    break
+
+    selected.sort(key=lambda row: (-row["traded_value_rial"], row["symbol"]))
+    return selected[:limit]

@@ -356,15 +356,47 @@ export default {
       const symbolLimit=Math.max(20,Math.min(300,Number(url.searchParams.get("symbols"))||300));
       const samples=Math.max(6,Math.min(40,Number(url.searchParams.get("samples"))||40));
       const cutoff=Date.now()-hours*60*60*1000;
+      const rotationSlot=Math.floor(Date.now()/180_000);
       const result=await env.DB.prepare(`
         WITH latest_ranked AS (
-          SELECT isin,traded_value_rial,captured_at_ms,
+          SELECT isin,COALESCE(NULLIF(market_class,''),'instrument_specific') AS market_class,
+            traded_value_rial,captured_at_ms,
             ROW_NUMBER() OVER (PARTITION BY isin ORDER BY captured_at_ms DESC,snapshot_slot_ms DESC) AS latest_rank
           FROM broker_market_snapshots WHERE captured_at_ms>=?
         ),
+        class_ranked AS (
+          SELECT isin,market_class,traded_value_rial,captured_at_ms,
+            ROW_NUMBER() OVER (PARTITION BY market_class ORDER BY traded_value_rial DESC,captured_at_ms DESC,isin) AS class_rank,
+            COUNT(*) OVER (PARTITION BY market_class) AS class_count,
+            ROW_NUMBER() OVER (ORDER BY traded_value_rial DESC,captured_at_ms DESC,isin) AS global_rank
+          FROM latest_ranked WHERE latest_rank=1
+        ),
+        quota_rows AS (
+          SELECT *,
+            CASE market_class
+              WHEN 'equity' THEN 130
+              WHEN 'gold_silver' THEN 60
+              WHEN 'fixed_income' THEN 80
+              WHEN 'agriculture' THEN 20
+              ELSE 10
+            END AS class_quota
+          FROM class_ranked
+        ),
+        rotated_rows AS (
+          SELECT *,
+            CASE WHEN class_count<=class_quota THEN class_rank ELSE
+              ((class_rank-1-((?*class_quota)%class_count)+class_count)%class_count)+1
+            END AS rotated_class_rank
+          FROM quota_rows
+        ),
+        prioritised_rows AS (
+          SELECT *,
+            CASE WHEN rotated_class_rank<=class_quota THEN 0 ELSE 1 END AS class_bucket
+          FROM rotated_rows
+        ),
         top_symbols AS (
-          SELECT isin FROM latest_ranked WHERE latest_rank=1
-          ORDER BY traded_value_rial DESC,captured_at_ms DESC LIMIT ?
+          SELECT isin,market_class FROM prioritised_rows
+          ORDER BY class_bucket,global_rank LIMIT ?
         ),
         history_ranked AS (
           SELECT b.snapshot_slot_ms,b.captured_at_ms,b.trade_date,b.isin,b.symbol,
@@ -376,11 +408,22 @@ export default {
           WHERE b.captured_at_ms>=?
         )
         SELECT * FROM history_ranked WHERE sample_rank<=? ORDER BY captured_at_ms ASC,isin ASC
-      `).bind(cutoff,symbolLimit,cutoff,samples).all();
+      `).bind(cutoff,rotationSlot,symbolLimit,cutoff,samples).all();
       const rows=result.results||[];
+      const classSymbols={};
+      const symbolsByClass=new Map();
+      for(const row of rows){
+        const marketClass=String(row.market_class||"instrument_specific");
+        if(!symbolsByClass.has(marketClass))symbolsByClass.set(marketClass,new Set());
+        symbolsByClass.get(marketClass).add(row.isin);
+      }
+      for(const [marketClass,isins] of symbolsByClass)classSymbols[marketClass]=isins.size;
       return json({
         rows,hours,symbol_limit:symbolLimit,samples_per_symbol:samples,
         row_count:rows.length,symbol_count:new Set(rows.map(row=>row.isin)).size,
+        selected_class_symbol_counts:classSymbols,
+        selection_policy:"CLASS_STRATIFIED_ROTATING_TURNOVER",
+        rotation_slot:rotationSlot,
         latest_snapshot_ms:rows.reduce((v,row)=>Math.max(v,Number(row.captured_at_ms)||0),0)||null,
         purpose:"PUBLIC_PRICE_HISTORY_FOR_OPPORTUNITY_WATCH_ONLY",
         execution_authorized:false,live_orders_enabled:false

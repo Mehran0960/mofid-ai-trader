@@ -799,6 +799,7 @@ MARKET_CLASSES_JSON=json.dumps({
                                         limit=300,
                                         now=local_now,
                                         max_age_seconds=240,
+                                        rotation_slot=int(local_now.timestamp() // 180),
                                     )
                                     if len(routed_universe) >= 50:
                                         broker_quote_universe = routed_universe
@@ -1080,7 +1081,9 @@ MARKET_CLASSES_JSON=json.dumps({
                         )
                     ):
                         native_universe = select_broker_native_quote_universe(
-                            api_symbol_universe, limit=300
+                            api_symbol_universe,
+                            limit=300,
+                            rotation_slot=int(local_now.timestamp() // 600),
                         )
                         if len(native_universe) >= 50:
                             broker_quote_universe = native_universe
