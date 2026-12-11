@@ -110,6 +110,8 @@ def select_class_balanced_universe(
         raise ValueError("rotation_slot must be a non-negative integer")
     if any(not isinstance(value, int) or value < 0 for value in class_limits.values()):
         raise ValueError("class limits must be non-negative integers")
+    if sum(class_limits.values()) > max_symbols:
+        raise ValueError("class limits cannot exceed max_symbols")
 
     ranked = sorted(
         (dict(row) for row in rows if isinstance(row, Mapping)),
