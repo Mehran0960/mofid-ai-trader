@@ -61,7 +61,8 @@ async function requestJson(url, {fetchImpl, timeoutMs}) {
 function normalizeMarket(symbol, results, nowMs) {
   const premium = results.premium?.value;
   const openInterest = results.openInterest?.value;
-  const taker = results.taker?.value;
+  const rawTaker = results.taker?.value;
+  const taker = Array.isArray(rawTaker) ? rawTaker.at(-1) : rawTaker;
   const oiHistory = Array.isArray(results.oiHistory?.value) ? results.oiHistory.value : [];
 
   const premiumTime = validTimestamp(premium?.time);
@@ -144,7 +145,7 @@ export async function collectBinancePublicDerivativesBenchmark({
   }
 
   const uniqueSymbols = [...new Set(symbols.map(x => String(x).toUpperCase()))];
-  if (uniqueSymbols.some(symbol => !/^[A-Z0-9]{5,20}USDT$/.test(symbol))) {
+  if (uniqueSymbols.some(symbol => !/^[A-Z0-9]{2,20}USDT$/.test(symbol))) {
     throw new Error("BINANCE_BENCHMARK_SYMBOL_INVALID");
   }
 
