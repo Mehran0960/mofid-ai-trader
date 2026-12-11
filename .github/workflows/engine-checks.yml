@@ -70,6 +70,9 @@ jobs:
       - name: Test read-only public crypto derivatives benchmark
         run: node tests/test_crypto_derivatives_benchmark.mjs
 
+      - name: Test append-only crypto derivatives history
+        run: node tests/test_crypto_derivatives_history.mjs
+
       - name: Test public broker market-feed history endpoint
         run: node tests/test_broker_market_feed_worker.mjs
 
@@ -78,6 +81,7 @@ jobs:
           node --input-type=module --check < cloudflare/mofid-cross-asset-watch/index.js
           node --check cloudflare/mofid-cross-asset-watch/event-engine.mjs
           node --check cloudflare/mofid-cross-asset-watch/crypto-derivatives-benchmark.mjs
+          node --check cloudflare/mofid-cross-asset-watch/crypto-derivatives-history.mjs
           node --input-type=module --check < cloudflare/mofid-broker-market-feed/index.js
 
       - name: Smoke test live cross-asset Worker endpoints (read-only)
@@ -104,6 +108,12 @@ jobs:
           assert health.get("liveOrdersEnabled") is False, health
           assert isinstance(health.get("calendarSync"), dict), health
           assert isinstance(health.get("upcomingCalendarEvents"), int), health
+
+          crypto_history = read_json("/crypto-derivatives/history?days=1")
+          assert crypto_history.get("schema_version") == 1, crypto_history
+          assert crypto_history.get("status") in {"HISTORY_READY", "NO_HISTORY_YET"}, crypto_history
+          assert crypto_history.get("research_only") is True, crypto_history
+          assert crypto_history.get("order_authorized") is False, crypto_history
 
           crypto_derivatives = read_json("/crypto-derivatives")
           assert crypto_derivatives.get("schema_version") == 1, crypto_derivatives
@@ -133,6 +143,7 @@ jobs:
               "upcoming_calendar_events": health["upcomingCalendarEvents"],
               "crypto_derivatives_status": crypto_derivatives["status"],
               "crypto_derivatives_ready_symbols": crypto_derivatives.get("ready_symbol_count", 0),
+              "crypto_derivatives_history_records": crypto_history.get("record_count", 0),
               "calendar_sync": health["calendarSync"],
               "calendar_endpoint_rows": len(calendar["rows"]),
               "trading_context_status": context["status"],
