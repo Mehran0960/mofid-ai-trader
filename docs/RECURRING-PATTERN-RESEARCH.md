@@ -79,3 +79,49 @@ For every candidate pattern publish:
 - No look-ahead, survivorship, stale-data or selection bias.
 - No live order, leverage or capital changes from a discovery result.
 - No claim of guaranteed, stable or continuous profit. The objective is to reject weak ideas early and retain only evidence-backed candidates.
+
+
+## Event-impact intelligence (shared macro layer)
+
+Political, military, regulatory, monetary, fiscal, trade, sanctions, energy, natural-disaster and major corporate events are first-class research inputs. The event engine must estimate conditional market impact, not merely classify headlines as positive or negative.
+
+### Event record
+
+Persist a normalized, versioned event record containing:
+- unique event ID; event type/subtype; entities, countries and affected sectors/assets;
+- first-known, publication, event-occurrence and ingestion timestamps (kept distinct);
+- source provenance, source reliability, corroboration count and freshness;
+- status: rumour, scheduled, developing, confirmed, denied, resolved or superseded;
+- novelty/surprise versus consensus and what was already priced in;
+- scenario tree with probability ranges and explicit uncertainty, never false precision;
+- expected transmission channels, candidate instruments, direction hypotheses and horizons;
+- observed pre/post-event market moves, benchmark-relative abnormal returns and volatility;
+- confidence, conflicting evidence, causal caveats and expiry/review time.
+
+Deduplicate syndicated copies and updates of the same event. Preserve revisions; never let a later article leak into an earlier historical decision.
+
+### Impact workflow
+
+1. Detect and corroborate the event from multiple independent, time-stamped sources where possible.
+2. Resolve whether it is new information, a scheduled event, a rumour or confirmation of an already priced-in outcome.
+3. Build a causal transmission map: event -> policy/security/supply-chain/financial conditions -> affected markets -> candidate instruments.
+4. Generate competing scenarios (including no material change and adverse reversal), with conditional—not unconditional—direction hypotheses.
+5. Measure abnormal returns and volatility over predeclared windows against suitable benchmarks; separate immediate shock, follow-through and reversal.
+6. Compare the event with historical analogues, while recording why the analogue may not transfer.
+7. Check confounders (rates, dollar, central-bank decisions, other wars, inventory, earnings, liquidity and concurrent headlines).
+8. Convert to a trading candidate only if the reaction is not already exhausted, expected net edge survives costs, and independent price/flow confirmation exists.
+9. Monitor follow-up developments and invalidate the thesis when assumptions change.
+
+### Example: change of Israeli prime minister (10 December 2026)
+
+Treat the replacement of Benjamin Netanyahu by Gadi Eisenkot as a confirmed political transition, not a generic sentiment headline. Relevant channels include expected regional escalation/de-escalation, sanctions and diplomatic relations, shipping/energy infrastructure risk, Israel country risk and fiscal/security policy. Candidate observation set: Brent/WTI, gold, USD/ILS and Israeli equities/bonds, broad risk proxies, plus locally accessible gold/FX/crypto instruments only as indirect proxies.
+
+Do not assume a universal direction: lower perceived escalation risk can reduce the oil/geopolitical risk premium and safe-haven demand, while coalition fragility, ongoing conflicts or renewed escalation can reverse that move. Measure surprise against the pre-event expectation and compare actual returns/volatility with controls. A same-day oil move must not be attributed to this event alone when other catalysts are active.
+
+### Event signal policy
+
+- Event engine outputs WATCH, RISK_ALERT, SCENARIO_UPDATE or RESEARCH_CANDIDATE; it does not issue orders.
+- A RISK_ALERT may tighten risk limits or suppress new entries only through pre-approved deterministic risk policy; it must not autonomously increase leverage or exposure.
+- Directional entry requires independent market confirmation and net-of-cost validation.
+- Macro/LLM summaries are explanatory metadata, never the sole source of a trade decision.
+- If evidence is contradictory, event is already priced in, or attribution is weak, output NO_ACTION with reasons.
