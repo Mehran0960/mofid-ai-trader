@@ -21,7 +21,7 @@ const RULES = [
 const PRIMARY = new Set(["fed_monetary", "bls_economic_data", "eia_press", "eia_today", "ecb_press", "ecb_stats", "bis_press", "bis_data_releases", "boj_news", "cbi_news"]);
 const IMPACT_KEYS = ["gold", "oil", "usd", "risk_assets", "iran_fx", "tehran_equities", "crypto"];
 const DIRECTIONS = new Set(["BULLISH", "BEARISH", "NEUTRAL", "UNCERTAIN"]);
-const HORIZONS = new Set(["INTRADAY", "DAYS", "WEEKS", "UNSPECIFIED"]);
+const HORIZONS = new Set(["INTRADAY", "DAYS", "WEEKS", "MONTHS", "LONG_TERM", "UNSPECIFIED"]);
 const CATEGORIES = new Set(["MONETARY_POLICY", "INFLATION", "GROWTH", "FINANCIAL_STABILITY", "FISCAL_POLICY", "TRADE_POLICY", "GEOPOLITICS", "ENERGY", "COMMODITIES", "FX", "RATES", "EQUITIES", "CRYPTO", "OTHER"]);
 const MACRO_RELEVANCE = /\b(econom(?:y|ic|ics)|financial|finance|market|markets|central bank|interest rate|policy rate|inflation|cpi|pce|ppi|gdp|payroll|employment|unemployment|treasury|bond|yield|credit|liquidity|bank|debt|deficit|currency|dollar|euro|yen|yuan|exchange rate|forex|fx|gold|silver|copper|oil|crude|brent|wti|opec|natural gas|energy|commodity|commodities|stock market|equities|shares|equity index|bitcoin|crypto|cryptocurrency|ethereum|etf|tariff|sanction|sanctions|trade war|export control|shipping|strait of hormuz|red sea|iran|israel|ukraine|taiwan|geopolitical|sovereign|default|imf|world bank|bis|ecb|boj|fomc|federal reserve|fed)\b|اقتصاد|اقتصادی|مالی|بازار|بانک مرکزی|نرخ بهره|تورم|شاخص قیمت|اشتغال|بیکاری|تولید ناخالص|اوراق|بازده|اعتبار|نقدینگی|بانک|بدهی|کسری بودجه|ارز|دلار|یورو|نرخ ارز|طلا|نقره|مس|نفت|گاز|انرژی|اوپک|بورس|سهام|شاخص کل|بیت.?کوین|رمزارز|صندوق|تعرفه|تحریم|جنگ|تنگه هرمز|کشتیرانی|صادرات|واردات/i;
 const OFF_TOPIC = /\b(athletics|baseball|basketball|football|soccer|nfl|nba|nhl|mlb|hockey|college sports|sports betting|funeral|mortuary|obituary|racing|race results|wedding|celebrity gossip)\b|فوتبال|بسکتبال|والیبال|ورزشی|درگذشت|مراسم خاکسپاری/i;
@@ -608,7 +608,7 @@ function median(values) {
 
 export function buildHistoricalEventStudy({
   headlines = [], dailyBars = [], asOfMs = Date.now(),
-  lookbackDays = 180, horizons = [1,3,5,10], minimumSampleSize = 20
+  lookbackDays = 365, horizons = [1,3,5,10,20,60,120,252], minimumSampleSize = 20
 } = {}) {
   if (!Number.isSafeInteger(asOfMs) || asOfMs <= 0 ||
       !Number.isFinite(lookbackDays) || lookbackDays < 1 ||
