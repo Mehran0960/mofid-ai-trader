@@ -18,6 +18,7 @@ DEFAULT_FEED_URL="https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
 DEFAULT_CENTRAL_INTELLIGENCE_URL="https://mofid-cross-asset-watch.m-hoseyni-6966.workers.dev"
 LOOKBACK_HOURS=6
 SYMBOL_LIMIT=300
+DISCOVERY_CANDIDATE_LIMIT=100
 SAMPLES_PER_SYMBOL=40
 MAX_QUOTE_AGE_SECONDS=20*60
 
@@ -143,6 +144,19 @@ def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: dateti
     candidates.sort(key=lambda x:(-float(x.get("priority_score") or 0),
         -float(x.get("change_1h_pct") or 0),str(x.get("symbol") or "")))
     watchlist=[x for x in ranked if x.get("watch_state") in {"SHORT_TERM_WATCH","OBSERVE_ONLY"}][:10]
+    discovery_candidates=[]
+    if open_classes:
+        discovery_candidates=[{
+            **item,
+            "candidate_status":"DISCOVERY_ONLY",
+            "discovery_rank":index+1,
+            "requires_strict_qualification":True,
+            "execution_authorized":False,
+            "order_authorized":False,
+            "live_execution_allowed":False,
+        } for index,item in enumerate(
+            x for x in ranked if x.get("priority_score") is not None
+        )][:DISCOVERY_CANDIDATE_LIMIT]
     if not rows: status="NO_HISTORY"
     elif not grouped or accepted==0: status="NO_VALID_HISTORY_ROWS"
     elif not open_classes: status="LOCAL_MARKETS_CLOSED"
@@ -165,7 +179,18 @@ def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: dateti
         "rows_accepted":sum(len(v) for v in grouped.values()),"rows_rejected":rejected,
         "instruments_restored":len(isins),"samples_replayed":accepted,
         "fresh_ranked_instruments":len(ranked),"market_states":states,
-        "class_diagnostics":diagnostics,"watchlist":watchlist,"top_opportunities":candidates[:3],
+        "class_diagnostics":diagnostics,
+        "watchlist":watchlist,
+        "discovery_candidates":discovery_candidates,
+        "qualified_opportunities":candidates[:DISCOVERY_CANDIDATE_LIMIT],
+        "top_opportunities":candidates[:3],
+        "candidate_summary":{
+            "discovery_candidates":len(discovery_candidates),
+            "qualified_watch_candidates":len(candidates),
+            "paper_eligible":0,
+            "execution_eligible":0,
+            "candidate_rank_is_not_success_probability":True
+        },
         "central_intelligence":context,
         "qualification":"READ_ONLY_WATCHLIST_ONLY; NOT_BACKTEST_VALIDATED; FRESH_ACCOUNT_PRICE_BAND_FEE_AND_ORDER_RECONCILIATION_REQUIRED",
         "execution_authorized":False,"live_orders_enabled":False
