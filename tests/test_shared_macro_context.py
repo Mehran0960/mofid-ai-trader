@@ -123,6 +123,54 @@ class SharedMacroContextTests(unittest.TestCase):
         self.assertFalse(result["order_authorized"])
         self.assertFalse(result["live_trading_enabled"])
 
+    def test_crypto_derivatives_are_exposed_as_research_only(self):
+        payload = valid_payload()
+        payload["crypto_derivatives"] = {
+            "schema_version": 1,
+            "provider": "Binance USD-M public REST market data",
+            "status": "READY",
+            "captured_at_ms": NOW - 30_000,
+            "markets": [{
+                "symbol": "BTCUSDT",
+                "status": "READY",
+                "funding_rate": 0.0001,
+                "mark_index_basis_bps": 2.0,
+                "open_interest_contracts": 123.0,
+                "open_interest_value_1h_change_pct": 1.5,
+                "taker_buy_sell_ratio": 1.2,
+                "checks": {"premium": True, "openInterest": True, "taker": True, "oiHistory": True},
+                "observed_at_ms": {"premium": NOW - 20_000, "open_interest": NOW - 10_000,
+                                   "taker_ratio": NOW - 600_000},
+            }],
+            "research_only": True, "affects_trade_direction": False,
+            "order_authorized": False, "live_trading_enabled": False,
+        }
+        result = normalize_shared_macro_context(payload, now_ms=NOW)
+        crypto = result["crypto_derivatives"]
+        self.assertEqual(crypto["status"], "READY")
+        self.assertEqual(crypto["markets"][0]["symbol"], "BTCUSDT")
+        self.assertEqual(crypto["markets"][0]["funding_rate"], 0.0001)
+        self.assertFalse(crypto["affects_trade_direction"])
+        self.assertFalse(crypto["order_authorized"])
+        self.assertFalse(crypto["live_trading_enabled"])
+
+    def test_crypto_derivatives_stale_or_untrusted_provider_is_rejected(self):
+        payload = valid_payload()
+        payload["crypto_derivatives"] = {
+            "schema_version": 1,
+            "provider": "Unknown provider",
+            "status": "READY",
+            "captured_at_ms": NOW - 30_000,
+            "markets": [{"symbol": "BTCUSDT", "funding_rate": 99}],
+        }
+        result = normalize_shared_macro_context(payload, now_ms=NOW)
+        self.assertEqual(result["crypto_derivatives"]["status"], "UNAVAILABLE")
+        payload["crypto_derivatives"]["provider"] = "Binance USD-M public REST market data"
+        payload["crypto_derivatives"]["captured_at_ms"] = NOW - 25 * 60_000
+        result = normalize_shared_macro_context(payload, now_ms=NOW)
+        self.assertEqual(result["crypto_derivatives"]["status"], "STALE")
+        self.assertFalse(result["crypto_derivatives"]["affects_trade_direction"])
+
     def test_stale_or_incomplete_context_is_degraded_and_cannot_set_regime(self):
         stale = valid_payload()
         stale["as_of_ms"] = NOW - 60 * 60_000
