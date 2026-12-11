@@ -97,7 +97,8 @@ function normalizeMarket(symbol,contract,statsResult,nowMs){
     takerTrades:takerRatio!==null
   };
   const ready=checks.ticker&&checks.openInterestHistory&&checks.takerTrades;
-  const errors=Array.isArray(statsResult?.error)?statsResult.error:[];
+  const errors=Array.isArray(statsResult?.error)?statsResult.error:
+    (typeof statsResult?.error==="string"&&statsResult.error?[statsResult.error]:[]);
   return {
     symbol,status:ready?"READY":"PARTIAL",captured_at_ms:nowMs,
     observed_at_ms:{ticker:tickerTime,open_interest_history:latest?.time||null,latest_trade:latest?.time||null},
