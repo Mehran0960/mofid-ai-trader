@@ -14,6 +14,12 @@ import {
   buildHistoricalEventStudy
 } from "./event-engine.mjs";
 import {collectBinancePublicDerivativesBenchmark} from "./crypto-derivatives-benchmark.mjs";
+import {
+ appendCryptoDerivativesHistory,
+ cryptoDerivativesHistoryKey,
+ normalizeCryptoHistoryDays,
+ CRYPTO_DERIVATIVES_HISTORY_RETENTION_SECONDS
+} from "./crypto-derivatives-history.mjs";
 
 const SYMBOLS = [
 ["GC=F","Gold futures","precious_metals"],["SI=F","Silver futures","precious_metals"],
@@ -440,6 +446,41 @@ async function refreshHistoricalEventStudy(env,ts,previous){
  }
 }
 
+const CRYPTO_HISTORY_PREFIX="crypto-derivatives/history/";
+
+async function persistCryptoDerivativesHistory(env,snapshot){
+ const key=cryptoDerivativesHistoryKey(snapshot.captured_at_ms);
+ const previous=await env.SHARED_MACRO_STATE.get(key);
+ const archive=appendCryptoDerivativesHistory(previous,snapshot);
+ await env.SHARED_MACRO_STATE.put(archive.key,JSON.stringify(archive.payload),{
+  expirationTtl:CRYPTO_DERIVATIVES_HISTORY_RETENTION_SECONDS
+ });
+ return {status:"OK",record_count:archive.record_count,key:archive.key};
+}
+
+async function readCryptoDerivativesHistory(env,days,limit){
+ const records=[];
+ const now=Date.now();
+ for(let offset=days-1;offset>=0;offset--){
+  const day=new Date(now-offset*86400000).toISOString().slice(0,10);
+  const raw=await env.SHARED_MACRO_STATE.get(CRYPTO_HISTORY_PREFIX+day);
+  if(!raw)continue;
+  try{
+   const archive=JSON.parse(raw);
+   if(archive?.schema_version!==1||
+      archive?.provider!=="Binance USD-M public REST market data"||
+      archive?.date_utc!==day||!Array.isArray(archive.records))continue;
+   for(const row of archive.records){
+    const timestamp=Number(row?.captured_at_ms);
+    if(Number.isSafeInteger(timestamp)&&timestamp>0&&
+      new Date(timestamp).toISOString().slice(0,10)===day)records.push(row);
+   }
+  }catch{}
+ }
+ records.sort((a,b)=>Number(a.captured_at_ms)-Number(b.captured_at_ms));
+ return records.slice(-limit);
+}
+
 async function collect(env,ts){
  const previous=await readSnapshot(env);
  const [quotes,newsFetched,iranLocalContext,cryptoDerivatives]=await Promise.all([
@@ -518,6 +559,12 @@ async function collect(env,ts){
   },
   decision_authority:{order_authorized:false,live_orders_enabled:false,buy_sell_instruction:null}
  };
+ let cryptoHistory={status:"ERROR",record_count:0};
+ try{cryptoHistory=await persistCryptoDerivativesHistory(env,cryptoDerivatives);}
+ catch(error){cryptoHistory={status:"ERROR",record_count:0,error_code:errorCode(error,"CRYPTO_HISTORY_WRITE_FAILED")};}
+ snapshot.collection.crypto_derivatives_history_status=cryptoHistory.status;
+ snapshot.collection.crypto_derivatives_history_record_count=cryptoHistory.record_count;
+ snapshot.collection.storage="KV_SNAPSHOT_PLUS_DAILY_CRYPTO_HISTORY";
  await env.SHARED_MACRO_STATE.put(SNAPSHOT_KEY,JSON.stringify(snapshot),{expirationTtl:SNAPSHOT_TTL_SECONDS});
  console.info("SHARED_MACRO_SNAPSHOT",JSON.stringify({
   captured_at_ms:ts,news_count:headlines.length,
@@ -600,6 +647,17 @@ export default {
   }
   if(url.pathname==="/latest")return json({captured_at_ms:snapshot?.captured_at_ms||null,rows:snapshot?.quotes||[]});
   if(url.pathname==="/crypto-derivatives")return json(snapshot?.cryptoDerivatives||{schema_version:1,status:"UNAVAILABLE",markets:[],research_only:true,affects_trade_direction:false,order_authorized:false,live_trading_enabled:false});
+  if(url.pathname==="/crypto-derivatives/history"){
+   const days=normalizeCryptoHistoryDays(url.searchParams.get("days"));
+   const limit=Math.min(3000,Math.max(1,Math.trunc(Number(url.searchParams.get("limit"))||500)));
+   const records=await readCryptoDerivativesHistory(env,days,limit);
+   return json({
+    schema_version:1,provider:"Binance USD-M public REST market data",
+    status:records.length?"HISTORY_READY":"NO_HISTORY_YET",
+    days_requested:days,record_count:records.length,records,
+    research_only:true,affects_trade_direction:false,order_authorized:false,live_trading_enabled:false
+   });
+  }
   if(url.pathname==="/calendar")return json({rows:(snapshot?.calendarEvents||[]).slice(0,Math.max(1,Math.min(100,Number(url.searchParams.get("limit"))||50)))});
   if(url.pathname==="/sources")return json({rows:snapshot?.sourceHealth||[]});
   if(url.pathname==="/news")return json({rows:(snapshot?.headlines||[]).slice(0,Math.max(1,Math.min(120,Number(url.searchParams.get("limit"))||50)))});
