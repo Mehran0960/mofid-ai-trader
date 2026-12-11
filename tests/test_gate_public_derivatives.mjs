@@ -100,7 +100,8 @@ function fixture({failPrimary=false,failStats=false,staleStats=false,missingCont
   const result=await collectGatePublicDerivativesBenchmark({
     nowMs:now,fetchImpl:fixture({staleStats:true}),symbols:["BTCUSDT"],hosts
   });
-  assert.equal(result.status,"PARTIAL");
+  assert.equal(result.status,"UNAVAILABLE");
+  assert.equal(result.markets[0].status,"PARTIAL");
   assert.equal(result.markets[0].checks.ticker,true);
   assert.equal(result.markets[0].checks.openInterestHistory,false);
   assert.equal(result.markets[0].checks.takerTrades,false);
