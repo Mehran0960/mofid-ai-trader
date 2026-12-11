@@ -21,10 +21,25 @@ from .broker_market_feed import BrokerMarketFeedError, fetch_broker_universe
 from .market_data import fetch_market_watch
 from .paper_session_report import fetch_json, fetch_tick_bars
 from .strategy import STRATEGY_NAMES
+from .market_sessions import classify_instrument
 
 TEHRAN = ZoneInfo("Asia/Tehran")
-MAX_SYMBOLS = 30
+MAX_SYMBOLS = 50
 MAX_TICK_SYMBOLS = 8
+DAILY_CLASS_LIMITS = {
+    "equity": 20,
+    "fixed_income": 10,
+    "gold_silver": 10,
+    "agriculture": 5,
+    "instrument_specific": 5,
+}
+INTRADAY_CLASS_LIMITS = {
+    "equity": 2,
+    "fixed_income": 2,
+    "gold_silver": 2,
+    "agriculture": 1,
+    "instrument_specific": 1,
+}
 INTRADAY_CALENDAR_DAYS = 28
 MIN_BARS_PER_SYMBOL_DAY = 90
 MIN_SYMBOLS_PER_SESSION = 5
@@ -71,11 +86,96 @@ def last_market_dates(last_date: int, calendar_days: int) -> list[int]:
     return dates
 
 
+def _rotation_window(rows: list[dict], cap: int, rotation_slot: int) -> list[dict]:
+    """Take a deterministic, non-repeating window from one ranked asset class."""
+    if cap <= 0 or not rows:
+        return []
+    if len(rows) <= cap:
+        return list(rows)
+    start = (rotation_slot * cap) % len(rows)
+    return [rows[(start + offset) % len(rows)] for offset in range(cap)]
+
+
+def select_class_balanced_universe(
+    rows: list[dict],
+    *,
+    max_symbols: int,
+    class_limits: Mapping[str, int],
+    rotation_slot: int = 0,
+) -> list[dict]:
+    """Select a liquid, rotating sample without allowing one asset class to dominate."""
+    if max_symbols < 1:
+        raise ValueError("max_symbols must be positive")
+    if not isinstance(rotation_slot, int) or rotation_slot < 0:
+        raise ValueError("rotation_slot must be a non-negative integer")
+    if any(not isinstance(value, int) or value < 0 for value in class_limits.values()):
+        raise ValueError("class limits must be non-negative integers")
+    if sum(class_limits.values()) > max_symbols:
+        raise ValueError("class limits cannot exceed max_symbols")
+
+    ranked = sorted(
+        (dict(row) for row in rows if isinstance(row, Mapping)),
+        key=lambda row: (
+            -_number(row.get("traded_value")),
+            str(row.get("symbol") or ""),
+            str(row.get("ins_code") or ""),
+        ),
+    )
+    by_class: dict[str, list[dict]] = {}
+    for row in ranked:
+        market_class = str(row.get("market_class") or "").strip()
+        if market_class not in class_limits:
+            market_class = classify_instrument(
+                str(row.get("symbol") or row.get("name") or ""),
+                " ".join(str(row.get(key) or "") for key in ("metadata", "description", "lvc", "lVal18AFC")),
+            )
+        row["market_class"] = market_class
+        by_class.setdefault(market_class, []).append(row)
+
+    selected: list[dict] = []
+    selected_codes: set[str] = set()
+    for market_class, cap in class_limits.items():
+        window = _rotation_window(by_class.get(market_class, []), cap, rotation_slot)
+        for row in window:
+            identity = str(row.get("ins_code") or row.get("symbol") or "")
+            if identity and identity not in selected_codes and len(selected) < max_symbols:
+                selected.append(row)
+                selected_codes.add(identity)
+
+    if len(selected) < max_symbols:
+        for row in ranked:
+            identity = str(row.get("ins_code") or row.get("symbol") or "")
+            if identity and identity not in selected_codes:
+                selected.append(row)
+                selected_codes.add(identity)
+                if len(selected) >= max_symbols:
+                    break
+
+    selected.sort(
+        key=lambda row: (
+            -_number(row.get("traded_value")),
+            str(row.get("symbol") or ""),
+            str(row.get("ins_code") or ""),
+        )
+    )
+    return selected[:max_symbols]
+
+
+def asset_class_counts(rows: list[dict]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for row in rows:
+        market_class = str(row.get("market_class") or "instrument_specific")
+        counts[market_class] = counts.get(market_class, 0) + 1
+    return dict(sorted(counts.items()))
+
+
 def select_liquid_universe(
     rows: object,
     *,
     fallback_date: int | None = None,
     max_symbols: int = MAX_SYMBOLS,
+    class_limits: Mapping[str, int] | None = None,
+    rotation_slot: int = 0,
 ) -> tuple[int | None, list[dict]]:
     """Normalise Worker snapshots or raw TSETMC market-watch rows.
 
@@ -108,6 +208,11 @@ def select_liquid_universe(
         row["ins_code"] = code
         row["symbol"] = symbol
         row["traded_value"] = value
+        existing_class = str(source.get("market_class") or "").strip()
+        row["market_class"] = existing_class or classify_instrument(
+            symbol,
+            " ".join(str(source.get(key) or "") for key in ("metadata", "description", "lvc", "lVal18AFC")),
+        )
         try:
             trade_date = int(source.get("trade_date") or source.get("dEven") or 0)
         except (TypeError, ValueError):
@@ -136,10 +241,19 @@ def select_liquid_universe(
 
     if max_symbols < 1:
         raise ValueError("max_symbols must be positive")
-    selected = sorted(
+    ranked = sorted(
         by_code.values(),
         key=lambda row: (-_number(row.get("traded_value")), str(row.get("symbol") or "")),
-    )[:max_symbols]
+    )
+    if class_limits is not None:
+        selected = select_class_balanced_universe(
+            ranked,
+            max_symbols=max_symbols,
+            class_limits=class_limits,
+            rotation_slot=rotation_slot,
+        )
+    else:
+        selected = ranked[:max_symbols]
     return latest_date, selected
 
 
@@ -225,7 +339,13 @@ def main() -> int:
         return 0
 
     now_date = int(datetime.now(TEHRAN).strftime("%Y%m%d"))
-    latest_date, selected = select_liquid_universe(latest_payload.get("rows"))
+    rotation_slot = int(datetime.now(TEHRAN).timestamp() // (7 * 86400))
+    latest_date, selected = select_liquid_universe(
+        latest_payload.get("rows"),
+        max_symbols=MAX_SYMBOLS,
+        class_limits=DAILY_CLASS_LIMITS,
+        rotation_slot=rotation_slot,
+    )
     universe_source = "CLOUDFLARE_FRESH_MARKET_MONITOR"
 
     age = None
@@ -245,6 +365,8 @@ def main() -> int:
             broker_date, broker_selected = select_liquid_universe(
                 broker_payload.get("rows"),
                 max_symbols=MAX_SYMBOLS,
+                class_limits=DAILY_CLASS_LIMITS,
+                rotation_slot=rotation_slot,
             )
             if broker_date == now_date and len(broker_selected) >= MIN_SYMBOLS_PER_SESSION:
                 latest_date, selected = broker_date, broker_selected
@@ -261,6 +383,8 @@ def main() -> int:
                     raw_snapshot.get("rows"),
                     fallback_date=now_date,
                     max_symbols=MAX_SYMBOLS,
+                    class_limits=DAILY_CLASS_LIMITS,
+                    rotation_slot=rotation_slot,
                 )
                 universe_source = "TSETMC_MARKET_WATCH_UNIVERSE_ONLY"
             except Exception as exc:
@@ -289,6 +413,8 @@ def main() -> int:
         "# Mofid multi-horizon historical research",
         f"- Latest market session in source: **{latest_date}**",
         f"- Current liquid universe: **{len(selected)} symbols**",
+        f"- Asset-class coverage: **{asset_class_counts(selected)}**",
+        f"- Universe selection: **class-balanced and rotating (slot {rotation_slot})**",
         f"- Universe source: **{universe_source}** (fallback MarketWatch is used only for symbol selection)",
         f"- Virtual starting capital: **{starting_cash:,} IRR** (not broker balance)",
         "- Entry policy: one open position, one new entry per session, 1% risk budget",
@@ -303,7 +429,12 @@ def main() -> int:
 
     # Recent one-minute research: hourly and same-session holding windows.
     trade_dates = last_market_dates(latest_date, INTRADAY_CALENDAR_DAYS)
-    tick_selected = selected[:MAX_TICK_SYMBOLS]
+    tick_selected = select_class_balanced_universe(
+        selected,
+        max_symbols=MAX_TICK_SYMBOLS,
+        class_limits=INTRADAY_CLASS_LIMITS,
+        rotation_slot=rotation_slot,
+    )
     tick_tasks = [(item, day) for item in tick_selected for day in trade_dates]
     tick_histories: dict[str, list] = {}
     session_symbols: dict[int, set[str]] = {}
@@ -346,6 +477,7 @@ def main() -> int:
         "## Intraday tick-history tests",
         f"- Daily research universe: {len(selected)} instruments",
         f"- Intraday research subset: {len(tick_selected)} liquid instruments",
+        f"- Intraday asset-class coverage: {asset_class_counts(tick_selected)}",
         f"- Requested tick histories: {len(tick_tasks)}",
         f"- Failed requests: {tick_failures}",
         f"- Empty/thin histories: {tick_empty_or_thin}",

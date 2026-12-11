@@ -34,6 +34,13 @@ from .shared_macro_context import fetch_shared_macro_context
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 MAX_UNIVERSE = 50
+DAILY_CLASS_LIMITS = {
+    "equity": 20,
+    "fixed_income": 10,
+    "gold_silver": 10,
+    "agriculture": 5,
+    "instrument_specific": 5,
+}
 MIN_HISTORY_BARS = 120
 # Only strategy selected by the latest sealed historical hold-out is paper-eligible.
 # Other families remain visible for research and must pass a fresh walk-forward first.
@@ -497,6 +504,7 @@ def select_broker_history_universe(
     *,
     expected_trade_date: int,
     max_symbols: int = MAX_UNIVERSE,
+    rotation_slot: int = 0,
 ) -> tuple[int | None, list[dict]]:
     """Select same-session TSETMC IDs from persisted Mofid quotes for history pulls."""
     if not isinstance(payload, dict) or not isinstance(payload.get("rows"), list):
@@ -504,6 +512,8 @@ def select_broker_history_universe(
     trade_date, selected = select_liquid_universe(
         payload["rows"],
         max_symbols=max_symbols,
+        class_limits=DAILY_CLASS_LIMITS,
+        rotation_slot=rotation_slot,
     )
     if trade_date != int(expected_trade_date) or len(selected) < MIN_SYMBOLS:
         return None, []
@@ -556,6 +566,7 @@ def main() -> int:
                 broker_universe,
                 expected_trade_date=today_trade_date,
                 max_symbols=MAX_UNIVERSE,
+                rotation_slot=int(datetime.now(TEHRAN).timestamp() // 86400),
             )
             if broker_date == today_trade_date and len(broker_selected) >= MIN_SYMBOLS:
                 market_date, selected = broker_date, broker_selected
@@ -571,6 +582,8 @@ def main() -> int:
                     snapshot.get("rows"),
                     fallback_date=today_trade_date,
                     max_symbols=MAX_UNIVERSE,
+                    class_limits=DAILY_CLASS_LIMITS,
+                    rotation_slot=int(datetime.now(TEHRAN).timestamp() // 86400),
                 )
                 universe_source = "TSETMC_MARKET_WATCH_UNIVERSE_ONLY"
             except Exception as exc:
@@ -583,6 +596,8 @@ def main() -> int:
         market_date, selected = select_liquid_universe(
             latest_rows,
             max_symbols=MAX_UNIVERSE,
+            class_limits=DAILY_CLASS_LIMITS,
+            rotation_slot=int(datetime.now(TEHRAN).timestamp() // 86400),
         )
 
     if market_date is None or len(selected) < MIN_SYMBOLS:
@@ -608,6 +623,11 @@ def main() -> int:
     history_short = 0
     history_empty = 0
     history_universe = select_history_universe(selected)
+    selected_class_counts: dict[str, int] = {}
+    for item in selected:
+        market_class = str(item.get("market_class") or "instrument_specific")
+        selected_class_counts[market_class] = selected_class_counts.get(market_class, 0) + 1
+    selected_class_counts = dict(sorted(selected_class_counts.items()))
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         futures = [
             pool.submit(fetch_daily_history, item)
@@ -766,6 +786,8 @@ def main() -> int:
         f"- Confirmed session source: **{market_date_source}** (requested date: {requested_market_date})",
         f"- Universe source: **{universe_source}**",
         f"- Instruments selected: **{len(selected)}**",
+        f"- Asset-class coverage: **{selected_class_counts}**",
+        f"- Universe selection: **class-balanced rotating (daily slot {int(datetime.now(TEHRAN).timestamp() // 86400)})**",
         f"- Instruments queried for history: **{len(history_universe)}**",
         f"- Instruments with any daily bars: **{history_with_any_bars}**",
         f"- Instruments with >= {MIN_HISTORY_BARS} daily bars: **{len(histories)}**",
@@ -908,6 +930,12 @@ def main() -> int:
         "requested_market_date": requested_market_date,
         "market_date_source": market_date_source,
         "universe_source": universe_source,
+        "universe_selection": {
+            "policy": "CLASS_BALANCED_ROTATING_TURNOVER",
+            "rotation_slot": int(datetime.now(TEHRAN).timestamp() // 86400),
+            "class_limits": DAILY_CLASS_LIMITS,
+            "selected_class_counts": selected_class_counts,
+        },
         "selected_symbols": len(selected),
         "symbols_queried_for_history": len(history_universe),
         "symbols_with_any_history": history_with_any_bars,

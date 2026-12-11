@@ -1,6 +1,11 @@
 import unittest
 
-from mofid.historical_research import horizon_preference_multiplier, select_liquid_universe
+from mofid.historical_research import (
+    DAILY_CLASS_LIMITS,
+    horizon_preference_multiplier,
+    select_class_balanced_universe,
+    select_liquid_universe,
+)
 
 
 class HistoricalUniverseTests(unittest.TestCase):
@@ -16,7 +21,7 @@ class HistoricalUniverseTests(unittest.TestCase):
         self.assertEqual([row["symbol"] for row in selected], ["TOP", "NEW"])
         self.assertEqual(selected[0]["ins_code"], "987654321")
 
-    def test_optional_max_symbols_expands_daily_scan_without_changing_default(self):
+    def test_historical_research_defaults_to_fifty_and_accepts_explicit_limit(self):
         rows = [
             {"insCode": str(100000 + i), "lva": f"S{i}", "qTotCap": 5000 - i}
             for i in range(55)
@@ -25,7 +30,7 @@ class HistoricalUniverseTests(unittest.TestCase):
         _, expanded_selected = select_liquid_universe(
             rows, fallback_date=20261206, max_symbols=50
         )
-        self.assertEqual(len(default_selected), 30)
+        self.assertEqual(len(default_selected), 50)
         self.assertEqual(len(expanded_selected), 50)
         self.assertEqual(expanded_selected[0]["symbol"], "S0")
         with self.assertRaises(ValueError):
@@ -63,6 +68,55 @@ class HistoricalUniverseTests(unittest.TestCase):
 
 
 
+
+
+    def test_class_balanced_selection_caps_equity_and_preserves_every_other_class(self):
+        rows = []
+        classes = {
+            "equity": 30, "fixed_income": 12, "gold_silver": 12,
+            "agriculture": 8, "instrument_specific": 8,
+        }
+        code = 100000
+        for market_class, count in classes.items():
+            for offset in range(count):
+                code += 1
+                rows.append({
+                    "ins_code": str(code),
+                    "symbol": f"{market_class}_{offset:03d}",
+                    "market_class": market_class,
+                    "traded_value": 1_000_000 - code,
+                })
+        limits = {
+            "equity": 8, "fixed_income": 4, "gold_silver": 4,
+            "agriculture": 2, "instrument_specific": 2,
+        }
+        selected = select_class_balanced_universe(
+            rows, max_symbols=20, class_limits=limits, rotation_slot=0
+        )
+        counts = {name: sum(row["market_class"] == name for row in selected) for name in limits}
+        self.assertEqual(counts, limits)
+        self.assertEqual(len(selected), 20)
+
+    def test_class_balanced_selection_rotates_lower_ranked_names_without_dropping_classes(self):
+        rows = [
+            {"ins_code": f"E{i}", "symbol": f"E{i}", "market_class": "equity", "traded_value": 1000-i}
+            for i in range(10)
+        ] + [
+            {"ins_code": f"G{i}", "symbol": f"G{i}", "market_class": "gold_silver", "traded_value": 500-i}
+            for i in range(4)
+        ]
+        limits = {"equity": 3, "gold_silver": 2}
+        first = select_class_balanced_universe(rows, max_symbols=5, class_limits=limits, rotation_slot=0)
+        second = select_class_balanced_universe(rows, max_symbols=5, class_limits=limits, rotation_slot=1)
+        self.assertEqual(sum(r["market_class"] == "equity" for r in first), 3)
+        self.assertEqual(sum(r["market_class"] == "gold_silver" for r in first), 2)
+        self.assertNotEqual(
+            {r["ins_code"] for r in first if r["market_class"] == "equity"},
+            {r["ins_code"] for r in second if r["market_class"] == "equity"},
+        )
+
+    def test_daily_class_budget_sums_to_the_full_universe_limit(self):
+        self.assertEqual(sum(DAILY_CLASS_LIMITS.values()), 50)
 
 class HorizonPreferenceTests(unittest.TestCase):
     def test_shorter_horizons_receive_higher_selection_priority(self):
