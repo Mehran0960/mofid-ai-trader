@@ -497,6 +497,7 @@ async function collect(env,ts){
   aiAnalysis,
   historicalEventStudy,
   iranLocalContext,
+  cryptoDerivatives,
   calendarEvents:calendar.events,
   calendarSync:calendar.sync,
   priceAnalysis:priceResult,
@@ -505,6 +506,8 @@ async function collect(env,ts){
    news_status:newsFetched.error?"ERROR":(successfulSources.length>=3?"OK":"PARTIAL"),
    news_source_successes:successfulSources.length,
    official_source_successes:successfulSources.filter(x=>x.tier==="PRIMARY").length,
+   crypto_derivatives_status:cryptoDerivatives.status,
+   crypto_derivatives_ready_symbols:cryptoDerivatives.ready_symbol_count,
    quote_status:runStatus,
    calendar_status:calendar.sync.error_code?"PARTIAL":"OK",
    ai_status:aiAnalysis?.status||"NOT_AVAILABLE",
@@ -520,7 +523,8 @@ async function collect(env,ts){
   captured_at_ms:ts,news_count:headlines.length,
   source_successes:successfulSources.length,
   primary_source_successes:snapshot.collection.official_source_successes,
-  quote_status:runStatus,calendar_events:calendar.events.length,
+  quote_status:runStatus,crypto_derivatives_status:cryptoDerivatives.status,
+  crypto_derivatives_ready_symbols:cryptoDerivatives.ready_symbol_count,calendar_events:calendar.events.length,
   ai_status:snapshot.collection.ai_status,live_orders_enabled:false
  }));
  return snapshot;
@@ -581,6 +585,8 @@ export default {
     upcomingCalendarEvents:snapshot?.calendarEvents?.length||0,
     source_count:snapshot?.sourceHealth?.length||0,
     iranLocalContextStatus:snapshot?.iranLocalContext?.status||"UNAVAILABLE",
+    cryptoDerivativesStatus:snapshot?.cryptoDerivatives?.status||"UNAVAILABLE",
+    cryptoDerivativesSymbolsReady:snapshot?.cryptoDerivatives?.ready_symbol_count||0,
     iranLocalContextAgeMs:snapshot?.iranLocalContext?.captured_at_ms?Date.now()-snapshot.iranLocalContext.captured_at_ms:null,
     news_count:snapshot?.headlines?.length||0,
     calendar_count:snapshot?.calendarEvents?.length||0,
