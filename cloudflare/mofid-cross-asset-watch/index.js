@@ -13,6 +13,7 @@ import {
   classifyQuoteFreshness,
   buildHistoricalEventStudy
 } from "./event-engine.mjs";
+import {collectBinancePublicDerivativesBenchmark} from "./crypto-derivatives-benchmark.mjs";
 
 const SYMBOLS = [
 ["GC=F","Gold futures","precious_metals"],["SI=F","Silver futures","precious_metals"],
@@ -441,10 +442,17 @@ async function refreshHistoricalEventStudy(env,ts,previous){
 
 async function collect(env,ts){
  const previous=await readSnapshot(env);
- const [quotes,newsFetched,iranLocalContext]=await Promise.all([
+ const [quotes,newsFetched,iranLocalContext,cryptoDerivatives]=await Promise.all([
   fetchQuoteUniverse(ts),
   fetchNews(ts).catch(error=>({items:[],sourceStatus:[],error:errorCode(error,"NEWS_COLLECTION_FAILED")})),
-  fetchArzbinLocalContext(ts,previous?.iranLocalContext||null)
+  fetchArzbinLocalContext(ts,previous?.iranLocalContext||null),
+  collectBinancePublicDerivativesBenchmark({nowMs:ts}).catch(error=>({
+   schema_version:1,provider:"Binance USD-M public REST market data",status:"UNAVAILABLE",
+   captured_at_ms:ts,symbol_count:4,ready_symbol_count:0,partial_symbol_count:4,
+   markets:[],error_code:errorCode(error,"CRYPTO_BENCHMARK_FAILED"),
+   evidence_role:"PUBLIC_DERIVATIVES_MARKET_STRUCTURE_ONLY",research_only:true,
+   affects_trade_direction:false,order_authorized:false,live_trading_enabled:false
+  }))
  ]);
  let priceResult=previous?.priceAnalysis||null;
  let priceAnalysisAtMs=Number(previous?.priceAnalysisAtMs)||0;
@@ -489,6 +497,7 @@ async function collect(env,ts){
   aiAnalysis,
   historicalEventStudy,
   iranLocalContext,
+  cryptoDerivatives,
   calendarEvents:calendar.events,
   calendarSync:calendar.sync,
   priceAnalysis:priceResult,
@@ -497,6 +506,8 @@ async function collect(env,ts){
    news_status:newsFetched.error?"ERROR":(successfulSources.length>=3?"OK":"PARTIAL"),
    news_source_successes:successfulSources.length,
    official_source_successes:successfulSources.filter(x=>x.tier==="PRIMARY").length,
+   crypto_derivatives_status:cryptoDerivatives.status,
+   crypto_derivatives_ready_symbols:cryptoDerivatives.ready_symbol_count,
    quote_status:runStatus,
    calendar_status:calendar.sync.error_code?"PARTIAL":"OK",
    ai_status:aiAnalysis?.status||"NOT_AVAILABLE",
@@ -512,7 +523,8 @@ async function collect(env,ts){
   captured_at_ms:ts,news_count:headlines.length,
   source_successes:successfulSources.length,
   primary_source_successes:snapshot.collection.official_source_successes,
-  quote_status:runStatus,calendar_events:calendar.events.length,
+  quote_status:runStatus,crypto_derivatives_status:cryptoDerivatives.status,
+  crypto_derivatives_ready_symbols:cryptoDerivatives.ready_symbol_count,calendar_events:calendar.events.length,
   ai_status:snapshot.collection.ai_status,live_orders_enabled:false
  }));
  return snapshot;
@@ -523,7 +535,7 @@ function buildContextFromSnapshot(snapshot,nowMs=Date.now()){
  const recentCount=(snapshot.headlines||[]).filter(row=>
   Number(row.published_at_ms||row.captured_at_ms||0)>=nowMs-36*3600000
  ).length;
- return buildTradingContextSnapshot({
+ const context=buildTradingContextSnapshot({
   asOfMs:nowMs,
   latestRun:snapshot.latestRun||null,
   quoteSnapshot:snapshot.quoteSummary||null,
@@ -541,6 +553,12 @@ function buildContextFromSnapshot(snapshot,nowMs=Date.now()){
   historicalEventStudy:snapshot.historicalEventStudy||null,
   localMarketReferences:snapshot.iranLocalContext||null
  });
+ context.crypto_derivatives=snapshot.cryptoDerivatives||{
+  schema_version:1,status:"UNAVAILABLE",provider:"Binance USD-M public REST market data",
+  captured_at_ms:null,markets:[],research_only:true,affects_trade_direction:false,
+  order_authorized:false,live_trading_enabled:false
+ };
+ return context;
 }
 
 export default {
@@ -567,6 +585,8 @@ export default {
     upcomingCalendarEvents:snapshot?.calendarEvents?.length||0,
     source_count:snapshot?.sourceHealth?.length||0,
     iranLocalContextStatus:snapshot?.iranLocalContext?.status||"UNAVAILABLE",
+    cryptoDerivativesStatus:snapshot?.cryptoDerivatives?.status||"UNAVAILABLE",
+    cryptoDerivativesSymbolsReady:snapshot?.cryptoDerivatives?.ready_symbol_count||0,
     iranLocalContextAgeMs:snapshot?.iranLocalContext?.captured_at_ms?Date.now()-snapshot.iranLocalContext.captured_at_ms:null,
     news_count:snapshot?.headlines?.length||0,
     calendar_count:snapshot?.calendarEvents?.length||0,
@@ -579,6 +599,7 @@ export default {
    return json(buildContextFromSnapshot(snapshot));
   }
   if(url.pathname==="/latest")return json({captured_at_ms:snapshot?.captured_at_ms||null,rows:snapshot?.quotes||[]});
+  if(url.pathname==="/crypto-derivatives")return json(snapshot?.cryptoDerivatives||{schema_version:1,status:"UNAVAILABLE",markets:[],research_only:true,affects_trade_direction:false,order_authorized:false,live_trading_enabled:false});
   if(url.pathname==="/calendar")return json({rows:(snapshot?.calendarEvents||[]).slice(0,Math.max(1,Math.min(100,Number(url.searchParams.get("limit"))||50)))});
   if(url.pathname==="/sources")return json({rows:snapshot?.sourceHealth||[]});
   if(url.pathname==="/news")return json({rows:(snapshot?.headlines||[]).slice(0,Math.max(1,Math.min(120,Number(url.searchParams.get("limit"))||50)))});
