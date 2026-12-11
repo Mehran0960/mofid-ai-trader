@@ -6,6 +6,8 @@ const now = Date.parse("2026-12-08T18:00:00Z");
   assert.equal(isRelevantMacroArticle({feed_id:"global_macro",source_tier:"AGGREGATED",title:"Central bank signals interest-rate policy shift",snippet:"Markets reprice government bond yields."}),true);
   assert.equal(isRelevantMacroArticle({feed_id:"global_macro",source_tier:"AGGREGATED",title:"College football team wins regional final",snippet:"Late touchdown decides the game."}),false);
   assert.equal(isRelevantMacroArticle({feed_id:"fed_monetary",source_tier:"PRIMARY",title:"Federal Reserve announces policy decision"}),true);
+  assert.equal(isRelevantMacroArticle({feed_id:"global_macro",source_tier:"AGGREGATED",title:"Silver Alert issued for missing 70-year-old",snippet:"Police search continues."}),false);
+  assert.equal(isRelevantMacroArticle({feed_id:"commodities",source_tier:"AGGREGATED",title:"Harold Brent Sykes Obituary",snippet:"Funeral notice."}),false);
   assert.equal(classifyMacroEvent("Bank stress and a sovereign debt crisis"),"FINANCIAL_STABILITY");
   assert.equal(classifyMacroEvent("New import tariffs and export controls"),"TRADE_POLICY");
 }

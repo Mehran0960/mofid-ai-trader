@@ -25,6 +25,7 @@ const HORIZONS = new Set(["INTRADAY", "DAYS", "WEEKS", "UNSPECIFIED"]);
 const CATEGORIES = new Set(["MONETARY_POLICY", "INFLATION", "GROWTH", "FINANCIAL_STABILITY", "FISCAL_POLICY", "TRADE_POLICY", "GEOPOLITICS", "ENERGY", "COMMODITIES", "FX", "RATES", "EQUITIES", "CRYPTO", "OTHER"]);
 const MACRO_RELEVANCE = /\b(econom(?:y|ic|ics)|financial|finance|market|markets|central bank|interest rate|policy rate|inflation|cpi|pce|ppi|gdp|payroll|employment|unemployment|treasury|bond|yield|credit|liquidity|bank|debt|deficit|currency|dollar|euro|yen|yuan|exchange rate|forex|fx|gold|silver|copper|oil|crude|brent|wti|opec|natural gas|energy|commodity|commodities|stock market|equities|shares|equity index|bitcoin|crypto|cryptocurrency|ethereum|etf|tariff|sanction|sanctions|trade war|export control|shipping|strait of hormuz|red sea|iran|israel|ukraine|taiwan|geopolitical|sovereign|default|imf|world bank|bis|ecb|boj|fomc|federal reserve|fed)\b|اقتصاد|اقتصادی|مالی|بازار|بانک مرکزی|نرخ بهره|تورم|شاخص قیمت|اشتغال|بیکاری|تولید ناخالص|اوراق|بازده|اعتبار|نقدینگی|بانک|بدهی|کسری بودجه|ارز|دلار|یورو|نرخ ارز|طلا|نقره|مس|نفت|گاز|انرژی|اوپک|بورس|سهام|شاخص کل|بیت.?کوین|رمزارز|صندوق|تعرفه|تحریم|جنگ|تنگه هرمز|کشتیرانی|صادرات|واردات/i;
 const OFF_TOPIC = /\b(athletics|baseball|basketball|football|soccer|nfl|nba|nhl|mlb|hockey|college sports|sports betting|funeral|mortuary|obituary|racing|race results|wedding|celebrity gossip)\b|فوتبال|بسکتبال|والیبال|ورزشی|درگذشت|مراسم خاکسپاری/i;
+const NON_MARKET_LITERAL = /\b(silver alert|obituary|funeral|mortuary|missing person|celebrity gossip)\b/i;
 
 function decode(value = "") {
   return String(value).replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
@@ -72,6 +73,9 @@ export function classifyMacroEvent(value = "") {
 export function isRelevantMacroArticle(row = {}) {
   if (String(row.source_tier || "").toUpperCase() === "PRIMARY") return true;
   const text = String(row.title || "") + " " + String(row.snippet || "");
+  // Common entity-name collisions are not financial events (e.g. "Silver Alert"
+  // and a person named Brent in an obituary). Reject these before keyword matching.
+  if (NON_MARKET_LITERAL.test(text)) return false;
   if (!MACRO_RELEVANCE.test(text)) return false;
   if (OFF_TOPIC.test(text) && !/\b(financial|econom|market|inflation|central bank|interest rate|oil|gold|currency|trade policy|tariff|sanction)\b|اقتصاد|مالی|بازار|تورم|نرخ ارز|نرخ بهره|بانک مرکزی|طلا|نفت|تحریم/i.test(text)) return false;
   return true;
