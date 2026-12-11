@@ -73,9 +73,13 @@ jobs:
           from zoneinfo import ZoneInfo
           event = os.environ.get("EVENT_NAME", "")
           now = datetime.now(ZoneInfo("Asia/Tehran"))
-          allowed = event in {"schedule", "workflow_dispatch"} or now.time() >= time(18, 30)
+          in_evening_window = now.time() >= time(18, 30)
+          in_preopen_window = now.time() < time(6, 0)
+          allowed = event in {"schedule", "workflow_dispatch"} or in_evening_window or in_preopen_window
           reason = "SCHEDULE_OR_MANUAL" if event in {"schedule", "workflow_dispatch"} else (
-              "AFTER_HOURS_PUSH" if allowed else "PUSH_DURING_MARKET_HOURS"
+              "AFTER_HOURS_PUSH" if in_evening_window else (
+                  "OVERNIGHT_PREOPEN_PUSH" if in_preopen_window else "PUSH_DURING_MARKET_HOURS"
+              )
           )
           print(f"allowed={str(allowed).lower()}")
           print(f"tehran_time={now.isoformat(timespec='seconds')}")
