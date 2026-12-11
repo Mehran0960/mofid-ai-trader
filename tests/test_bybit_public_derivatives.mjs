@@ -11,7 +11,7 @@ function fixture({staleTicker=false,staleTrades=false,failHost=null,failOi=false
   const symbol=parsed.searchParams.get("symbol");
   const time=staleTicker?now-60*60_000:now-30_000;
   if(parsed.pathname==="/v5/market/tickers"){
-   return response({retCode:0,retMsg:"OK",time:now-25_000,result:{category:"linear",list:[{
+   return response({retCode:0,retMsg:"OK",time,result:{category:"linear",list:[{
     symbol,lastPrice:"100.1",indexPrice:"100",markPrice:"100.2",
     openInterest:"1000",openInterestValue:"100000",
     fundingRate:"0.0001",nextFundingTime:String(now+8*60*60_000)
