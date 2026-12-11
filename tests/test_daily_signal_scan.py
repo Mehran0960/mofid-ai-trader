@@ -462,6 +462,36 @@ class DailySignalScanTests(unittest.TestCase):
         self.assertEqual(len(selected), 8)
         self.assertEqual(selected[0]["ins_code"], "123457")
 
+
+    def test_daily_broker_universe_uses_class_balanced_rotating_selection(self):
+        rows = []
+        code = 300000
+        for market_class, count in {
+            "equity": 30, "fixed_income": 15, "gold_silver": 15,
+            "agriculture": 10, "instrument_specific": 10,
+        }.items():
+            for offset in range(count):
+                code += 1
+                rows.append({
+                    "ins_code": str(code),
+                    "symbol": f"{market_class}_{offset}",
+                    "market_class": market_class,
+                    "traded_value": 10_000_000 - code,
+                    "trade_date": 20261207,
+                })
+        payload = {"rows": rows}
+        day, selected = select_broker_history_universe(
+            payload, expected_trade_date=20261207, rotation_slot=0
+        )
+        counts = {}
+        for row in selected:
+            counts[row["market_class"]] = counts.get(row["market_class"], 0) + 1
+        self.assertEqual(day, 20261207)
+        self.assertEqual(counts, {
+            "agriculture": 5, "equity": 20, "fixed_income": 10,
+            "gold_silver": 10, "instrument_specific": 5,
+        })
+
     def test_broker_universe_rejects_stale_session_and_thin_universe(self):
         old_rows = [{
             "ins_code":"123456","symbol":"OLD","traded_value":1000,
