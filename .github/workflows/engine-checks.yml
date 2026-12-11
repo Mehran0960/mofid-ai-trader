@@ -108,16 +108,25 @@ jobs:
           assert health.get("liveOrdersEnabled") is False, health
           assert isinstance(health.get("calendarSync"), dict), health
           assert isinstance(health.get("upcomingCalendarEvents"), int), health
+          snapshot_age_ms = health.get("snapshot_age_ms")
+          assert isinstance(snapshot_age_ms, int) and 0 <= snapshot_age_ms <= 20 * 60_000, health
 
           crypto_history = read_json("/crypto-derivatives/history?days=1")
           assert crypto_history.get("schema_version") == 1, crypto_history
           assert crypto_history.get("status") in {"HISTORY_READY", "NO_HISTORY_YET"}, crypto_history
           assert crypto_history.get("research_only") is True, crypto_history
           assert crypto_history.get("order_authorized") is False, crypto_history
+          assert crypto_history.get("record_count", 0) >= 1, crypto_history
+          latest_history_record = (crypto_history.get("records") or [])[-1]
+          assert 0 <= int(__import__("time").time() * 1000) - latest_history_record["captured_at_ms"] <= 20 * 60_000, crypto_history
 
           crypto_derivatives = read_json("/crypto-derivatives")
           assert crypto_derivatives.get("schema_version") == 1, crypto_derivatives
+          assert crypto_derivatives.get("provider") == "Bybit V5 public linear market data", crypto_derivatives
           assert crypto_derivatives.get("status") in {"READY", "PARTIAL", "UNAVAILABLE"}, crypto_derivatives
+          assert isinstance(crypto_derivatives.get("captured_at_ms"), int), crypto_derivatives
+          assert 0 <= int(__import__("time").time() * 1000) - crypto_derivatives["captured_at_ms"] <= 20 * 60_000, crypto_derivatives
+          assert crypto_derivatives.get("ready_symbol_count", 0) >= 1, crypto_derivatives
           assert crypto_derivatives.get("affects_trade_direction") is False, crypto_derivatives
           assert crypto_derivatives.get("order_authorized") is False, crypto_derivatives
           assert crypto_derivatives.get("live_trading_enabled") is False, crypto_derivatives
