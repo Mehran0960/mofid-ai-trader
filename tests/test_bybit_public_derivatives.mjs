@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
 import {collectBybitPublicDerivativesBenchmark} from "../cloudflare/mofid-cross-asset-watch/bybit-public-derivatives.mjs";
 
 const now=Date.parse("2026-12-11T14:00:00.000Z");
@@ -86,4 +87,12 @@ await assert.rejects(collectBybitPublicDerivativesBenchmark({
  nowMs:now,fetchImpl:fixture(),symbols:["BTC/USDT"],hosts
 }),/BYBIT_BENCHMARK_SYMBOL_INVALID/);
 
-console.log("Bybit public derivatives tests: 6 groups passed");
+
+{
+  const worker=await readFile(new URL("../cloudflare/mofid-cross-asset-watch/index.js",import.meta.url),"utf8");
+  assert.match(worker,/import \\{collectBybitPublicDerivativesBenchmark\\} from "\.\/bybit-public-derivatives\\.mjs"/);
+  assert.match(worker,/collectBybitPublicDerivativesBenchmark\\(\\{nowMs:ts\\}\\)/);
+  assert.doesNotMatch(worker,/collectBinancePublicDerivativesBenchmark/);
+}
+
+console.log("Bybit public derivatives tests: 7 groups passed");
