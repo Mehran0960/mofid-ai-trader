@@ -5,7 +5,7 @@ import {
   normalizeCryptoHistoryDays
 } from "../cloudflare/mofid-cross-asset-watch/crypto-derivatives-history.mjs";
 
-const provider="Binance USD-M public REST market data";
+const provider="Bybit V5 public linear market data";
 const start=Date.parse("2026-12-11T00:00:00.000Z");
 function snapshot(at,value=0.0001){
   return {
@@ -14,7 +14,7 @@ function snapshot(at,value=0.0001){
       next_funding_time_ms:at+8*60*60_000,funding_rate:value,
       mark_index_basis_bps:2,open_interest_contracts:1000,
       open_interest_value_1h_change_pct:1.5,taker_buy_sell_ratio:1.2,
-      checks:{premium:true,openInterest:true,taker:true,oiHistory:true},errors:[]}],
+      checks:{ticker:true,openInterestHistory:true,takerTrades:true},errors:[]}],
     research_only:true,affects_trade_direction:false,order_authorized:false,live_trading_enabled:false
   };
 }
