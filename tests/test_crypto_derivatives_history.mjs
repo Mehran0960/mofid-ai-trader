@@ -57,13 +57,13 @@ assert.equal(normalizeCryptoHistoryDays("x"),7);
 {
   let state=null;
   for(let i=0;i<120;i++){
-    const result=appendCryptoDerivativesHistory(state,snapshot(start+i*15*60_000));
+    const result=appendCryptoDerivativesHistory(state,snapshot(start+i*60_000));
     state=JSON.stringify(result.payload);
   }
   const parsed=JSON.parse(state);
   assert.equal(parsed.records.length,110);
-  assert.equal(parsed.records[0].captured_at_ms,start+10*15*60_000);
-  assert.equal(parsed.records.at(-1).captured_at_ms,start+119*15*60_000);
+  assert.equal(parsed.records[0].captured_at_ms,start+10*60_000);
+  assert.equal(parsed.records.at(-1).captured_at_ms,start+119*60_000);
 }
 
 console.log("crypto derivatives history tests: 5 groups passed");
