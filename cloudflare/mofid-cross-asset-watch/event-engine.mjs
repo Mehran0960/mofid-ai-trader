@@ -1066,6 +1066,7 @@ export function buildTradingContextSnapshot({
       fresh_primary_source_count: freshPrimarySourceCount,
       fresh_primary_publisher_count: freshPrimaryPublisherCount,
       fresh_aggregated_source_count: freshAggregatedSourceCount,
+      successful_source_count: recentSourceRows.length,
       closed_last_quote_count: closedQuoteCount,
       quote_coverage: Number(quoteCoverage.toFixed(4)),
       fresh_quote_coverage: Number(freshQuoteCoverage.toFixed(4)),
