@@ -157,15 +157,15 @@ def _normalize_crypto_derivatives(value: object, *, now_ms: int) -> dict:
                 "open_interest_value_1h_change_pct": _finite_number(row.get("open_interest_value_1h_change_pct")),
                 "taker_buy_sell_ratio": _positive_number(row.get("taker_buy_sell_ratio")),
                 "checks": {
-                    "premium": checks.get("premium") is True,
-                    "open_interest": checks.get("openInterest") is True,
-                    "taker": checks.get("taker") is True,
-                    "oi_history": checks.get("oiHistory") is True,
+                    "premium": checks.get("ticker") is True,
+                    "open_interest": checks.get("ticker") is True,
+                    "taker": checks.get("takerTrades") is True,
+                    "oi_history": checks.get("openInterestHistory") is True,
                 },
                 "observed_at_ms": {
-                    "premium": _epoch(observed.get("premium")),
-                    "open_interest": _epoch(observed.get("open_interest")),
-                    "taker_ratio": _epoch(observed.get("taker_ratio")),
+                    "premium": _epoch(observed.get("ticker")),
+                    "open_interest": _epoch(observed.get("open_interest_history")),
+                    "taker_ratio": _epoch(observed.get("latest_trade")),
                 },
             })
     if status == "READY" and not any(row["status"] == "READY" for row in markets):
