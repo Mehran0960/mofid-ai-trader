@@ -10,7 +10,8 @@ const start=Date.parse("2026-12-11T00:00:00.000Z");
 function snapshot(at,value=0.0001){
   return {
     provider,status:"READY",captured_at_ms:at,ready_symbol_count:1,partial_symbol_count:0,
-    markets:[{symbol:"BTCUSDT",status:"READY",funding_rate:value,
+    markets:[{symbol:"BTCUSDT",status:"READY",mark_price:101,index_price:100.9,
+      next_funding_time_ms:at+8*60*60_000,funding_rate:value,
       mark_index_basis_bps:2,open_interest_contracts:1000,
       open_interest_value_1h_change_pct:1.5,taker_buy_sell_ratio:1.2,
       checks:{premium:true,openInterest:true,taker:true,oiHistory:true},errors:[]}],
@@ -27,6 +28,8 @@ assert.equal(normalizeCryptoHistoryDays("x"),7);
   const first=appendCryptoDerivativesHistory(null,snapshot(start+15*60_000));
   assert.equal(first.record_count,1);
   assert.equal(first.payload.records[0].markets[0].symbol,"BTCUSDT");
+  assert.equal(first.payload.records[0].markets[0].mark_price,101);
+  assert.equal(first.payload.records[0].markets[0].index_price,100.9);
   assert.equal(first.payload.research_only,true);
   assert.equal(first.payload.order_authorized,false);
   const second=appendCryptoDerivativesHistory(JSON.stringify(first.payload),snapshot(start+30*60_000));
