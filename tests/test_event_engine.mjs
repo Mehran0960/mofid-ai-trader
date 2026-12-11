@@ -135,6 +135,10 @@ const now = Date.parse("2026-12-08T18:00:00Z");
   const decoded = decodeAIAnalysisOutput({response:{response:"prefix "+encoded+" suffix"}});
   assert.equal(decoded.analysis.events.length,1);
   assert.equal(normalizeAIAnalysis(decoded.analysis).events.length,1);
+  for (const horizon of ["INTRADAY","DAYS","WEEKS","MONTHS","LONG_TERM"]) {
+    const normalized=normalizeAIAnalysis({...valid,events:[{...valid.events[0],horizon}]});
+    assert.equal(normalized?.events[0]?.horizon,horizon);
+  }
 
   const manyHeadlineIds = normalizeAIAnalysis({
     ...valid,
@@ -403,6 +407,27 @@ console.log("historical event study is chronological, corroboration-aware, and s
   assert.equal(group.mean_return_bps,500);
 }
 console.log("daily event study waits for the full bar interval before using its close");
+
+{
+  const day=86400000;
+  const eventAt=Date.parse("2025-12-01T10:00:00.000Z");
+  const asOf=eventAt+300*day;
+  const headlines=[{
+    id:"long-horizon",feed_id:"eia_press",title:"Energy supply pipeline disruption changes the long-run oil outlook",
+    source:"U.S. Energy Information Administration",url:"https://eia.gov/long-horizon",
+    published_at_ms:eventAt,captured_at_ms:eventAt+30000
+  }];
+  const dailyBars=Array.from({length:300},(_,i)=>({
+    symbol:"CL=F",bar_time_ms:eventAt-2*day+i*day,close:80+i*0.1
+  }));
+  const study=buildHistoricalEventStudy({headlines,dailyBars,asOfMs:asOf,lookbackDays:365});
+  assert.deepEqual(study.groups.map(group=>group.horizon_sessions).sort((a,b)=>a-b),
+    [1,3,5,10,20,60,120,252]);
+  assert.ok(study.groups.every(group=>group.sample_status==="INSUFFICIENT_SAMPLE"));
+  assert.equal(study.forecast_authorized,false);
+  assert.equal(study.trade_authority,false);
+}
+console.log("default event study spans intraday-to-annual forward horizons without granting forecast authority");
 
 
 
