@@ -634,6 +634,8 @@ export default {
     iranLocalContextStatus:snapshot?.iranLocalContext?.status||"UNAVAILABLE",
     cryptoDerivativesStatus:snapshot?.cryptoDerivatives?.status||"UNAVAILABLE",
     cryptoDerivativesSymbolsReady:snapshot?.cryptoDerivatives?.ready_symbol_count||0,
+    cryptoDerivativesHistoryStatus:snapshot?.collection?.crypto_derivatives_history_status||"NOT_RUN",
+    cryptoDerivativesHistoryRecords:snapshot?.collection?.crypto_derivatives_history_record_count||0,
     iranLocalContextAgeMs:snapshot?.iranLocalContext?.captured_at_ms?Date.now()-snapshot.iranLocalContext.captured_at_ms:null,
     news_count:snapshot?.headlines?.length||0,
     calendar_count:snapshot?.calendarEvents?.length||0,
