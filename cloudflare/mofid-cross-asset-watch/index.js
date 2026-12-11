@@ -13,6 +13,7 @@ import {
   classifyQuoteFreshness,
   buildHistoricalEventStudy
 } from "./event-engine.mjs";
+import {collectBinancePublicDerivativesBenchmark} from "./crypto-derivatives-benchmark.mjs";
 
 const SYMBOLS = [
 ["GC=F","Gold futures","precious_metals"],["SI=F","Silver futures","precious_metals"],
@@ -441,10 +442,17 @@ async function refreshHistoricalEventStudy(env,ts,previous){
 
 async function collect(env,ts){
  const previous=await readSnapshot(env);
- const [quotes,newsFetched,iranLocalContext]=await Promise.all([
+ const [quotes,newsFetched,iranLocalContext,cryptoDerivatives]=await Promise.all([
   fetchQuoteUniverse(ts),
   fetchNews(ts).catch(error=>({items:[],sourceStatus:[],error:errorCode(error,"NEWS_COLLECTION_FAILED")})),
-  fetchArzbinLocalContext(ts,previous?.iranLocalContext||null)
+  fetchArzbinLocalContext(ts,previous?.iranLocalContext||null),
+  collectBinancePublicDerivativesBenchmark({nowMs:ts}).catch(error=>({
+   schema_version:1,provider:"Binance USD-M public REST market data",status:"UNAVAILABLE",
+   captured_at_ms:ts,symbol_count:4,ready_symbol_count:0,partial_symbol_count:4,
+   markets:[],error_code:errorCode(error,"CRYPTO_BENCHMARK_FAILED"),
+   evidence_role:"PUBLIC_DERIVATIVES_MARKET_STRUCTURE_ONLY",research_only:true,
+   affects_trade_direction:false,order_authorized:false,live_trading_enabled:false
+  }))
  ]);
  let priceResult=previous?.priceAnalysis||null;
  let priceAnalysisAtMs=Number(previous?.priceAnalysisAtMs)||0;
@@ -523,7 +531,7 @@ function buildContextFromSnapshot(snapshot,nowMs=Date.now()){
  const recentCount=(snapshot.headlines||[]).filter(row=>
   Number(row.published_at_ms||row.captured_at_ms||0)>=nowMs-36*3600000
  ).length;
- return buildTradingContextSnapshot({
+ const context=buildTradingContextSnapshot({
   asOfMs:nowMs,
   latestRun:snapshot.latestRun||null,
   quoteSnapshot:snapshot.quoteSummary||null,
@@ -541,6 +549,12 @@ function buildContextFromSnapshot(snapshot,nowMs=Date.now()){
   historicalEventStudy:snapshot.historicalEventStudy||null,
   localMarketReferences:snapshot.iranLocalContext||null
  });
+ context.crypto_derivatives=snapshot.cryptoDerivatives||{
+  schema_version:1,status:"UNAVAILABLE",provider:"Binance USD-M public REST market data",
+  captured_at_ms:null,markets:[],research_only:true,affects_trade_direction:false,
+  order_authorized:false,live_trading_enabled:false
+ };
+ return context;
 }
 
 export default {
