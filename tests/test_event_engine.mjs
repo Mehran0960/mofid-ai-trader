@@ -481,6 +481,7 @@ console.log("shared macro context requires fresh multi-tier source coverage");
   assert.equal(context.status,"RESEARCH_CONTEXT_READY");
   assert.equal(context.freshness.quality_checks.primary_sources,true);
   assert.equal(context.freshness.fresh_primary_publisher_count,2);
+  assert.equal(context.freshness.successful_source_count,2);
 }
 console.log("fresh independent primary sources suffice without aggregated news providers");
 
@@ -497,13 +498,15 @@ console.log("fresh independent primary sources suffice without aggregated news p
     calendarSync:{last_success_ms:now-30_000,last_event_count:3,error_code:null},
     sourceHealth:[
       {source_id:"fed_monetary",source_name:"Federal Reserve",tier:"PRIMARY",last_success_ms:now-30_000},
-      {source_id:"fed_board_calendar",source_name:"Federal Reserve Board",tier:"PRIMARY",last_success_ms:now-30_000}
+      {source_id:"fed_board_calendar",source_name:"Federal Reserve Board",tier:"PRIMARY",last_success_ms:now-30_000},
+      {source_id:"stale_aggregator",source_name:"Stale publisher",tier:"AGGREGATED",last_success_ms:now-60*60_000}
     ],
     upcomingCalendar:[],
     priceAnalysis:{status:"RESEARCH_CONTEXT_ONLY",globalRegime:"MIXED",assets:{}}
   });
   assert.equal(duplicatePrimary.freshness.fresh_primary_source_count,2);
   assert.equal(duplicatePrimary.freshness.fresh_primary_publisher_count,1);
+  assert.equal(duplicatePrimary.freshness.successful_source_count,2);
   assert.equal(duplicatePrimary.status,"DEGRADED");
 }
 console.log("two feeds from the same official publisher do not satisfy independent-source health");
