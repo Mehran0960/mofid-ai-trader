@@ -95,7 +95,16 @@ export function parseFeedXml(xml, metadata, capturedAt = Date.now(), maxAgeDays 
       feed_id: metadata.id, url, title, snippet, source: sourceName || null,
       published_at_ms: Number.isFinite(published) ? published : null,
       captured_at_ms: capturedAt, source_tier: metadata.tier || "AGGREGATED",
-      category: metadata.category || classifyMacroEvent(title + " " + snippet)
+      // Search feeds are often topic queries, not event labels. Prefer the
+      // headline's actual subject, then its snippet, and use the feed category
+      // only when the article text itself cannot be classified.
+      category: (() => {
+        const titleCategory = classifyMacroEvent(title);
+        if (titleCategory !== "OTHER") return titleCategory;
+        const snippetCategory = classifyMacroEvent(snippet);
+        if (snippetCategory !== "OTHER") return snippetCategory;
+        return CATEGORIES.has(metadata.category) ? metadata.category : "OTHER";
+      })()
     });
   }
   return output;
