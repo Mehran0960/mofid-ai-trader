@@ -113,7 +113,7 @@ def _normalize_local_market_references(value: object, *, now_ms: int) -> dict:
 
 def _normalize_crypto_derivatives(value: object, *, now_ms: int) -> dict:
     unavailable = {
-        "provider": "Binance USD-M public REST market data",
+        "provider": "Bybit V5 public linear market data",
         "status": "UNAVAILABLE",
         "captured_at_ms": None,
         "age_ms": None,
@@ -125,7 +125,7 @@ def _normalize_crypto_derivatives(value: object, *, now_ms: int) -> dict:
     }
     if not isinstance(value, dict) or value.get("schema_version") != 1:
         return unavailable
-    if value.get("provider") != "Binance USD-M public REST market data":
+    if value.get("provider") != "Bybit V5 public linear market data":
         return unavailable
     captured = _epoch(value.get("captured_at_ms"))
     if captured is None or captured > now_ms + MAX_FUTURE_SKEW_MS:
@@ -171,7 +171,7 @@ def _normalize_crypto_derivatives(value: object, *, now_ms: int) -> dict:
     if status == "READY" and not any(row["status"] == "READY" for row in markets):
         status = "PARTIAL"
     return {
-        "provider": "Binance USD-M public REST market data",
+        "provider": "Bybit V5 public linear market data",
         "status": status,
         "captured_at_ms": captured,
         "age_ms": age,
@@ -206,7 +206,7 @@ def unavailable_shared_macro_context(reason: str) -> dict:
         "events": [],
         "historical_event_study": None,
         "local_market_references": {"provider": "Arzbin", "status": "UNAVAILABLE", "indicative_only": True, "affects_trade_direction": False, "fiat": [], "gold": [], "crypto": []},
-        "crypto_derivatives": {"provider": "Binance USD-M public REST market data", "status": "UNAVAILABLE", "captured_at_ms": None, "age_ms": None, "markets": [], "research_only": True, "affects_trade_direction": False, "order_authorized": False, "live_trading_enabled": False},
+        "crypto_derivatives": {"provider": "Bybit V5 public linear market data", "status": "UNAVAILABLE", "captured_at_ms": None, "age_ms": None, "markets": [], "research_only": True, "affects_trade_direction": False, "order_authorized": False, "live_trading_enabled": False},
         "research_only": True,
         "affects_trade_direction": False,
         "order_authorized": False,
