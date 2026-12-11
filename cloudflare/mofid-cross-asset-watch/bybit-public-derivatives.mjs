@@ -61,7 +61,7 @@ async function requestJson(path, {fetchImpl, timeoutMs, hosts}) {
       if (finiteNumber(payload.retCode) !== 0) {
         throw new Error("BYBIT_RET_" + String(payload.retCode ?? "MISSING"));
       }
-      return {payload, host: new URL(host).hostname};
+      return {payload, host: new URL(host).hostname, baseUrl: host};
     } catch (error) {
       failures.push(safeError(error, new URL(host).hostname));
     } finally {
@@ -170,22 +170,53 @@ export async function collectBybitPublicDerivativesBenchmark({
     throw new Error("BYBIT_BENCHMARK_SYMBOL_INVALID");
   }
 
+  // Fetch the complete linear ticker universe once, then reuse the selected
+  // host for each symbol-specific OI/trade request. This caps host failover
+  // attempts at the shared ticker request instead of repeating them per symbol.
+  let tickerSnapshot=null;
+  let selectedHost=null;
+  let tickerError=null;
+  try {
+    const response=await requestJson(
+      "/v5/market/tickers?category=linear",
+      {fetchImpl,timeoutMs,hosts}
+    );
+    tickerSnapshot=response.payload;
+    selectedHost=response.baseUrl;
+  } catch(error) {
+    tickerError=String(error?.message||"TICKER_FETCH_FAILED").slice(0,220);
+  }
+  const tickerRows=Array.isArray(tickerSnapshot?.result?.list)
+    ? tickerSnapshot.result.list : [];
+  const tickerBySymbol=new Map(tickerRows.map(row=>[String(row?.symbol||"").toUpperCase(),row]));
+
   const markets=await Promise.all(uniqueSymbols.map(async symbol=>{
+    const ticker=tickerBySymbol.get(symbol)||null;
+    const tickerResult=tickerSnapshot
+      ? {value:{time:tickerSnapshot.time,result:{list:ticker?[ticker]:[]}},
+         error:ticker?null:"TICKER_SYMBOL_MISSING",host:selectedHost}
+      : {value:null,error:tickerError||"TICKER_UNAVAILABLE",host:null};
+    if (!selectedHost || !ticker) {
+      return normalizeMarket(symbol,{
+        ticker:tickerResult,
+        openInterest:{value:null,error:"SKIPPED_NO_VALID_TICKER_HOST"},
+        trades:{value:null,error:"SKIPPED_NO_VALID_TICKER_HOST"}
+      },nowMs);
+    }
     const encoded=encodeURIComponent(symbol);
     const paths={
-      ticker:"/v5/market/tickers?category=linear&symbol="+encoded,
       openInterest:"/v5/market/open-interest?category=linear&symbol="+encoded+"&intervalTime=1h&limit=2",
       trades:"/v5/market/recent-trade?category=linear&symbol="+encoded+"&limit=100"
     };
     const entries=await Promise.all(Object.entries(paths).map(async([key,path])=>{
       try {
-        const response=await requestJson(path,{fetchImpl,timeoutMs,hosts});
+        const response=await requestJson(path,{fetchImpl,timeoutMs,hosts:[selectedHost]});
         return [key,{value:response.payload,error:null,host:response.host}];
       } catch(error) {
-        return [key,{value:null,error:String(error?.message||"FETCH_FAILED").slice(0,220),host:null}];
+        return [key,{value:null,error:String(error?.message||"FETCH_FAILED").slice(0,220),host:selectedHost}];
       }
     }));
-    return normalizeMarket(symbol,Object.fromEntries(entries),nowMs);
+    return normalizeMarket(symbol,{ticker:tickerResult,...Object.fromEntries(entries)},nowMs);
   }));
 
   const ready=markets.filter(row=>row.status==="READY").length;
@@ -197,6 +228,7 @@ export async function collectBybitPublicDerivativesBenchmark({
     symbol_count:markets.length,
     ready_symbol_count:ready,
     partial_symbol_count:markets.length-ready,
+    source_host:selectedHost?new URL(selectedHost).hostname:null,
     markets,
     evidence_role:"PUBLIC_DERIVATIVES_MARKET_STRUCTURE_ONLY",
     research_only:true,
