@@ -67,8 +67,8 @@ jobs:
       - name: Test event calendar, news evidence and release surprise engine
         run: node tests/test_event_engine.mjs
 
-      - name: Test read-only public crypto derivatives benchmark
-        run: node tests/test_crypto_derivatives_benchmark.mjs
+      - name: Test read-only Bybit public derivatives benchmark
+        run: node tests/test_bybit_public_derivatives.mjs
 
       - name: Test append-only crypto derivatives history
         run: node tests/test_crypto_derivatives_history.mjs
@@ -80,7 +80,7 @@ jobs:
         run: |
           node --input-type=module --check < cloudflare/mofid-cross-asset-watch/index.js
           node --check cloudflare/mofid-cross-asset-watch/event-engine.mjs
-          node --check cloudflare/mofid-cross-asset-watch/crypto-derivatives-benchmark.mjs
+          node --check cloudflare/mofid-cross-asset-watch/bybit-public-derivatives.mjs
           node --check cloudflare/mofid-cross-asset-watch/crypto-derivatives-history.mjs
           node --input-type=module --check < cloudflare/mofid-broker-market-feed/index.js
 
