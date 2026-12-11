@@ -94,6 +94,7 @@ export function appendCryptoDerivativesHistory(existingRaw, snapshot) {
 }
 
 export function normalizeCryptoHistoryDays(value) {
+  if (value === null || value === undefined || value === "") return 7;
   const days = Number(value);
   return Number.isFinite(days) ? Math.min(30, Math.max(1, Math.trunc(days))) : 7;
 }
