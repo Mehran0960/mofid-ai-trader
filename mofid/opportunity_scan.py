@@ -209,6 +209,13 @@ def main() -> int:
                 "error_code":type(exc).__name__+":"+str(exc)[:100],
                 "affects_candidate_rank":False,"order_authorized":False,"live_orders_enabled":False}
         report=build_opportunity_report(payload["rows"],central_intelligence=central)
+        report["universe_selection"]={
+            "policy":payload.get("selection_policy","LEGACY_GLOBAL_TURNOVER"),
+            "rotation_slot":payload.get("rotation_slot"),
+            "selected_class_symbol_counts":payload.get("selected_class_symbol_counts",{}),
+            "selected_symbols":payload.get("symbol_count",0),
+            "symbol_limit":payload.get("symbol_limit",SYMBOL_LIMIT),
+        }
         path=Path(os.environ.get("MOFID_OPPORTUNITY_REPORT_PATH","reports/market-opportunity-watch.json"))
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
