@@ -1,4 +1,4 @@
-const PROVIDER = "Bybit V5 public linear market data";
+const PROVIDER = "Gate.io API v4 public USDT perpetual futures";
 const PREFIX = "crypto-derivatives/history/";
 const MAX_DAILY_RECORDS = 110;
 const DAY_MS = 86_400_000;
@@ -25,12 +25,15 @@ function cleanMarket(row) {
     mark_price: safeNumber(row.mark_price),
     index_price: safeNumber(row.index_price),
     funding_rate: safeNumber(row.funding_rate),
+    open_interest_value_usd: safeNumber(row.open_interest_value_usd),
     next_funding_time_ms: validTimestamp(row.next_funding_time_ms),
     next_funding_time_ms: validTimestamp(row.next_funding_time_ms),
     mark_index_basis_bps: safeNumber(row.mark_index_basis_bps),
     open_interest_contracts: safeNumber(row.open_interest_contracts),
     open_interest_value_1h_change_pct: safeNumber(row.open_interest_value_1h_change_pct),
     taker_buy_sell_ratio: safeNumber(row.taker_buy_sell_ratio),
+    taker_long_size: safeNumber(row.taker_long_size),
+    taker_short_size: safeNumber(row.taker_short_size),
     checks: {
       premium: checks.ticker === true,
       open_interest: checks.openInterestHistory === true,
