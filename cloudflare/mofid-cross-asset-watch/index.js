@@ -46,6 +46,13 @@ const FEEDS=[
  ["aljazeera_global","https://www.aljazeera.com/xml/rss/all.xml","Al Jazeera","AGGREGATED","GEOPOLITICS"],
  ["bbc_business","https://feeds.bbci.co.uk/news/business/rss.xml","BBC Business","AGGREGATED","GROWTH"]
 ];
+// Fast read-only headline polling: official macro sources plus major regional/business desks.
+const FAST_NEWS_FEED_IDS = new Set([
+ "fed_monetary","bls_economic_data","eia_press","ecb_press","boj_news","cbi_news",
+ "cnbc_markets","ft_global","irna_economy","aljazeera_global","bbc_business"
+]);
+const FAST_NEWS_KEY="macro-intelligence/fast-news";
+const FAST_NEWS_TTL_SECONDS=21600;
 const SOURCE="Yahoo Finance chart (unofficial public endpoint)";
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","access-control-allow-origin":"*"}});
 const num=x=>{const n=Number(x);return Number.isFinite(n)?n:null;};
@@ -74,8 +81,11 @@ async function daily(item,ts){
  for(let i=0;i<times.length;i++){const c=num(q.close?.[i]);if(!(c>0))continue;const t=Number(times[i])*1000;if(!t||t>ts+86400000)continue;out.push({symbol,time:t,date:new Date(t).toISOString().slice(0,10),o:num(q.open?.[i]),h:num(q.high?.[i]),l:num(q.low?.[i]),c,v:num(q.volume?.[i]),captured:ts});}
  if(out.length<60)throw Error("HISTORY_LT_60");return out;
 }
-async function fetchNews(ts){
- const feedResults=await Promise.all(FEEDS.map(async ([id,url,publisher,tier,category])=>{
+async function fetchNews(ts, selectedFeedIds=null){
+ const selectedFeeds=selectedFeedIds
+  ? FEEDS.filter(([id])=>selectedFeedIds.has(id))
+  : FEEDS;
+ const feedResults=await Promise.all(selectedFeeds.map(async ([id,url,publisher,tier,category])=>{
   try{
    const body=await (await get(url,12000)).text();
    const parsed=parseFeedXml(body,{id,publisher,tier,category},ts,14);
@@ -102,8 +112,44 @@ const ARZBIN_MAX_STALE_MS=2*60*60_000;
 
 async function readSnapshot(env){
  try{
-  const raw=await env.SHARED_MACRO_STATE.get(SNAPSHOT_KEY);
-  return raw?JSON.parse(raw):null;
+  const [raw,fastRaw]=await Promise.all([
+   env.SHARED_MACRO_STATE.get(SNAPSHOT_KEY),
+   env.SHARED_MACRO_STATE.get(FAST_NEWS_KEY)
+  ]);
+  let snapshot=raw?JSON.parse(raw):null;
+  const fast=fastRaw?JSON.parse(fastRaw):null;
+  if(!snapshot&&!fast)return null;
+  if(!snapshot){
+   snapshot={
+    schema_version:1,captured_at_ms:null,latestRun:null,quotes:[],quoteSummary:null,
+    headlines:[],newsCaptureAt:null,sourceHealth:[],calendarEvents:[],calendarSync:null,
+    aiAnalysis:null,priceAnalysis:null,
+    collection:{news_status:"FAST_NEWS_ONLY",live_orders_enabled:false},
+    decision_authority:{order_authorized:false,live_orders_enabled:false,buy_sell_instruction:null}
+   };
+  }
+  if(fast){
+   snapshot.headlines=mergeHeadlines(fast.items||[],snapshot.headlines||[],Date.now());
+   snapshot.sourceHealth=mergeFastSourceHealth(fast.sourceStatus||[],snapshot.sourceHealth||[]);
+   if(fast.news_capture_at_ms){
+    snapshot.newsCaptureAt=Math.max(Number(snapshot.newsCaptureAt)||0,Number(fast.news_capture_at_ms));
+   }
+   snapshot.fastNews={
+    captured_at_ms:fast.captured_at_ms||null,
+    news_capture_at_ms:fast.news_capture_at_ms||null,
+    status:fast.status||"UNKNOWN",
+    attempted_source_count:fast.attempted_source_count||0,
+    successful_source_count:fast.successful_source_count||0,
+    accepted_headline_count:(fast.items||[]).length
+   };
+   snapshot.collection={
+    ...(snapshot.collection||{}),
+    fast_news_status:fast.status||"UNKNOWN",
+    fast_news_source_successes:fast.successful_source_count||0,
+    fast_news_last_capture_ms:fast.captured_at_ms||null
+   };
+  }
+  return snapshot;
  }catch{return null;}
 }
 
@@ -228,6 +274,52 @@ function mergeSourceHealth(current=[],previous=[],ts=Date.now()){
    error_code:row.error_code||null
   };
  });
+}
+
+function mergeFastSourceHealth(current=[],previous=[]){
+ const byId=new Map((previous||[]).map(row=>[row.source_id,row]));
+ for(const row of current||[]){
+  const prior=byId.get(row.source_id);
+  byId.set(row.source_id,{
+   ...prior,...row,
+   last_success_ms:row.last_success_ms||prior?.last_success_ms||null
+  });
+ }
+ return [...byId.values()].sort((a,b)=>String(a.source_id).localeCompare(String(b.source_id)));
+}
+
+async function collectFastNews(env,ts){
+ let previous=null;
+ try{
+  const raw=await env.SHARED_MACRO_STATE.get(FAST_NEWS_KEY);
+  previous=raw?JSON.parse(raw):null;
+ }catch{
+  previous=null;
+ }
+ const fetched=await fetchNews(ts,FAST_NEWS_FEED_IDS);
+ const items=mergeHeadlines(fetched.items,previous?.items||[],ts);
+ const sourceStatus=mergeFastSourceHealth(fetched.sourceStatus,previous?.sourceStatus||[]);
+ const attempted=fetched.sourceStatus.length;
+ const successful=fetched.sourceStatus.filter(row=>Number(row.last_success_ms)===ts).length;
+ const status=successful===attempted&&attempted>0?"OK":successful>0?"PARTIAL":"ERROR";
+ const snapshot={
+  schema_version:1,
+  captured_at_ms:ts,
+  news_capture_at_ms:successful>0?ts:(previous?.news_capture_at_ms||null),
+  status,
+  attempted_source_count:attempted,
+  successful_source_count:successful,
+  items,
+  sourceStatus
+ };
+ await env.SHARED_MACRO_STATE.put(FAST_NEWS_KEY,JSON.stringify(snapshot),{
+  expirationTtl:FAST_NEWS_TTL_SECONDS
+ });
+ console.info("FAST_MACRO_NEWS_SNAPSHOT",JSON.stringify({
+  captured_at_ms:ts,status,attempted_source_count:attempted,
+  successful_source_count:successful,headline_count:items.length
+ }));
+ return snapshot;
 }
 
 async function fetchQuoteUniverse(ts){
@@ -610,7 +702,14 @@ function buildContextFromSnapshot(snapshot,nowMs=Date.now()){
 
 export default {
  async scheduled(controller,env,ctx){
-  ctx.waitUntil(collect(env,Date.now()).catch(error=>{
+  const ts=Date.now();
+  if(String(controller?.cron||"")==="* * * * *"){
+   ctx.waitUntil(collectFastNews(env,ts).catch(error=>{
+    console.error("FAST_MACRO_NEWS_FAILED",errorCode(error,"FAST_NEWS_FAILED"));
+   }));
+   return;
+  }
+  ctx.waitUntil(collect(env,ts).catch(error=>{
    console.error("SHARED_MACRO_COLLECT_FAILED",errorCode(error,"COLLECT_FAILED"));
   }));
  },
@@ -621,9 +720,14 @@ export default {
   if(url.pathname==="/health"){
    return json({
     service:"mofid-cross-asset-watch",
-    schedule:"*/15 * * * *",
+    schedule:"* * * * * (fast headlines) + */15 * * * * (full market/context)",
     snapshot_at_ms:snapshot?.captured_at_ms||null,
-    snapshot_age_ms:snapshot?Date.now()-snapshot.captured_at_ms:null,
+    fastNewsAtMs:snapshot?.fastNews?.captured_at_ms||null,
+    fastNewsAgeMs:snapshot?.fastNews?.captured_at_ms?Date.now()-snapshot.fastNews.captured_at_ms:null,
+    fastNewsStatus:snapshot?.fastNews?.status||"NOT_AVAILABLE",
+    fastNewsSourceSuccesses:snapshot?.fastNews?.successful_source_count||0,
+    fastNewsSourceAttempts:snapshot?.fastNews?.attempted_source_count||0,
+    snapshot_age_ms:snapshot?.captured_at_ms?Date.now()-snapshot.captured_at_ms:null,
     collection:snapshot?.collection||null,
     latestQuotes:snapshot?.quoteSummary?.quote_count||0,
     newsCount:snapshot?.headlines?.length||0,
@@ -663,6 +767,14 @@ export default {
   if(url.pathname==="/calendar")return json({rows:(snapshot?.calendarEvents||[]).slice(0,Math.max(1,Math.min(100,Number(url.searchParams.get("limit"))||50)))});
   if(url.pathname==="/sources")return json({rows:snapshot?.sourceHealth||[]});
   if(url.pathname==="/news")return json({rows:(snapshot?.headlines||[]).slice(0,Math.max(1,Math.min(120,Number(url.searchParams.get("limit"))||50)))});
+  if(url.pathname==="/fast-news")return json({
+   status:snapshot?.fastNews?.status||"NOT_AVAILABLE",
+   captured_at_ms:snapshot?.fastNews?.captured_at_ms||null,
+   news_capture_at_ms:snapshot?.fastNews?.news_capture_at_ms||null,
+   source_successes:snapshot?.fastNews?.successful_source_count||0,
+   source_attempts:snapshot?.fastNews?.attempted_source_count||0,
+   rows:(snapshot?.headlines||[]).slice(0,Math.max(1,Math.min(120,Number(url.searchParams.get("limit"))||50)))
+  });
   if(url.pathname==="/ai-analysis")return json(snapshot?.aiAnalysis||{status:"NOT_ANALYZED_YET"});
   if(url.pathname==="/analysis")return json(snapshot?.priceAnalysis||{status:"UNCONFIRMED"});
   if(url.pathname==="/snapshot")return json(snapshot||{status:"NO_SNAPSHOT"});

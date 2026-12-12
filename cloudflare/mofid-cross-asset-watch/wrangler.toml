@@ -9,7 +9,7 @@ database_name = "mofid-equity-shadow"
 database_id = "11d3472f-a95d-4648-9807-7d6ab85b8756"
 
 [triggers]
-crons = ["*/15 * * * *"]
+crons = ["*/15 * * * *", "* * * * *"]
 
 [[kv_namespaces]]
 binding = "SHARED_MACRO_STATE"
