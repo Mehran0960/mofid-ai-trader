@@ -13,6 +13,7 @@ import {
   classifyQuoteFreshness,
   buildHistoricalEventStudy
 } from "./event-engine.mjs";
+import {isFullMarketCollectionTick} from "./schedule.mjs";
 import {collectGatePublicDerivativesBenchmark} from "./gate-public-derivatives.mjs";
 import {
  appendCryptoDerivativesHistory,
@@ -286,12 +287,6 @@ function mergeFastSourceHealth(current=[],previous=[]){
   });
  }
  return [...byId.values()].sort((a,b)=>String(a.source_id).localeCompare(String(b.source_id)));
-}
-
-export function isFullMarketCollectionTick(scheduledTimeMs){
- const value=Number(scheduledTimeMs);
- const timestamp=Number.isFinite(value)&&value>0?value:Date.now();
- return new Date(timestamp).getUTCMinutes()%15===0;
 }
 
 async function collectFastNews(env,ts){
