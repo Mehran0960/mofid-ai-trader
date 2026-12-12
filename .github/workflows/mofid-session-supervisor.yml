@@ -1,6 +1,6 @@
 name: Mofid continuous Tehran session supervisor (read-only)
 
-# Read-only browser supervisor schedule; push changes here also exercise the live session path.
+# Explicit UTC cron times (Tehran is UTC+03:30). One runner covers each session window.
 
 on:
   workflow_dispatch:
@@ -11,15 +11,12 @@ on:
       - ".github/workflows/mofid-session-supervisor.yml"
       - "mofid/session_supervisor.py"
   schedule:
-    # Authenticate before equity pre-open; start off the hour and keep one runner alive through the first session.
-    - cron: "21 8 * * 0-3,6"
-      timezone: "Asia/Tehran"
-    # Separate off-hour runner for extended-hours ETFs and gold/silver.
-    - cron: "16 13 * * 0-3,6"
-      timezone: "Asia/Tehran"
+    # Start before the TSE/IFB pre-open and keep one read-only runner alive through close.
+    - cron: "51 4 * * 0-3,6"
+    # Start the extended-hours ETF/fund watch after the equity window.
+    - cron: "46 9 * * 0-3,6"
     # Thursday commodity session.
-    - cron: "41 11 * * 4"
-      timezone: "Asia/Tehran"
+    - cron: "11 8 * * 4"
 
 permissions:
   contents: read
