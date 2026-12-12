@@ -196,6 +196,32 @@ const now = Date.parse("2026-12-08T18:00:00Z");
   });
   assert.equal(invalidWorkerAiShape,null);
 
+  // Reproduced live Workers AI output: flattened impacts and title-cased Persian_reason_fa.
+  const liveWorkersAiShape = {
+    summary_fa:"رویدادهای ژئوپلیتیک نیازمند تأیید بیشتر هستند.",
+    events:[{
+      headline_ids:[1,2],
+      headline:"Russia-Ukraine holiday ceasefire proposal",
+      category:"GEOPOLITICS",
+      horizon:"MONTHS",
+      gold:"UNCERTAIN",
+      oil:"BEARISH",
+      usd:"UNCERTAIN",
+      risk_assets:"UNCERTAIN",
+      iran_fx:"UNCERTAIN",
+      tehran_equities:"UNCERTAIN",
+      crypto:"UNCERTAIN",
+      Persian_reason_fa:"دو منبع مستقل به پیشنهاد آتش‌بس اشاره دارند؛ اثر بازار هنوز باید تأیید شود."
+    }],
+    risks_fa:"ریسک تغییر سریع وضعیت سیاسی.",
+    missing_evidence_fa:"دادهٔ قیمت و واکنش واقعی بازار."
+  };
+  const liveNormalized = normalizeAIAnalysis(liveWorkersAiShape);
+  assert.ok(liveNormalized);
+  assert.equal(liveNormalized.events.length,1);
+  assert.equal(liveNormalized.events[0].reason_fa,liveWorkersAiShape.events[0].Persian_reason_fa);
+  assert.equal(liveNormalized.events[0].impacts.oil,"BEARISH");
+
   const noEvents = normalizeAIAnalysis({
     summary_fa:"در داده‌های فعلی رویداد قابل اتکایی تأیید نشد.",
     events:[],risks_fa:[],missing_evidence_fa:["شاهد مستقل کافی وجود ندارد."]

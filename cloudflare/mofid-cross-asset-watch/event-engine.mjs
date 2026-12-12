@@ -452,7 +452,11 @@ export function normalizeAIAnalysis(analysis) {
     // Workers AI sometimes returns the seven impact fields directly on the
     // event instead of nesting them under "impacts". Accept both shapes.
     const headline = cleanText(event.headline, 300);
-    const reason = cleanText(event.reason_fa, 500);
+    // Workers AI may emit this exact title-cased alias even when prompted for reason_fa.
+    // Normalize it once here; downstream validation always receives canonical reason_fa.
+    const reason = cleanText(event.reason_fa, 500) ||
+      cleanText(event.Persian_reason_fa, 500) ||
+      cleanText(event.persian_reason_fa, 500);
     if (!reason ||
         !CATEGORIES.has(event.category) || !HORIZONS.has(event.horizon)) continue;
     // The final evidence validator fills an omitted headline from its cited
