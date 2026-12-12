@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import worker, { isFullMarketCollectionTick } from "../cloudflare/mofid-cross-asset-watch/index.js";
+import worker from "../cloudflare/mofid-cross-asset-watch/index.js";
+import { isFullMarketCollectionTick } from "../cloudflare/mofid-cross-asset-watch/schedule.mjs";
 
 assert.equal(isFullMarketCollectionTick(Date.parse("2026-12-12T04:45:00Z")), true);
 assert.equal(isFullMarketCollectionTick(Date.parse("2026-12-12T04:46:00Z")), false);
