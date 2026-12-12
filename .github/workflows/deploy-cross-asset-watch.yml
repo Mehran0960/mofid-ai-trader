@@ -26,6 +26,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Validate Worker syntax and fast-news polling tests
+        run: |
+          node --experimental-default-type=module --check cloudflare/mofid-cross-asset-watch/index.js
+          node --experimental-default-type=module --test tests/test_event_engine.mjs tests/test_cross_asset_fast_news.mjs
+
       - name: Check Cloudflare deployment credential
         id: credential
         env:
