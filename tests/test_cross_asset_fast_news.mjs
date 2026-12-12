@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import worker from "../cloudflare/mofid-cross-asset-watch/index.js";
+import worker, { isFullMarketCollectionTick } from "../cloudflare/mofid-cross-asset-watch/index.js";
+
+assert.equal(isFullMarketCollectionTick(Date.parse("2026-12-12T04:45:00Z")), true);
+assert.equal(isFullMarketCollectionTick(Date.parse("2026-12-12T04:46:00Z")), false);
+assert.equal(isFullMarketCollectionTick(Date.parse("2026-12-12T05:00:00Z")), true);
 
 const originalFetch = globalThis.fetch;
 const pubDate = new Date(Date.now() - 30_000).toUTCString();
@@ -28,7 +32,7 @@ try {
 
   const pending = [];
   await worker.scheduled(
-    { cron: "* * * * *" },
+    { cron: "* * * * *", scheduledTime: Date.parse("2026-12-12T04:41:00Z") },
     env,
     { waitUntil(promise) { pending.push(promise); } }
   );
