@@ -6,8 +6,9 @@ assert.equal(isFullMarketCollectionTick(Date.parse("2026-12-12T04:45:00Z")), tru
 assert.equal(isFullMarketCollectionTick(Date.parse("2026-12-12T04:46:00Z")), false);
 assert.equal(isFullMarketCollectionTick(Date.parse("2026-12-12T05:00:00Z")), true);
 
+const scheduledAt = Date.parse("2026-12-12T04:41:00Z");
 const originalFetch = globalThis.fetch;
-const pubDate = new Date(Date.now() - 30_000).toUTCString();
+const pubDate = new Date(scheduledAt - 30_000).toUTCString();
 const rss = `<rss><channel><item><title>Federal Reserve signals a rate policy shift as inflation concerns return</title><link>https://www.federalreserve.gov/newsevents/test-fast-news.htm</link><pubDate>${pubDate}</pubDate><description>Macro policy update for markets.</description></item></channel></rss>`;
 
 const store = new Map();
@@ -33,7 +34,7 @@ try {
 
   const pending = [];
   await worker.scheduled(
-    { cron: "* * * * *", scheduledTime: Date.parse("2026-12-12T04:41:00Z") },
+    { cron: "* * * * *", scheduledTime: scheduledAt },
     env,
     { waitUntil(promise) { pending.push(promise); } }
   );
