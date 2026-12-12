@@ -727,7 +727,7 @@ export default {
     fastNewsStatus:snapshot?.fastNews?.status||"NOT_AVAILABLE",
     fastNewsSourceSuccesses:snapshot?.fastNews?.successful_source_count||0,
     fastNewsSourceAttempts:snapshot?.fastNews?.attempted_source_count||0,
-    snapshot_age_ms:snapshot?Date.now()-snapshot.captured_at_ms:null,
+    snapshot_age_ms:snapshot?.captured_at_ms?Date.now()-snapshot.captured_at_ms:null,
     collection:snapshot?.collection||null,
     latestQuotes:snapshot?.quoteSummary?.quote_count||0,
     newsCount:snapshot?.headlines?.length||0,
