@@ -288,6 +288,12 @@ function mergeFastSourceHealth(current=[],previous=[]){
  return [...byId.values()].sort((a,b)=>String(a.source_id).localeCompare(String(b.source_id)));
 }
 
+export function isFullMarketCollectionTick(scheduledTimeMs){
+ const value=Number(scheduledTimeMs);
+ const timestamp=Number.isFinite(value)&&value>0?value:Date.now();
+ return new Date(timestamp).getUTCMinutes()%15===0;
+}
+
 async function collectFastNews(env,ts){
  let previous=null;
  try{
@@ -702,8 +708,8 @@ function buildContextFromSnapshot(snapshot,nowMs=Date.now()){
 
 export default {
  async scheduled(controller,env,ctx){
-  const ts=Date.now();
-  if(String(controller?.cron||"")==="* * * * *"){
+  const ts=Number(controller?.scheduledTime)||Date.now();
+  if(!isFullMarketCollectionTick(ts)){
    ctx.waitUntil(collectFastNews(env,ts).catch(error=>{
     console.error("FAST_MACRO_NEWS_FAILED",errorCode(error,"FAST_NEWS_FAILED"));
    }));
@@ -720,7 +726,7 @@ export default {
   if(url.pathname==="/health"){
    return json({
     service:"mofid-cross-asset-watch",
-    schedule:"* * * * * (fast headlines) + */15 * * * * (full market/context)",
+    schedule:"* * * * * (fast headlines); full market/context on UTC minute 00/15/30/45",
     snapshot_at_ms:snapshot?.captured_at_ms||null,
     fastNewsAtMs:snapshot?.fastNews?.captured_at_ms||null,
     fastNewsAgeMs:snapshot?.fastNews?.captured_at_ms?Date.now()-snapshot.fastNews.captured_at_ms:null,
