@@ -8,6 +8,12 @@ on:
     paths:
       - "cloudflare/mofid-cross-asset-watch/**"
       - ".github/workflows/deploy-cross-asset-watch.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "cloudflare/mofid-cross-asset-watch/**"
+      - ".github/workflows/deploy-cross-asset-watch.yml"
 
 permissions:
   contents: read
@@ -44,7 +50,7 @@ jobs:
           fi
 
       - name: Deploy Cloudflare Worker
-        if: steps.credential.outputs.available == 'true'
+        if: steps.credential.outputs.available == 'true' && github.event_name != 'pull_request'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
