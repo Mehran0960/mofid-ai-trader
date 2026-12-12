@@ -1,5 +1,7 @@
 name: Mofid continuous Tehran session supervisor (read-only)
 
+# Read-only browser supervisor schedule; push changes here also exercise the live session path.
+
 on:
   workflow_dispatch:
   push:
