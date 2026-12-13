@@ -31,7 +31,7 @@ The machine-readable weights are in `config/benchmarks/tehran-fund-portfolio-202
 
 ## Required acceptance gate before ranking the portfolio against Mofid
 
-- Daily adjusted NAV series for all holdings, with corporate actions and distributions accounted for.
+- Daily adjusted total-return price series for all holdings, with corporate actions and distributions accounted for.
 - A common date range; no silent interpolation of missing fund observations.
 - Two transparent simulations: buy-and-hold and periodic (quarterly) rebalancing.
 - Costs: brokerage, exchange fees, spread, premium/discount to NAV, turnover and market impact.
@@ -86,10 +86,10 @@ The rolling-return windows were captured on different dates (roughly 1405/09/18 
 The read-only engine is `research/fund_portfolio_backtest.py`; its tests are in `tests/test_fund_portfolio_backtest.py`.
 
 Required portfolio NAV file:
-`data/benchmarks/iran_fund_nav_daily.csv`
+`data/benchmarks/iran_fund_adjusted_prices_daily.csv`
 
 Required columns:
-`date,symbol,adjusted_nav_per_unit`
+`date,symbol,adjusted_total_return_per_unit`
 
 Requirements:
 - At least 252 common daily observations across every positive-weight fund.
@@ -103,7 +103,7 @@ Example command after a valid NAV file exists:
 
 ```bash
 python research/fund_portfolio_backtest.py \
-  --nav-csv data/benchmarks/iran_fund_nav_daily.csv \
+  --nav-csv data/benchmarks/iran_fund_adjusted_prices_daily.csv \
   --output reports/tehran-fund-portfolio-backtest.json \
   --cost-bps 30 \
   --max-gap-days 5 \
@@ -113,6 +113,22 @@ python research/fund_portfolio_backtest.py \
 The example cost of 30 bps is a scenario input, not a verified fee estimate. Run a cost-sensitivity set (for example 0, 30 and 60 bps) only after replacing these illustrative scenarios with the actual brokerage, exchange, spread, premium/discount and market-impact schedule applicable to each fund.
 
 For a direct comparison, supply `--comparison-csv` with the same columns and one or more aligned series, such as a total-return index, fixed-income or gold-fund composite, or Mofid paper net-equity curve. The comparison series must already be adjusted and on the same dates; Mofid's account/order snapshot is not a substitute for a daily strategy equity curve.
+
+## Fundai data acquisition (manual and credit-guarded)
+
+The repository now includes `research/fundai_fund_price_ingest.py` and a manual-only workflow `.github/workflows/fundai-fund-price-import.yml`.
+
+- It requests `GET /companies/{symbol}/prices/?adjusted=true` and uses `close_rial`. Fundai documents this adjustment as accounting for capital increases and cash dividends.
+- The resulting series is **adjusted traded closing price, not historical NAV**. For listed ETF holdings this is the more relevant executable-return proxy; premiums/discounts, spread and fees are then handled separately in the backtest cost model.
+- The API key is read from the GitHub Actions secret `FUNDAI_API_KEY`; it is never accepted as a command-line argument, printed, or written to files.
+- The workflow is `workflow_dispatch` only. It never runs automatically on push or on a schedule.
+- Default run: 10 rows per fund, intended as a low-cost symbol/coverage smoke test. The script reads `/me/` first (free), estimates worst-case credits and checks the account balance before price requests.
+- Current Fundai documentation lists adjusted prices at 2 credits per 10 trading days. For 12 funds and 252 rows each, the estimate is 624 credits; a 300-row request is about 720 credits. New accounts are documented to receive 100 starter credits. Above that starter grant, the script refuses to make price requests unless the manual workflow input `confirm_credit_spend` is checked.
+- The importer requires all 12 symbols to resolve and the requested number of common dates before writing the CSV. It writes an audit manifest with per-symbol row counts and credits charged.
+
+To use it, first add a Fundai API key as the repository Actions secret `FUNDAI_API_KEY`. Run the smoke test with the default 10-row limit. Only after checking the returned symbol coverage and your Fundai balance should you manually request a longer history and explicitly confirm any paid-credit use. The assistant does not buy credits or handle API keys.
+
+This API provides adjusted market prices, not an archived NAV series. A separate Fipiran MCP provider advertises daily NAV history up to 60 points, but it is third-party, requires an API key and a connection from an Iranian IP; that short history by itself does not satisfy the 252-observation gate.
 
 ## Latest Mofid data gate — 2026-12-13
 
