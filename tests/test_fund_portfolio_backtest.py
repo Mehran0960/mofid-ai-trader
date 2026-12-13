@@ -81,6 +81,43 @@ class FundPortfolioBacktestTests(unittest.TestCase):
         self.assertGreater(free["metrics"]["total_return_pct"], with_cost["metrics"]["total_return_pct"])
         self.assertGreater(with_cost["metrics"]["total_cost_pct_initial"], 0)
 
+    def test_maximum_drawdown_constraint_is_reported_for_each_variant(self):
+        import json
+        from datetime import date, timedelta
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_path = root / "config.json"
+            price_path = root / "prices.csv"
+            config_path.write_text(json.dumps({
+                "original_portfolio": [
+                    {"symbol": "A", "weight_pct": 50},
+                    {"symbol": "B", "weight_pct": 50},
+                ],
+                "review_variant": {"holdings": [
+                    {"symbol": "A", "weight_pct": 50},
+                    {"symbol": "B", "weight_pct": 50},
+                ]},
+                "evaluation": {"maximum_drawdown_target_pct": 20},
+            }), encoding="utf-8")
+            start = date(2026, 1, 1)
+            rows = ["date,symbol,adjusted_total_return_per_unit"]
+            for index in range(252):
+                day = (start + timedelta(days=index)).isoformat()
+                price_a = 100 if index < 20 else 50
+                rows.extend([f"{day},A,{price_a}", f"{day},B,100"])
+            price_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+            result = run_benchmark(
+                price_path,
+                config_path,
+                cost_bps=0,
+                min_observations=252,
+                max_gap_days=1,
+            )
+            gate = result["portfolios"]["original"]["buy_and_hold"]["risk_constraint"]
+            self.assertFalse(gate["passes"])
+            self.assertEqual(gate["maximum_drawdown_target_pct"], 20.0)
+            self.assertLess(gate["measured_maximum_drawdown_pct"], -20.0)
+
     def test_benchmark_refuses_short_daily_history(self):
         import json
         with tempfile.TemporaryDirectory() as directory:
