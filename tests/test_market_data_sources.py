@@ -83,11 +83,27 @@ class MarketDataSourceTests(unittest.TestCase):
         sleep.assert_not_called()
 
     @patch("mofid.market_data.urlopen")
+    def test_market_watch_falls_back_to_secondary_cdn_after_primary_timeout(self, urlopen):
+        urlopen.side_effect = [
+            TimeoutError("primary CDN timeout"),
+            FakeResponse(b'{"marketwatch":[{"insCode":"123"}]}'),
+        ]
+        result = fetch_market_watch(retries=0, retry_delay_seconds=0)
+        self.assertEqual(result["row_count"], 1)
+        self.assertEqual(result["source_host"], "cdn10.tsetmc.com")
+        self.assertEqual(urlopen.call_count, 2)
+        self.assertIn("cdn.tsetmc.com/api/ClosingPrice/GetMarketWatch", urlopen.call_args_list[0].args[0].full_url)
+        self.assertIn("cdn10.tsetmc.com/api/ClosingPrice/GetMarketWatch", urlopen.call_args_list[1].args[0].full_url)
+
+    @patch("mofid.market_data.urlopen")
     def test_market_watch_does_not_retry_forbidden_http_error(self, urlopen):
-        urlopen.side_effect = HTTPError("https://cdn.tsetmc.com/api", 403, "Forbidden", None, None)
+        urlopen.side_effect = [
+            HTTPError("https://cdn.tsetmc.com/api", 403, "Forbidden", None, None),
+            HTTPError("https://cdn10.tsetmc.com/api", 403, "Forbidden", None, None),
+        ]
         with self.assertRaisesRegex(MarketDataUnavailable, "HTTP status 403"):
             fetch_market_watch(retries=2, retry_delay_seconds=0)
-        self.assertEqual(urlopen.call_count, 1)
+        self.assertEqual(urlopen.call_count, 2)
 
     @patch("mofid.market_data.urlopen")
     def test_market_watch_retries_a_transient_timeout(self, urlopen):
