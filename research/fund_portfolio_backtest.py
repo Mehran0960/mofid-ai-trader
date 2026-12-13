@@ -372,7 +372,7 @@ def run_benchmark(
             "cost_bps_per_traded_notional": cost_bps,
             "annual_risk_free_rate": annual_risk_free_rate,
             "annualization_trading_days": 252,
-            "price_basis": "adjusted_total_return_per_unit; adjusted traded close for listed ETFs or NAV/total-return series for non-traded funds; distributions and unit splits must already be reflected",
+            "price_basis": "adjusted_total_return_per_unit; adjusted traded close for listed ETFs or adjusted NAV/total-return series for non-traded funds; distributions and unit splits must already be reflected. Every series must declare its source and basis.",
             "buy_and_hold": "weights are set at the first common date and then allowed to drift",
             "quarterly_rebalance": "target weights are restored at the first common observation in each new calendar quarter",
             "comparators": "comparison series must already represent total-return index, adjusted fund NAV, or Mofid paper net-equity. No additional comparator transaction cost is charged.",
