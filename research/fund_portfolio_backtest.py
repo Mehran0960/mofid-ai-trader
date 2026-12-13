@@ -2,9 +2,9 @@
 """Read-only backtest for the Tehran 12-fund benchmark.
 
 Input CSV schema:
-    date,symbol,adjusted_nav_per_unit
+    date,symbol,adjusted_total_return_per_unit
 
-The input must contain adjusted total-return NAV per unit (cash distributions
+The input must contain adjusted total-return price or NAV per unit (cash distributions
 and unit splits accounted for) for every required fund on a sufficiently
 aligned daily date grid. No forward-fill or synthetic prices are created.
 """
@@ -49,9 +49,9 @@ def load_nav_csv(path: str | Path, required_symbols: set[str] | None) -> dict[st
     seen_rows = 0
     with Path(path).open("r", encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
-        expected = {"date", "symbol", "adjusted_nav_per_unit"}
+        expected = {"date", "symbol", "adjusted_total_return_per_unit"}
         if not reader.fieldnames or not expected.issubset(set(reader.fieldnames)):
-            raise DataError("CSV must contain date,symbol,adjusted_nav_per_unit")
+            raise DataError("CSV must contain date,symbol,adjusted_total_return_per_unit")
         for line_num, row in enumerate(reader, start=2):
             symbol = str(row.get("symbol", "")).strip()
             if required_symbols is not None and symbol not in required_symbols:
@@ -62,7 +62,7 @@ def load_nav_csv(path: str | Path, required_symbols: set[str] | None) -> dict[st
             except ValueError as exc:
                 raise DataError(f"invalid ISO date on line {line_num}: {raw_date}") from exc
             try:
-                value = float(row.get("adjusted_nav_per_unit", ""))
+                value = float(row.get("adjusted_total_return_per_unit", ""))
             except (TypeError, ValueError) as exc:
                 raise DataError(f"invalid NAV on line {line_num} for {symbol}") from exc
             if not math.isfinite(value) or value <= 0:
@@ -372,7 +372,7 @@ def run_benchmark(
             "cost_bps_per_traded_notional": cost_bps,
             "annual_risk_free_rate": annual_risk_free_rate,
             "annualization_trading_days": 252,
-            "nav_basis": "adjusted_nav_per_unit; distributions and unit splits must already be reflected",
+            "nav_basis": "adjusted_total_return_per_unit; distributions and unit splits must already be reflected",
             "buy_and_hold": "weights are set at the first common date and then allowed to drift",
             "quarterly_rebalance": "target weights are restored at the first common observation in each new calendar quarter",
             "comparators": "comparison series must already represent total-return index, adjusted fund NAV, or Mofid paper net-equity. No additional comparator transaction cost is charged.",
@@ -385,7 +385,7 @@ def run_benchmark(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--nav-csv", required=True, help="CSV: date,symbol,adjusted_nav_per_unit")
+    parser.add_argument("--nav-csv", required=True, help="CSV: date,symbol,adjusted_total_return_per_unit")
     parser.add_argument(
         "--config",
         default="config/benchmarks/tehran-fund-portfolio-2026-12-13.json",
