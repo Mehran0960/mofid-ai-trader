@@ -54,7 +54,7 @@ class FundPortfolioBacktestTests(unittest.TestCase):
     def test_quarterly_rebalance_restores_target_weights(self):
         nav = {
             "A": {"2026-03-30": 100, "2026-03-31": 200, "2026-04-01": 200, "2026-04-02": 200},
-            "B": {"2026-03-30": 100, "2026-03-31": 100, "2026-04-01": 100, "2026-04-02": 100},
+            "B": {"2026-03-30": 100, "2026-03-31": 100, "2026-04-01": 100, "2026-04-02": 200},
         }
         panel = align_nav(nav, {"A", "B"}, max_gap_days=5)
         buy_hold = run_portfolio(
@@ -65,8 +65,8 @@ class FundPortfolioBacktestTests(unittest.TestCase):
             panel, self.weights, initial_capital=100, cost_bps=0,
             rebalancing="quarterly_rebalance"
         )
-        self.assertAlmostEqual(buy_hold["metrics"]["total_return_pct"], 50.0, places=6)
-        self.assertAlmostEqual(quarterly["metrics"]["total_return_pct"], 33.333333, places=5)
+        self.assertAlmostEqual(buy_hold["metrics"]["total_return_pct"], 100.0, places=6)
+        self.assertAlmostEqual(quarterly["metrics"]["total_return_pct"], 125.0, places=5)
         self.assertGreater(quarterly["metrics"]["turnover_pct_initial"], 0)
 
     def test_transaction_cost_reduces_result(self):
