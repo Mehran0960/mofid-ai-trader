@@ -15,7 +15,8 @@
     "Emarat Dey's 1-month return is sourced from Fundai, uses adjusted market price return and is not the same measure as the Fundbase NAV figures.",
     "No daily adjusted NAV series for all 12 funds has yet been obtained for a common date range.",
     "Weighted combinations below are arithmetic diagnostics only, not realized portfolio returns, because dates and, for Emarat Dey, data basis are not aligned.",
-    "Do not use these numbers to authorize a purchase or to claim superiority over Mofid."
+    "Do not use these numbers to authorize a purchase or to claim superiority over Mofid.",
+    "The backtest input is adjusted traded closing price for listed funds (not historical NAV); this better represents executable ETF price returns. Spread, premium/discount and fees are treated separately."
   ],
   "funds": [
     {
@@ -247,18 +248,27 @@
     }
   },
   "required_next_dataset": {
-    "filename": "data/benchmarks/iran_fund_nav_daily.csv",
+    "filename": "data/benchmarks/iran_fund_adjusted_prices_daily.csv",
     "columns": [
       "date",
       "symbol",
-      "adjusted_nav_per_unit"
+      "adjusted_total_return_per_unit"
     ],
     "required_series": 12,
-    "date_policy": "common verified date range, same valuation basis; no forward-fill",
-    "allowed_sources": [
-      "official fund NAV reports",
-      "licensed or published fund NAV feeds with verifiable daily history"
-    ],
+    "min_common_observations": 252,
+    "source": "Fundai adjusted daily prices endpoint: GET /companies/{symbol}/prices/?adjusted=true",
+    "basis": "adjusted traded close price, not NAV; includes capital-increase and cash-dividend adjustments per Fundai docs",
+    "api_key_env": "FUNDAI_API_KEY",
+    "api_cost_guard": {
+      "credits_per_10_rows_per_symbol": 2,
+      "symbols": 12,
+      "required_rows_minimum": 252,
+      "estimated_minimum_credits": 624,
+      "starter_credits": 100,
+      "manual_confirmation_required_above_starter": true
+    },
+    "date_policy": "common verified date range; no forward-fill",
     "execution_mode": "RESEARCH_ONLY"
-  }
+  },
+  "fundai_importer_status": "IMPLEMENTED_BUT_REQUIRES_USER_FUNDAI_API_KEY_IN_GITHUB_SECRET; no API call or credit consumption has been made by the importer."
 }
