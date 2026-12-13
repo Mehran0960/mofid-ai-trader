@@ -1,0 +1,59 @@
+name: Fundai adjusted fund price import
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Daily rows per fund (10 = smoke test; 300 = longer backtest input)"
+        required: true
+        default: "10"
+        type: string
+      min_common_days:
+        description: "Minimum common dates required across every fund"
+        required: true
+        default: "1"
+        type: string
+      confirm_credit_spend:
+        description: "Allow worst-case estimated credits above the 100-credit starter grant"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  import-adjusted-fund-prices:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout trusted repository code
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate secret and import prices read-only
+        env:
+          FUNDAI_API_KEY: \${{ secrets.FUNDAI_API_KEY }}
+          PRICE_LIMIT: \${{ inputs.limit }}
+          MIN_COMMON_DAYS: \${{ inputs.min_common_days }}
+          CONFIRM_CREDIT_SPEND: \${{ inputs.confirm_credit_spend }}
+        run: |
+          if [ -z "$FUNDAI_API_KEY" ]; then
+            echo "::error::Repository secret FUNDAI_API_KEY is missing. Add the key in GitHub Settings > Secrets and variables > Actions."
+            exit 2
+          fi
+          args=(--limit "$PRICE_LIMIT" --min-common-days "$MIN_COMMON_DAYS")
+          if [ "$CONFIRM_CREDIT_SPEND" = "true" ]; then
+            args+=(--confirm-credit-spend)
+          fi
+          python research/fundai_fund_price_ingest.py "\${args[@]}"
+      - name: Upload adjusted-price dataset
+        uses: actions/upload-artifact@v4
+        with:
+          name: fundai-adjusted-fund-prices
+          path: |
+            data/benchmarks/iran_fund_adjusted_prices_daily.csv
+            data/benchmarks/iran-fund-prices-manifest.json
+          if-no-files-found: error
+          retention-days: 7
