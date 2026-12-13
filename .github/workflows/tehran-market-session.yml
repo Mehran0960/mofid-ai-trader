@@ -100,6 +100,85 @@ jobs:
               }))
           PY
 
+      - name: Probe official TSE ETF and debt gateway (read-only)
+        if: github.event_name != 'schedule'
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python - <<'PY'
+          import json
+          import re
+          from urllib.request import Request, urlopen
+          from urllib.error import HTTPError, URLError
+
+          base = "https://webgw.tse.ir"
+          paths = {
+              "market_date": "/api/v1/PublicData/MarketDate/fa",
+              "etf": "/InstrumentProvider/api/v1/MarketWatch/MarketWatchEtf/fa",
+              "debt": "/InstrumentProvider/api/v1/MarketWatch/MarketWatchDebt/fa",
+              "cash": "/InstrumentProvider/api/v1/MarketWatch/MarketWatchCash/fa",
+          }
+          headers = {
+              "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+              "Accept": "application/json,text/plain,*/*",
+              "Referer": "https://www.tse.ir/",
+              "Origin": "https://www.tse.ir",
+          }
+
+          def number(value):
+              if isinstance(value, dict):
+                  value = value.get("value")
+              try:
+                  return float(value)
+              except (TypeError, ValueError):
+                  return None
+
+          for name, path in paths.items():
+              url = base + path
+              request = Request(url, headers=headers, method="GET")
+              try:
+                  with urlopen(request, timeout=12) as response:
+                      status = response.status
+                      payload = json.loads(response.read(8_000_000).decode("utf-8-sig"))
+                  items = payload.get("Items", payload.get("items", [])) if isinstance(payload, dict) else payload
+                  if not isinstance(items, list):
+                      items = []
+                  if name == "market_date":
+                      rows = []
+                      for row in items[:10]:
+                          if isinstance(row, dict):
+                              rows.append({
+                                  key: row.get(key)
+                                  for key in ("stockTypeId", "openTime", "closeTime", "isOpen")
+                                  if key in row
+                              })
+                      print(json.dumps({"probe": name, "http_status": status, "row_count": len(items), "market_sessions": rows}))
+                      continue
+                  sample = next((row for row in items if isinstance(row, dict)), {})
+                  keys = sorted(sample.keys())
+                  time_keys = [key for key in keys if re.search(r"date|time|timestamp|updated|even", key, re.I)]
+                  price_keys = [key for key in keys if re.search(r"lastPrice|closingPrice|buyPrice|sellPrice", key, re.I)]
+                  volume_keys = [key for key in keys if re.search(r"tradeVolume|tradeValue|tradeCount", key, re.I)]
+                  positive_last = sum(1 for row in items if isinstance(row, dict) and (number(row.get("lastPrice")) or 0) > 0)
+                  positive_volume = sum(1 for row in items if isinstance(row, dict) and (number(row.get("tradeVolume")) or 0) > 0)
+                  time_samples = {key: sample.get(key) for key in time_keys[:5]}
+                  print(json.dumps({
+                      "probe": name,
+                      "http_status": status,
+                      "row_count": len(items),
+                      "sample_field_names": keys[:80],
+                      "price_fields": price_keys,
+                      "volume_fields": volume_keys,
+                      "time_fields": time_keys,
+                      "time_field_samples": time_samples,
+                      "positive_last_price_rows": positive_last,
+                      "positive_trade_volume_rows": positive_volume,
+                  }))
+              except HTTPError as exc:
+                  print(json.dumps({"probe": name, "http_status": exc.code, "result": "HTTP_ERROR"}))
+              except (URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+                  print(json.dumps({"probe": name, "result": "UNAVAILABLE", "error_type": type(exc).__name__}))
+
       - name: Check public market-feed health and identity cache (read-only)
         env:
           MOFID_MARKET_FEED_URL: "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
