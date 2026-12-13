@@ -46,3 +46,9 @@ Until then, failed or missing probe data is informational only and must not inte
 ## External implementation reference
 
 A community-maintained implementation documents the public website gateway and its dynamic request header: https://github.com/sepehr071/iran-brokers-mcp. It is an independent, unofficial reference only. This project does not copy or vendor that implementation.
+
+## First observed runner result — 2026-12-13
+
+The first post-merge probe ran as GitHub Actions run [49095332651](https://github.com/Mehran0960/mofid-ai-trader/actions/runs/49095332651). Unit tests passed and the diagnostic workflow completed, but the initial `/epoch` request returned `NETWORK_OR_TIMEOUT`; no ticker catalogue or quote rows were fetched. The report remained `DEGRADED`, with `freshness_verified=false` and `order_authorized=false`.
+
+**Decision:** do not integrate Bourse View into the primary ingest or opportunity scanner. This runner cannot presently reach the gateway, and even a reachable response would still need timestamp, quote-unit, symbol-coverage and prospective accuracy validation. The diagnostic remains isolated and has no trading effect.
