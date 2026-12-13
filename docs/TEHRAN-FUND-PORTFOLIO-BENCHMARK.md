@@ -39,6 +39,30 @@ The machine-readable weights are in `config/benchmarks/tehran-fund-portfolio-202
 - Report cumulative and annualized net returns, maximum drawdown, volatility, Sharpe/Sortino, turnover and liquidity capacity.
 - Out-of-sample period separated from any parameter/weight selection period.
 
+## Source register used for this review
+
+These are the public pages read for the fund descriptions, reported returns, NAV/premium and portfolio disclosures. The observation dates differ by source; they are not one synchronized close.
+
+- [Bourseeye: fund market overview and category/benchmark context](https://bourseeye.com/funds) — update around 1405/09/21.
+- [Bourseeye: Pasargad](https://bourseeye.com/funds/988) — holdings/NAV report 1405/09/20.
+- [Bourseeye: Ayar](https://bourseeye.com/funds/1521) — NAV and risk summary around 1405/09/16.
+- [Bourseeye: Atlas](https://bourseeye.com/funds/1516) — NAV, returns and premium around 1405/09/17.
+- [Bourseeye: Agas](https://bourseeye.com/funds/1213) — NAV around 1405/09/18.
+- [Bourseeye: Firoozeh index fund](https://bourseeye.com/funds/1259) — NAV, risk and return summary around 1405/09/17.
+- [Bourseeye: Noghran silver fund](https://bourseeye.com/funds/1290) — NAV, 1-month/3-month returns and 1-year risk statistics around 1405/09/17.
+- [Fundbase: Khosheh](https://app.fundbase.ir/funds/خوشه) — FOF classification, underlying holdings and returns around 1405/09/18.
+- [Fundbase: Tameshk](https://app.fundbase.ir/funds/تمشک) — FOF classification and returns around 1405/09/18; its underlying allocation is cross-checked against the manager's public portfolio disclosure.
+- [Fundbase: Sanam](https://app.fundbase.ir/funds/صنم) — portfolio statement through 1405/08 and returns observed around 1405/09/22.
+- [Fundbase: Synergy](https://app.fundbase.ir/funds/سینرژی) — commodity-backed energy exposure and return snapshot around 1405/09/18.
+- [Fundbase: Nahal](https://app.fundbase.ir/funds/نهال) — commodity classification, agricultural/metals exposure and returns around 1405/09/18.
+- [Algobaaz: Emarat Dey](https://algobaaz.com/symbols/عمارت%20دی) — NAV/premium and trading summary around 1405/09/11.
+
+## Interpretation notes
+
+- The most recent observed date is not identical for every holding. Do not combine these heterogeneous snapshots into a claimed portfolio return.
+- Individual-fund maximum drawdown is not the portfolio's maximum drawdown. It depends on aligned daily returns, covariance, rebalance policy and cost assumptions.
+- FOF holdings can change monthly. Any look-through exposure calculation must be dated and should use the same reporting month for every FOF.
+
 ## Safety boundary
 
 `live_orders_enabled=false`. This benchmark is data and research only. It must not be used to authorize a real order or to silently change user holdings.
