@@ -97,7 +97,7 @@ def select_sample_isins(tickers: list[dict], limit: int = MAX_SAMPLE_SYMBOLS) ->
         isin = str(row.get("i") or row.get("isin") or "").strip().upper()
         if not ISIN_RE.fullmatch(isin):
             continue
-        if instrument_type and instrument_type not in {"commonstock", "stock", "سهام"}:
+        if instrument_type and instrument_type not in {"commonstock", "stock", "سهام", "1", "equity"}:
             continue
         if isin not in selected:
             selected.append(isin)
