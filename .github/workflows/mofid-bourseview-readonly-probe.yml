@@ -1,0 +1,79 @@
+name: Mofid Bourse View public-data diagnostic (read-only)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "mofid/bourseview_readonly_probe.py"
+      - "tests/test_bourseview_readonly_probe.py"
+      - ".github/workflows/mofid-bourseview-readonly-probe.yml"
+  push:
+    branches: [main]
+    paths:
+      - "mofid/bourseview_readonly_probe.py"
+      - "tests/test_bourseview_readonly_probe.py"
+      - ".github/workflows/mofid-bourseview-readonly-probe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofid-bourseview-readonly-probe
+  cancel-in-progress: false
+
+jobs:
+  diagnostic:
+    if: github.repository == 'Mehran0960/mofid-ai-trader'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout trusted repository code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Run isolated probe unit tests
+        run: python -m unittest discover -s tests -p 'test_bourseview_readonly_probe.py' -v
+
+      - name: Probe public Bourse View endpoints without credentials
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p reports
+          python -m mofid.bourseview_readonly_probe > reports/bourseview-readonly-probe.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("reports/bourseview-readonly-probe.json").read_text(encoding="utf-8"))
+          print(json.dumps({
+              "status": report.get("status"),
+              "endpoint_status": report.get("endpoint_status"),
+              "ticker_count": report.get("ticker_count"),
+              "sample_symbol_count": report.get("sample_symbol_count"),
+              "latest_quote_row_count": report.get("latest_quote_row_count"),
+              "detailed_quote_row_count": report.get("detailed_quote_row_count"),
+              "timestamp_fields": report.get("timestamp_fields"),
+              "freshness_verified": report.get("freshness_verified"),
+              "live_orders_enabled": report.get("live_orders_enabled"),
+              "order_authorized": report.get("order_authorized"),
+          }, ensure_ascii=False))
+          assert report.get("live_orders_enabled") is False
+          assert report.get("order_authorized") is False
+          assert report.get("account_data_read") is False
+          assert report.get("orders_submitted") is False
+          assert report.get("funds_moved") is False
+          PY
+
+      - name: Upload sanitized diagnostic report
+        if: always() && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mofid-bourseview-readonly-probe-${{ github.run_id }}
+          path: reports/bourseview-readonly-probe.json
+          if-no-files-found: warn
+          retention-days: 7
