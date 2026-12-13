@@ -84,6 +84,7 @@ jobs:
               print(json.dumps({
                   "probe": "TSETMC_PUBLIC_CDN",
                   "source_reachable": True,
+              "source_host": snapshot.get("source_host"),
                   "rows_received": len(rows),
                   "rows_marked_for_tehran_date": rows_for_today,
                   "observed_at_tehran": now.isoformat(timespec="seconds"),
