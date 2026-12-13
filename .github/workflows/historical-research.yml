@@ -23,9 +23,10 @@ on:
 permissions:
   contents: read
 
+# Queue overlapping runs rather than cancelling an in-progress research evaluation.
 concurrency:
   group: mofid-historical-research
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   historical-research:
