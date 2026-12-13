@@ -111,6 +111,49 @@ class FundPortfolioBacktestTests(unittest.TestCase):
                     nav_path, config_path, cost_bps=30, min_observations=252
                 )
 
+    def test_comparison_series_is_evaluated_on_same_daily_dates(self):
+        import json
+        from datetime import date, timedelta
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_path = root / "config.json"
+            nav_path = root / "nav.csv"
+            comparison_path = root / "comparison.csv"
+            config_path.write_text(json.dumps({
+                "original_portfolio": [
+                    {"symbol": "A", "weight_pct": 50},
+                    {"symbol": "B", "weight_pct": 50},
+                ],
+                "review_variant": {"holdings": [
+                    {"symbol": "A", "weight_pct": 50},
+                    {"symbol": "B", "weight_pct": 50},
+                ]},
+            }), encoding="utf-8")
+            start = date(2026, 1, 1)
+            nav_rows = ["date,symbol,adjusted_nav_per_unit"]
+            comparison_rows = ["date,symbol,adjusted_nav_per_unit"]
+            for index in range(252):
+                day = (start + timedelta(days=index)).isoformat()
+                nav_rows.extend([
+                    f"{day},A,{100 + index * 0.2}",
+                    f"{day},B,{100 + index * 0.1}",
+                ])
+                comparison_rows.append(f"{day},TSE_TOTAL_RETURN,{100 + index * 0.12}")
+            nav_path.write_text("\\n".join(nav_rows) + "\\n", encoding="utf-8")
+            comparison_path.write_text("\\n".join(comparison_rows) + "\\n", encoding="utf-8")
+            result = run_benchmark(
+                nav_path,
+                config_path,
+                cost_bps=30,
+                comparison_csv=comparison_path,
+                min_observations=252,
+                max_gap_days=1,
+            )
+            self.assertEqual(result["comparison_status"], "COMPLETED")
+            self.assertEqual(result["input"]["date_count"], 252)
+            self.assertIn("TSE_TOTAL_RETURN", result["comparators"])
+            self.assertEqual(result["comparators"]["TSE_TOTAL_RETURN"]["metrics"]["observations"], 252)
+
     def test_duplicate_symbol_rows_are_rejected_by_loader(self):
         from research.fund_portfolio_backtest import load_nav_csv
         with tempfile.TemporaryDirectory() as directory:
