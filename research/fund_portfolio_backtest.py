@@ -405,7 +405,7 @@ def main() -> int:
     args = parser.parse_args()
 
     result = run_benchmark(
-        args.price_series_csv,
+        args.prices_csv,
         args.config,
         initial_capital=args.initial_capital,
         cost_bps=args.cost_bps,
