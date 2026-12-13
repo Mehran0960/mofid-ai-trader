@@ -1,10 +1,12 @@
+import json
 import unittest
 from datetime import datetime
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock, patch
 
 from mofid.market_sessions import TEHRAN
 from mofid.live_market_ingest import (
     build_live_quotes,
+    fetch_instrument_identity,
     identity_from_instrument_info,
     identity_map_from_rows,
     market_class_is_open,
@@ -63,6 +65,34 @@ class LiveMarketIngestTests(unittest.TestCase):
         self.assertIsNone(identity_from_instrument_info(payload, "654321", market_row()))
         bad = {"instrumentInfo": {"insCode": "123456", "cIsin": "NOT-AN-ISIN"}}
         self.assertIsNone(identity_from_instrument_info(bad, "123456", market_row()))
+
+    @patch("mofid.live_market_ingest.urlopen")
+    def test_instrument_identity_falls_back_to_secondary_cdn(self, urlopen):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.__exit__.return_value = False
+        response.status = 200
+        response.read.return_value = json.dumps({
+            "instrumentInfo": {
+                "insCode": "123456",
+                "cIsin": "IRO1TEST0001",
+                "lVal18AFC": "فولاد",
+            }
+        }).encode("utf-8")
+        urlopen.side_effect = [TimeoutError("primary CDN timeout"), response]
+
+        result = fetch_instrument_identity("123456", market_row())
+
+        self.assertEqual(result["isin"], "IRO1TEST0001")
+        self.assertEqual(urlopen.call_count, 2)
+        self.assertIn(
+            "https://cdn.tsetmc.com/api/Instrument/GetInstrumentInfo/123456",
+            urlopen.call_args_list[0].args[0].full_url,
+        )
+        self.assertIn(
+            "https://cdn10.tsetmc.com/api/Instrument/GetInstrumentInfo/123456",
+            urlopen.call_args_list[1].args[0].full_url,
+        )
 
     def test_identity_cache_rejects_bad_codes_and_invalid_isins(self):
         identities = identity_map_from_rows([
