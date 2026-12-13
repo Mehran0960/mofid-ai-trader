@@ -137,9 +137,9 @@
     ]
   },
   "evaluation": {
-    "start_date": "COMMON_VERIFIED_NAV_HISTORY_START_REQUIRED",
-    "end_date": "LATEST_COMMON_VERIFIED_NAV_DATE_REQUIRED",
-    "input_series": "daily_adjusted_redemption_nav_per_unit",
+    "start_date": "COMMON_VERIFIED_ADJUSTED_PRICE_HISTORY_START_REQUIRED",
+    "end_date": "LATEST_COMMON_VERIFIED_ADJUSTED_PRICE_DATE_REQUIRED",
+    "input_series": "daily_adjusted_total_return_price_per_unit",
     "corporate_actions": "include_cash_distributions_and_unit_splits",
     "missing_data_policy": "do_not_fill_or_forward_fill_without_explicitly_labelled_sensitivity_run",
     "rebalancing_scenarios": [
@@ -175,10 +175,12 @@
       "date_policy": "common verified date range, same adjusted-price basis; no forward-fill",
       "source": "Fundai GET /companies/{symbol}/prices/?adjusted=true (adjusted daily close price)",
       "required_series": 12,
-      "note": "For listed funds this is an adjusted traded-price series, not the historical NAV series. It is the closer measure of executable investment performance; compare premiums/spreads and costs separately.",
+      "note": "For listed funds use adjusted traded close prices; for non-traded units use adjusted NAV. Keep source and price basis in the audit manifest. Do not mix without an explicit justification.",
       "api_key_env": "FUNDAI_API_KEY",
       "api_cost_guard": "The workflow is manual-only. At 2 credits per 10 adjusted trading days, 252 rows per fund for 12 funds is about 624 credits (300 rows is about 720 credits). 100 starter credits are insufficient for a full-year 12-fund dataset. Paid-credit use requires a separate manual workflow confirmation."
-    }
+    },
+    "maximum_drawdown_target_pct": 20,
+    "maximum_drawdown_rule": "Any portfolio variant with maximum drawdown below -20% fails the user's risk constraint, regardless of gross or net return."
   },
   "guardrails": {
     "live_orders_enabled": false,
