@@ -163,7 +163,22 @@
       "TSE_equal_weight_index",
       "fixed_income_fund_composite",
       "gold_fund_composite"
-    ]
+    ],
+    "required_next_dataset": {
+      "filename": "data/benchmarks/iran_fund_adjusted_prices_daily.csv",
+      "columns": [
+        "date",
+        "symbol",
+        "adjusted_total_return_per_unit"
+      ],
+      "min_common_observations": 252,
+      "date_policy": "common verified date range, same adjusted-price basis; no forward-fill",
+      "source": "Fundai GET /companies/{symbol}/prices/?adjusted=true (adjusted daily close price)",
+      "required_series": 12,
+      "note": "For listed funds this is an adjusted traded-price series, not the historical NAV series. It is the closer measure of executable investment performance; compare premiums/spreads and costs separately.",
+      "api_key_env": "FUNDAI_API_KEY",
+      "api_cost_guard": "The workflow is manual-only. At 2 credits per 10 adjusted trading days, 252 rows per fund for 12 funds is about 624 credits (300 rows is about 720 credits). 100 starter credits are insufficient for a full-year 12-fund dataset. Paid-credit use requires a separate manual workflow confirmation."
+    }
   },
   "guardrails": {
     "live_orders_enabled": false,
