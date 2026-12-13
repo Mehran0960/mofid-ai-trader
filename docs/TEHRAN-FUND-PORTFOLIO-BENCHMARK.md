@@ -17,7 +17,7 @@ The machine-readable weights are in `config/benchmarks/tehran-fund-portfolio-202
 ## Why compare both
 
 1. The FOF positions (Khosheh, Tameshk and Sanam) hold other funds, so the 12 line items are not 12 independent risk exposures.
-2. Available portfolio disclosures show underlying equity, gold and leveraged-fund exposure inside the FOF layer. A full look-through by date is still incomplete.
+2. Available portfolio disclosures show that the FOF layer owns other equity, gold, commodity and fund units. Its look-through changes by reporting month and is not fully reconstructed for one common date.
 3. At least some direct holdings have individually experienced one-year drawdowns above 20%; those individual drawdowns are not the drawdown of the blended portfolio.
 4. A risk-control variant is therefore worth testing, but it must be compared on the same aligned daily NAV series and costs.
 
@@ -27,7 +27,7 @@ The machine-readable weights are in `config/benchmarks/tehran-fund-portfolio-202
 - As of reports around 1405/09/16–1405/09/22, the source pages report meaningful differences across funds: equity, gold, fixed-income, silver, energy/commodity, agriculture and real-estate exposure.
 - Reported individual one-year maximum drawdowns include approximately -25.51% for Ayar, -38.56% for Firoozeh and -41.64% for Noghraan in the cited provider's NAV series. These must not be added or averaged to infer portfolio maximum drawdown.
 - For Pasargad, a 1405/09/20 holdings snapshot showed approximately 44.82% bonds and 42.74% cash/bank deposits, with a small equity/commodity allocation; it is not pure cash.
-- The latest Mofid read-only ingestion attempt on 2026-12-13 returned 3,126 TSETMC market-watch rows but zero rows marked for the current Tehran trading date. The ingest result was `NO_FRESH_MAPPED_QUOTES`, with zero eligible quotes and zero persistent history rows. The official TSE gateway probes from the GitHub runner returned network errors. Therefore a valid portfolio-vs-bot backtest is currently blocked by data quality.
+- An earlier Mofid read-only attempt on 2026-12-13 returned about 3,126 TSETMC market-watch rows but zero rows marked for the current Tehran trading date. A later retry is recorded in the Latest Mofid data gate section below. The official TSE gateway probes from the GitHub runner returned network errors. Therefore a valid portfolio-vs-bot backtest is currently blocked by data quality.
 
 ## Required acceptance gate before ranking the portfolio against Mofid
 
