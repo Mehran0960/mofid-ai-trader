@@ -18,8 +18,8 @@ The machine-readable weights are in `config/benchmarks/tehran-fund-portfolio-202
 
 1. The FOF positions (Khosheh, Tameshk and Sanam) hold other funds, so the 12 line items are not 12 independent risk exposures.
 2. Available portfolio disclosures show that the FOF layer owns other equity, gold, commodity and fund units. Its look-through changes by reporting month and is not fully reconstructed for one common date.
-3. At least some direct holdings have individually experienced one-year drawdowns above 20%; those individual drawdowns are not the drawdown of the blended portfolio.
-4. A risk-control variant is therefore worth testing, but it must be compared on the same aligned daily NAV series and costs.
+3. At least some direct holdings have individually experienced one-year drawdowns above 20%; those individual drawdowns are not the drawdown of the blended portfolio. The user's risk-control target is a maximum portfolio drawdown of 20%; this is a hard evaluation threshold, not a guarantee or a promise that this portfolio can satisfy it.
+4. A risk-control variant is therefore worth testing, but it must be compared on the same aligned daily adjusted total-return price series and costs.
 
 ## Research findings and data limitations
 
@@ -31,7 +31,7 @@ The machine-readable weights are in `config/benchmarks/tehran-fund-portfolio-202
 
 ## Required acceptance gate before ranking the portfolio against Mofid
 
-- Daily adjusted total-return price series for all holdings (for listed ETFs, use adjusted traded closing prices; for non-traded units, use adjusted NAV), with corporate actions and distributions accounted for.
+- Daily adjusted total-return price series for all holdings (listed ETFs: adjusted traded close; non-traded units: adjusted NAV), with corporate actions and distributions accounted for.
 - A common date range; no silent interpolation of missing fund observations.
 - Two transparent simulations: buy-and-hold and periodic (quarterly) rebalancing.
 - Costs: brokerage, exchange fees, spread, premium/discount to NAV, turnover and market impact.
@@ -83,17 +83,19 @@ The rolling-return windows were captured on different dates (roughly 1405/09/18 
 
 ## Backtest implementation and run instructions
 
+The portfolio acceptance target is **maximum drawdown no worse than -20%**. Any variant exceeding that threshold is marked as failing the user's risk constraint even if its raw return is higher. Do not select or promote a variant solely for return if it breaches this limit.
+
 The read-only engine is `research/fund_portfolio_backtest.py`; its tests are in `tests/test_fund_portfolio_backtest.py`.
 
 Required portfolio adjusted-price file:
 `data/benchmarks/iran_fund_adjusted_prices_daily.csv`
 
 Required columns:
-`date,symbol,adjusted_total_return_per_unit` (adjusted traded close price for listed funds; NAV/total-return price for non-traded funds).
+`date,symbol,adjusted_total_return_per_unit` (adjusted traded close for listed funds; adjusted NAV/total-return price for non-traded funds). Each series must retain a recorded source and valuation basis.
 
 Requirements:
 - At least 252 common daily observations across every positive-weight fund.
-- Adjusted total-return NAV per unit: distributions and unit splits already reflected.
+- Adjusted total-return price per unit: distributions and unit splits already reflected; listed ETF prices and non-traded NAV must not be mixed without a clearly declared and justified basis.
 - All required funds must share the same verified date grid; no forward-fill or synthetic values.
 - No common-date gap greater than the configured maximum (default 5 calendar days).
 - Both original and risk-control allocations are tested with buy-and-hold and quarterly rebalancing.
