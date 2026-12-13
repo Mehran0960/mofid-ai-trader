@@ -13,6 +13,7 @@ import sys
 import time
 from datetime import datetime
 from typing import Callable, Mapping
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
@@ -165,11 +166,28 @@ def identity_from_instrument_info(
 
 
 def _fetch_json(url: str, timeout: float = 8.0) -> object:
-    request = Request(url, headers=HEADERS, method="GET")
-    with urlopen(request, timeout=timeout) as response:
-        if response.status != 200:
-            raise RuntimeError("TSETMC_HTTP_" + str(response.status))
-        return json.loads(response.read(2_000_000).decode("utf-8-sig"))
+    candidates = [url]
+    primary_prefix = API_BASE + "/"
+    if url.startswith(primary_prefix):
+        candidates.append(
+            "https://cdn10.tsetmc.com/api/" + url[len(primary_prefix):]
+        )
+
+    for candidate in candidates:
+        try:
+            request = Request(candidate, headers=HEADERS, method="GET")
+            with urlopen(request, timeout=timeout) as response:
+                if response.status != 200:
+                    raise RuntimeError("TSETMC_HTTP_" + str(response.status))
+                return json.loads(response.read(2_000_000).decode("utf-8-sig"))
+        except (
+            HTTPError, URLError, TimeoutError, OSError,
+            UnicodeDecodeError, json.JSONDecodeError, RuntimeError,
+        ):
+            continue
+
+    # Keep upstream response details out of public workflow logs.
+    raise RuntimeError("TSETMC_IDENTITY_SOURCES_UNAVAILABLE")
 
 
 def fetch_instrument_identity(
