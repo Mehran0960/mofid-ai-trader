@@ -312,6 +312,9 @@ def run_benchmark(
             f"{min_observations} required before producing a benchmark result"
         )
 
+    maximum_drawdown_target_pct = float(config.get("evaluation", {}).get("maximum_drawdown_target_pct", 20.0))
+    if not math.isfinite(maximum_drawdown_target_pct) or maximum_drawdown_target_pct <= 0 or maximum_drawdown_target_pct >= 100:
+        raise DataError("maximum_drawdown_target_pct must be between 0 and 100")
     results: dict[str, Any] = {}
     for variant, weights in weights_by_variant.items():
         results[variant] = {
@@ -332,6 +335,14 @@ def run_benchmark(
                 rebalancing="quarterly_rebalance",
             ),
         }
+        for scenario_name, scenario in results[variant].items():
+            measured_drawdown = scenario["metrics"]["maximum_drawdown_pct"]
+            scenario["risk_constraint"] = {
+                "maximum_drawdown_target_pct": maximum_drawdown_target_pct,
+                "measured_maximum_drawdown_pct": measured_drawdown,
+                "passes": measured_drawdown >= -maximum_drawdown_target_pct,
+                "interpretation": "PASS" if measured_drawdown >= -maximum_drawdown_target_pct else "FAIL_MAX_DRAWDOWN_LIMIT",
+            }
     comparison_results: dict[str, Any] = {}
     for symbol in sorted(comparison_symbols):
         comparison_results[symbol] = {
@@ -349,7 +360,7 @@ def run_benchmark(
 
     return {
         "schema_version": 1,
-        "status": "HISTORICAL_BACKTEST_FROM_COMMON_DAILY_ADJUSTED_NAV",
+        "status": "HISTORICAL_BACKTEST_FROM_COMMON_DAILY_ADJUSTED_PRICE_SERIES",
         "execution_authorized": False,
         "live_orders_enabled": False,
         "input": {
@@ -369,6 +380,7 @@ def run_benchmark(
         },
         "assumptions": {
             "initial_capital": initial_capital,
+            "maximum_drawdown_target_pct": maximum_drawdown_target_pct,
             "cost_bps_per_traded_notional": cost_bps,
             "annual_risk_free_rate": annual_risk_free_rate,
             "annualization_trading_days": 252,
