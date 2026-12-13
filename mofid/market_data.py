@@ -16,6 +16,10 @@ from urllib.request import Request, urlopen
 
 
 MARKET_WATCH_URL = "https://cdn.tsetmc.com/api/ClosingPrice/GetMarketWatch"
+MARKET_WATCH_URLS = (
+    MARKET_WATCH_URL,
+    "https://cdn10.tsetmc.com/api/ClosingPrice/GetMarketWatch",
+)
 CLIENT_TYPE_ALL_URL = "https://cdn.tsetmc.com/api/ClientType/GetClientTypeAll"
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -55,75 +59,107 @@ def fetch_market_watch(
         ("hEven", "0"),
         ("RefID", "0"),
     ]
-    url = f"{MARKET_WATCH_URL}?{urlencode(params)}"
-    request = Request(
-        url,
-        headers={
-            "User-Agent": USER_AGENT,
-            "Accept": "application/json,text/plain,*/*",
-            "Referer": "https://www.tsetmc.com/",
-            "Origin": "https://www.tsetmc.com",
-        },
-        method="GET",
-    )
+    body_rows = None
+    source_host = None
+    last_error: MarketDataUnavailable | None = None
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "application/json,text/plain,*/*",
+        "Referer": "https://www.tsetmc.com/",
+        "Origin": "https://www.tsetmc.com",
+    }
 
-    body = b""
-    status = 0
-    for attempt in range(retries + 1):
-        try:
-            with urlopen(request, timeout=timeout) as response:
-                status = getattr(response, "status", 200)
-                body = response.read(12_000_000)
-            break
-        except HTTPError as exc:
-            # Retry only temporary upstream throttling/server errors.
-            if exc.code not in (429, 500, 502, 503, 504) or attempt >= retries:
-                raise MarketDataUnavailable(
-                    f"market-data HTTP status {exc.code}"
-                ) from None
-            retry_after = None
+    # The secondary TSETMC CDN is an established mirror also used by the
+    # deployed read-only Cloudflare monitor. Retry transient failures on the
+    # primary first, then fail over without relaxing any quote-quality checks.
+    for source_url in MARKET_WATCH_URLS:
+        url = f"{source_url}?{urlencode(params)}"
+        request = Request(url, headers=headers, method="GET")
+        for attempt in range(retries + 1):
             try:
-                retry_after = float(exc.headers.get("Retry-After"))
-            except (TypeError, ValueError, AttributeError):
-                pass
-            delay = min(5.0, max(0.0, retry_after)) if retry_after is not None else retry_delay_seconds * (attempt + 1)
-            if delay:
-                time.sleep(min(5.0, delay))
-        except (URLError, TimeoutError, OSError) as exc:
-            if attempt >= retries:
-                raise MarketDataUnavailable(
+                with urlopen(request, timeout=timeout) as response:
+                    status = getattr(response, "status", 200)
+                    if status != 200:
+                        last_error = MarketDataUnavailable(
+                            f"market-data HTTP status {status}"
+                        )
+                        break
+                    body = response.read(12_000_000)
+                try:
+                    payload = json.loads(body.decode("utf-8-sig"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    last_error = MarketDataUnavailable(
+                        "market-data source returned non-JSON content"
+                    )
+                    break
+
+                candidate_rows = (
+                    payload.get("marketwatch")
+                    if isinstance(payload, dict)
+                    else payload
+                )
+                if not isinstance(candidate_rows, list) or not candidate_rows:
+                    last_error = MarketDataUnavailable(
+                        "market-watch response contained no rows"
+                    )
+                    break
+                if not all(isinstance(row, dict) for row in candidate_rows):
+                    last_error = MarketDataUnavailable(
+                        "market-watch response had an unexpected row format"
+                    )
+                    break
+
+                body_rows = candidate_rows
+                source_host = source_url.split("/", 3)[2]
+                break
+            except HTTPError as exc:
+                # Retry only temporary upstream throttling/server errors.
+                if exc.code in (429, 500, 502, 503, 504) and attempt < retries:
+                    retry_after = None
+                    try:
+                        retry_after = float(exc.headers.get("Retry-After"))
+                    except (TypeError, ValueError, AttributeError):
+                        pass
+                    delay = (
+                        min(5.0, max(0.0, retry_after))
+                        if retry_after is not None
+                        else retry_delay_seconds * (attempt + 1)
+                    )
+                    if delay:
+                        time.sleep(min(5.0, delay))
+                    continue
+                last_error = MarketDataUnavailable(
+                    f"market-data HTTP status {exc.code}"
+                )
+                break
+            except (URLError, TimeoutError, OSError) as exc:
+                if attempt < retries:
+                    delay = min(5.0, retry_delay_seconds * (attempt + 1))
+                    if delay:
+                        time.sleep(delay)
+                    continue
+                last_error = MarketDataUnavailable(
                     f"market-data request failed ({type(exc).__name__})"
-                ) from None
-            delay = min(5.0, retry_delay_seconds * (attempt + 1))
-            if delay:
-                time.sleep(delay)
+                )
+                break
 
-    if status != 200:
-        raise MarketDataUnavailable(f"market-data HTTP status {status}")
-    try:
-        payload = json.loads(body.decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        raise MarketDataUnavailable("market-data source returned non-JSON content") from None
+        if body_rows is not None:
+            break
 
-    if isinstance(payload, dict):
-        rows = payload.get("marketwatch")
-    else:
-        rows = payload
-
-    if not isinstance(rows, list) or not rows:
-        raise MarketDataUnavailable("market-watch response contained no rows")
-    if not all(isinstance(row, dict) for row in rows):
-        raise MarketDataUnavailable("market-watch response had an unexpected row format")
+    if body_rows is None:
+        raise last_error or MarketDataUnavailable(
+            "all TSETMC market-watch sources were unavailable"
+        )
 
     # Return metadata only. The caller must explicitly decide whether to retain
     # selected, non-sensitive quote fields in memory for analysis.
     return {
         "source": "TSETMC public market-watch endpoint",
+        "source_host": source_host,
         "fetched_at_utc": datetime.now(timezone.utc).isoformat(),
-        "row_count": len(rows),
-        "rows": rows,
+        "row_count": len(body_rows),
+        "rows": body_rows,
     }
-
 
 
 def fetch_client_type_all(timeout: float = 20.0) -> dict:
