@@ -31,7 +31,7 @@ The machine-readable weights are in `config/benchmarks/tehran-fund-portfolio-202
 
 ## Required acceptance gate before ranking the portfolio against Mofid
 
-- Daily adjusted total-return price series for all holdings, with corporate actions and distributions accounted for.
+- Daily adjusted total-return price series for all holdings (for listed ETFs, use adjusted traded closing prices; for non-traded units, use adjusted NAV), with corporate actions and distributions accounted for.
 - A common date range; no silent interpolation of missing fund observations.
 - Two transparent simulations: buy-and-hold and periodic (quarterly) rebalancing.
 - Costs: brokerage, exchange fees, spread, premium/discount to NAV, turnover and market impact.
@@ -85,11 +85,11 @@ The rolling-return windows were captured on different dates (roughly 1405/09/18 
 
 The read-only engine is `research/fund_portfolio_backtest.py`; its tests are in `tests/test_fund_portfolio_backtest.py`.
 
-Required portfolio NAV file:
+Required portfolio adjusted-price file:
 `data/benchmarks/iran_fund_adjusted_prices_daily.csv`
 
 Required columns:
-`date,symbol,adjusted_total_return_per_unit`
+`date,symbol,adjusted_total_return_per_unit` (adjusted traded close price for listed funds; NAV/total-return price for non-traded funds).
 
 Requirements:
 - At least 252 common daily observations across every positive-weight fund.
@@ -99,11 +99,11 @@ Requirements:
 - Both original and risk-control allocations are tested with buy-and-hold and quarterly rebalancing.
 - Costs are charged on portfolio entry and traded notional during rebalancing.
 
-Example command after a valid NAV file exists:
+Example command after a valid adjusted-price file exists:
 
 ```bash
 python research/fund_portfolio_backtest.py \
-  --nav-csv data/benchmarks/iran_fund_adjusted_prices_daily.csv \
+  --prices-csv data/benchmarks/iran_fund_adjusted_prices_daily.csv \
   --output reports/tehran-fund-portfolio-backtest.json \
   --cost-bps 30 \
   --max-gap-days 5 \
