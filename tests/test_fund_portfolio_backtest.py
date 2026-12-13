@@ -5,6 +5,7 @@ from pathlib import Path
 from research.fund_portfolio_backtest import (
     DataError,
     align_nav,
+    run_benchmark,
     run_portfolio,
     validate_weights,
 )
@@ -79,6 +80,35 @@ class FundPortfolioBacktestTests(unittest.TestCase):
         with_cost = run_portfolio(panel, self.weights, cost_bps=50)
         self.assertGreater(free["metrics"]["total_return_pct"], with_cost["metrics"]["total_return_pct"])
         self.assertGreater(with_cost["metrics"]["total_cost_pct_initial"], 0)
+
+    def test_benchmark_refuses_short_daily_history(self):
+        import json
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_path = root / "config.json"
+            nav_path = root / "nav.csv"
+            config_path.write_text(json.dumps({
+                "original_portfolio": [
+                    {"symbol": "A", "weight_pct": 50},
+                    {"symbol": "B", "weight_pct": 50},
+                ],
+                "review_variant": {"holdings": [
+                    {"symbol": "A", "weight_pct": 50},
+                    {"symbol": "B", "weight_pct": 50},
+                ]},
+            }), encoding="utf-8")
+            nav_path.write_text(
+                "date,symbol,adjusted_nav_per_unit\\n"
+                "2026-01-01,A,100\\n"
+                "2026-01-01,B,100\\n"
+                "2026-01-02,A,101\\n"
+                "2026-01-02,B,99\\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(DataError, "at least 252 required"):
+                run_benchmark(
+                    nav_path, config_path, cost_bps=30, min_observations=252
+                )
 
     def test_duplicate_symbol_rows_are_rejected_by_loader(self):
         from research.fund_portfolio_backtest import load_nav_csv
