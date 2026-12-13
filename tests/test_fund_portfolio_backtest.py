@@ -139,8 +139,8 @@ class FundPortfolioBacktestTests(unittest.TestCase):
                     f"{day},B,{100 + index * 0.1}",
                 ])
                 comparison_rows.append(f"{day},TSE_TOTAL_RETURN,{100 + index * 0.12}")
-            nav_path.write_text("\\n".join(nav_rows) + "\\n", encoding="utf-8")
-            comparison_path.write_text("\\n".join(comparison_rows) + "\\n", encoding="utf-8")
+            nav_path.write_text("\n".join(nav_rows) + "\n", encoding="utf-8")
+            comparison_path.write_text("\n".join(comparison_rows) + "\n", encoding="utf-8")
             result = run_benchmark(
                 nav_path,
                 config_path,
