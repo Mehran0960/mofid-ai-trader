@@ -1,0 +1,174 @@
+{
+  "schema_version": 1,
+  "benchmark_id": "tehran-fund-portfolio-2026-12-13",
+  "created_at": "2026-12-13",
+  "purpose": "SHADOW_BENCHMARK_ONLY",
+  "execution_enabled": false,
+  "source": {
+    "type": "user_supplied_image",
+    "note": "Original 12-holding target weights are transcribed from the user's screenshot; category labels are descriptive, not official classifications."
+  },
+  "original_portfolio": [
+    {
+      "symbol": "پاسارگاد",
+      "weight_pct": 15,
+      "category": "fixed_income"
+    },
+    {
+      "symbol": "عیار",
+      "weight_pct": 15,
+      "category": "gold"
+    },
+    {
+      "symbol": "خوشه",
+      "weight_pct": 10,
+      "category": "fund_of_funds"
+    },
+    {
+      "symbol": "اطلس",
+      "weight_pct": 10,
+      "category": "active_equity"
+    },
+    {
+      "symbol": "آگاس",
+      "weight_pct": 10,
+      "category": "active_equity"
+    },
+    {
+      "symbol": "تمشک",
+      "weight_pct": 10,
+      "category": "fund_of_funds"
+    },
+    {
+      "symbol": "صنم",
+      "weight_pct": 5,
+      "category": "aggressive_fund_of_funds"
+    },
+    {
+      "symbol": "فیروزه",
+      "weight_pct": 5,
+      "category": "index_equity"
+    },
+    {
+      "symbol": "نقران",
+      "weight_pct": 5,
+      "category": "silver"
+    },
+    {
+      "symbol": "سینرژی",
+      "weight_pct": 5,
+      "category": "energy_commodities"
+    },
+    {
+      "symbol": "نهال",
+      "weight_pct": 5,
+      "category": "agricultural_commodities"
+    },
+    {
+      "symbol": "عمارت دی",
+      "weight_pct": 5,
+      "category": "real_estate"
+    }
+  ],
+  "review_variant": {
+    "status": "RESEARCH_CANDIDATE_NOT_APPROVED_FOR_PURCHASE",
+    "rationale": "Remove the more concentrated aggressive fund-of-funds sleeve (Sanam) and move that 5 percentage points to the fixed-income sleeve. This is a risk-control comparison variant, not a proven optimal portfolio.",
+    "holdings": [
+      {
+        "symbol": "پاسارگاد",
+        "weight_pct": 20,
+        "category": "fixed_income"
+      },
+      {
+        "symbol": "عیار",
+        "weight_pct": 15,
+        "category": "gold"
+      },
+      {
+        "symbol": "خوشه",
+        "weight_pct": 10,
+        "category": "fund_of_funds"
+      },
+      {
+        "symbol": "اطلس",
+        "weight_pct": 10,
+        "category": "active_equity"
+      },
+      {
+        "symbol": "آگاس",
+        "weight_pct": 10,
+        "category": "active_equity"
+      },
+      {
+        "symbol": "تمشک",
+        "weight_pct": 10,
+        "category": "fund_of_funds"
+      },
+      {
+        "symbol": "صنم",
+        "weight_pct": 0,
+        "category": "aggressive_fund_of_funds"
+      },
+      {
+        "symbol": "فیروزه",
+        "weight_pct": 5,
+        "category": "index_equity"
+      },
+      {
+        "symbol": "نقران",
+        "weight_pct": 5,
+        "category": "silver"
+      },
+      {
+        "symbol": "سینرژی",
+        "weight_pct": 5,
+        "category": "energy_commodities"
+      },
+      {
+        "symbol": "نهال",
+        "weight_pct": 5,
+        "category": "agricultural_commodities"
+      },
+      {
+        "symbol": "عمارت دی",
+        "weight_pct": 5,
+        "category": "real_estate"
+      }
+    ]
+  },
+  "evaluation": {
+    "start_date": "COMMON_VERIFIED_NAV_HISTORY_START_REQUIRED",
+    "end_date": "LATEST_COMMON_VERIFIED_NAV_DATE_REQUIRED",
+    "input_series": "daily_adjusted_redemption_nav_per_unit",
+    "corporate_actions": "include_cash_distributions_and_unit_splits",
+    "missing_data_policy": "do_not_fill_or_forward_fill_without_explicitly_labelled_sensitivity_run",
+    "rebalancing_scenarios": [
+      "buy_and_hold",
+      "quarterly_rebalance"
+    ],
+    "cost_model_required": true,
+    "required_metrics": [
+      "cumulative_return_net_of_costs",
+      "annualized_return",
+      "maximum_drawdown",
+      "annualized_volatility",
+      "sharpe_ratio",
+      "sortino_ratio",
+      "turnover",
+      "estimated_spread_and_execution_cost",
+      "liquidity_capacity"
+    ],
+    "benchmarks": [
+      "TSE_all_share_index",
+      "TSE_equal_weight_index",
+      "fixed_income_fund_composite",
+      "gold_fund_composite"
+    ]
+  },
+  "guardrails": {
+    "live_orders_enabled": false,
+    "broker_account_access_required": false,
+    "no_orders_or_fund_transfers": true,
+    "no_leverage_added_by_benchmark": true
+  }
+}
