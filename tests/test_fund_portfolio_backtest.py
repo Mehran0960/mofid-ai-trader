@@ -1,5 +1,4 @@
 import tempfile
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -99,7 +98,7 @@ class FundPortfolioBacktestTests(unittest.TestCase):
                 ]},
             }), encoding="utf-8")
             nav_path.write_text(
-                "date,symbol,adjusted_nav_per_unit\n"
+                "date,symbol,adjusted_total_return_per_unit\n"
                 "2026-01-01,A,100\n"
                 "2026-01-01,B,100\n"
                 "2026-01-02,A,101\n"
@@ -130,8 +129,8 @@ class FundPortfolioBacktestTests(unittest.TestCase):
                 ]},
             }), encoding="utf-8")
             start = date(2026, 1, 1)
-            nav_rows = ["date,symbol,adjusted_nav_per_unit"]
-            comparison_rows = ["date,symbol,adjusted_nav_per_unit"]
+            nav_rows = ["date,symbol,adjusted_total_return_per_unit"]
+            comparison_rows = ["date,symbol,adjusted_total_return_per_unit"]
             for index in range(252):
                 day = (start + timedelta(days=index)).isoformat()
                 nav_rows.extend([
@@ -159,7 +158,7 @@ class FundPortfolioBacktestTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "nav.csv"
             path.write_text(
-                "date,symbol,adjusted_nav_per_unit\n"
+                "date,symbol,adjusted_total_return_per_unit\n"
                 "2026-01-01,A,100\n"
                 "2026-01-01,A,101\n"
                 "2026-01-01,B,100\n",
