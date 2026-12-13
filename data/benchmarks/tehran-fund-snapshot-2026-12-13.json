@@ -1,0 +1,274 @@
+{
+  "schema_version": 1,
+  "benchmark_id": "tehran-fund-portfolio-2026-12-13",
+  "captured_at_utc": "2026-12-13T05:42:00Z",
+  "status": "INDIVIDUAL_FUND_SNAPSHOT_ONLY_NOT_A_PORTFOLIO_BACKTEST",
+  "currency": "IRR_NAV_OR_TRADING_VALUE_AS_PUBLISHED",
+  "periods": [
+    "1m",
+    "3m",
+    "6m",
+    "1y"
+  ],
+  "methodology_notes": [
+    "Fundbase headline return figures are copied as published for each fund. The as-of dates differ between funds.",
+    "Emarat Dey's 1-month return is sourced from Fundai, uses adjusted market price return and is not the same measure as the Fundbase NAV figures.",
+    "No daily adjusted NAV series for all 12 funds has yet been obtained for a common date range.",
+    "Weighted combinations below are arithmetic diagnostics only, not realized portfolio returns, because dates and, for Emarat Dey, data basis are not aligned.",
+    "Do not use these numbers to authorize a purchase or to claim superiority over Mofid.",
+    "The backtest input is adjusted traded closing price for listed funds (not historical NAV); this better represents executable ETF price returns. Spread, premium/discount and fees are treated separately."
+  ],
+  "funds": [
+    {
+      "symbol": "پاسارگاد",
+      "weight_pct": 15,
+      "category": "fixed_income",
+      "as_of": "1405-09-18",
+      "provider": "Fundbase",
+      "returns_pct": {
+        "1m": 3.07,
+        "3m": 8.91,
+        "6m": 18.42,
+        "1y": 39.19
+      },
+      "source_url": "https://app.fundbase.ir/funds/پاسارگاد"
+    },
+    {
+      "symbol": "عیار",
+      "weight_pct": 15,
+      "category": "gold",
+      "as_of": "1405-09-22",
+      "provider": "Fundbase",
+      "returns_pct": {
+        "1m": 1.55,
+        "3m": 3.54,
+        "6m": 37.13,
+        "1y": 96.59
+      },
+      "source_url": "https://app.fundbase.ir/funds/عیار"
+    },
+    {
+      "symbol": "خوشه",
+      "weight_pct": 10,
+      "category": "fund_of_funds",
+      "as_of": "1405-09-18",
+      "provider": "Fundbase",
+      "returns_pct": {
+        "1m": 10.07,
+        "3m": 17.39,
+        "6m": 50.9,
+        "1y": 92.38
+      },
+      "source_url": "https://app.fundbase.ir/funds/خوشه"
+    },
+    {
+      "symbol": "اطلس",
+      "weight_pct": 10,
+      "category": "active_equity",
+      "as_of": "1405-09-18",
+      "provider": "Fundbase",
+      "returns_pct": {
+        "1m": 25.27,
+        "3m": 44.55,
+        "6m": 121.28,
+        "1y": 193.78
+      },
+      "source_url": "https://app.fundbase.ir/funds/اطلس"
+    },
+    {
+      "symbol": "آگاس",
+      "weight_pct": 10,
+      "category": "active_equity",
+      "as_of": "1405-09-18",
+      "provider": "Fundbase",
+      "returns_pct": {
+        "1m": 22.74,
+        "3m": 40.69,
+        "6m": 124.74,
+        "1y": 190.83
+      },
+      "source_url": "https://app.fundbase.ir/funds/آگاس"
+    },
+    {
+      "symbol": "تمشک",
+      "weight_pct": 10,
+      "category": "fund_of_funds",
+      "as_of": "1405-09-18",
+      "provider": "Fundbase",
+      "returns_pct": {
+        "1m": 5.22,
+        "3m": 12.08,
+        "6m": 34.96,
+        "1y": 72.5
+      },
+      "source_url": "https://app.fundbase.ir/funds/تمشک"
+    },
+    {
+      "symbol": "صنم",
+      "weight_pct": 5,
+      "category": "aggressive_fund_of_funds",
+      "as_of": "1405-09-22",
+      "provider": "Fundbase",
+      "returns_pct": {
+        "1m": 35.18,
+        "3m": 77.45,
+        "6m": 167.38,
+        "1y": 234.2
+      },
+      "source_url": "https://app.fundbase.ir/funds/صنم"
+    },
+    {
+      "symbol": "فیروزه",
+      "weight_pct": 5,
+      "category": "index_equity",
+      "as_of": "1405-09-18",
+      "provider": "Fundbase",
+      "returns_pct": {
+        "1m": 17.46,
+        "3m": 40.51,
+        "6m": 129.45,
+        "1y": 193.36
+      },
+      "source_url": "https://app.fundbase.ir/funds/فیروزه"
+    },
+    {
+      "symbol": "نقران",
+      "weight_pct": 5,
+      "category": "silver",
+      "as_of": "1405-09-18",
+      "provider": "Fundbase",
+      "returns_pct": {
+        "1m": -7.48,
+        "3m": -19.01,
+        "6m": -13.01,
+        "1y": null
+      },
+      "source_url": "https://app.fundbase.ir/funds/نقران"
+    },
+    {
+      "symbol": "سینرژی",
+      "weight_pct": 5,
+      "category": "energy_commodity",
+      "as_of": "1405-09-18",
+      "provider": "Fundbase",
+      "returns_pct": {
+        "1m": 3.92,
+        "3m": 28.51,
+        "6m": 70.15,
+        "1y": 301.88
+      },
+      "source_url": "https://app.fundbase.ir/funds/سینرژی"
+    },
+    {
+      "symbol": "نهال",
+      "weight_pct": 5,
+      "category": "agricultural_and_metals_commodity",
+      "as_of": "1405-09-18",
+      "provider": "Fundbase",
+      "returns_pct": {
+        "1m": -1.89,
+        "3m": -10.28,
+        "6m": 13.34,
+        "1y": 62.68
+      },
+      "source_url": "https://app.fundbase.ir/funds/نهال"
+    },
+    {
+      "symbol": "عمارت دی",
+      "weight_pct": 5,
+      "category": "real_estate",
+      "as_of": "1405-09-21",
+      "provider": "Fundai",
+      "returns_pct": {
+        "1m": 3.1,
+        "3m": null,
+        "6m": null,
+        "1y": null
+      },
+      "return_basis": "adjusted_traded_price_not_NAV",
+      "source_url": "https://fundai.ir/company/emarat-dey"
+    }
+  ],
+  "lookthrough_findings": [
+    {
+      "fund": "خوشه",
+      "report_date": "1405-08",
+      "finding": "FOF assets include units of Di Saham, Sahnal, Hamian, Atash and Jam Tala; manager may change weights.",
+      "source_url": "https://app.fundbase.ir/funds/خوشه"
+    },
+    {
+      "fund": "تمشک",
+      "report_date": "1405-08",
+      "finding": "Largest disclosed holdings: Zeytoon 10.80%, Mahoor 8.15%, Tadavom 6.18%, Kambyab 5.96%, Ayar 4.32%, Jam Tala 4.15%.",
+      "source_url": "https://app.fundbase.ir/funds/تمشک"
+    },
+    {
+      "fund": "صنم",
+      "report_date": "1405-08",
+      "finding": "Largest disclosed holdings: Bidar about 21.5%, Jahesh above 15%, Hamtaraz about 12.3%, Shetab above 11.4%, Palayesh above 11%, Dara Yekom near 11%.",
+      "source_url": "https://app.fundbase.ir/funds/صنم"
+    },
+    {
+      "fund": "سینرژی",
+      "report_date": "1405-08",
+      "finding": "Commodity-backed energy exposure; disclosed examples include NaftKPD about 34.74%, NaftAPD about 14.33% and electricity/gas related certificates.",
+      "source_url": "https://app.fundbase.ir/funds/سینرژی"
+    },
+    {
+      "fund": "نهال",
+      "report_date": "1405-07",
+      "finding": "Commodity fund, not agriculture-only: saffron 55.23%, copper 17.7%, silver 11.7%, gold 9.32%, zinc 1.81%, rebar 1.07%.",
+      "source_url": "https://app.fundbase.ir/funds/نهال"
+    }
+  ],
+  "diagnostic_weighted_return_calculation": {
+    "status": "INVALID_AS_PORTFOLIO_PERFORMANCE",
+    "1m": {
+      "coverage_pct": 100,
+      "weighted_contribution_pct": 9.5375,
+      "notes": "All holdings have a published 1m figure but as-of dates range from 1405-09-18 to 1405-09-22 and Emarat Dey uses a different provider/basis."
+    },
+    "3m": {
+      "coverage_pct": 95,
+      "weighted_contribution_pct": 19.1975,
+      "normalized_observed_weight_return_pct": 20.2079,
+      "notes": "Emarat Dey missing; dates are not aligned."
+    },
+    "6m": {
+      "coverage_pct": 95,
+      "weighted_contribution_pct": 59.886,
+      "normalized_observed_weight_return_pct": 63.0379,
+      "notes": "Emarat Dey missing; dates are not aligned."
+    },
+    "1y": {
+      "coverage_pct": 90,
+      "weighted_contribution_pct": 114.922,
+      "normalized_observed_weight_return_pct": 127.6911,
+      "notes": "Noqran and Emarat Dey missing; dates are not aligned."
+    }
+  },
+  "required_next_dataset": {
+    "filename": "data/benchmarks/iran_fund_adjusted_prices_daily.csv",
+    "columns": [
+      "date",
+      "symbol",
+      "adjusted_total_return_per_unit"
+    ],
+    "required_series": 12,
+    "min_common_observations": 252,
+    "source": "Fundai adjusted daily prices endpoint: GET /companies/{symbol}/prices/?adjusted=true",
+    "basis": "adjusted traded close price, not NAV; includes capital-increase and cash-dividend adjustments per Fundai docs",
+    "api_key_env": "FUNDAI_API_KEY",
+    "api_cost_guard": {
+      "credits_per_10_rows_per_symbol": 2,
+      "symbols": 12,
+      "required_rows_minimum": 252,
+      "estimated_minimum_credits": 624,
+      "starter_credits": 100,
+      "manual_confirmation_required_above_starter": true
+    },
+    "date_policy": "common verified date range; no forward-fill",
+    "execution_mode": "RESEARCH_ONLY"
+  },
+  "fundai_importer_status": "IMPLEMENTED_BUT_REQUIRES_USER_FUNDAI_API_KEY_IN_GITHUB_SECRET; no API call or credit consumption has been made by the importer."
+}
