@@ -44,7 +44,7 @@ def validate_weights(holdings: list[dict[str, Any]]) -> dict[str, float]:
     return weights
 
 
-def load_nav_csv(path: str | Path, required_symbols: set[str]) -> dict[str, dict[str, float]]:
+def load_nav_csv(path: str | Path, required_symbols: set[str] | None) -> dict[str, dict[str, float]]:
     nav: dict[str, dict[str, float]] = defaultdict(dict)
     seen_rows = 0
     with Path(path).open("r", encoding="utf-8-sig", newline="") as handle:
@@ -54,7 +54,7 @@ def load_nav_csv(path: str | Path, required_symbols: set[str]) -> dict[str, dict
             raise DataError("CSV must contain date,symbol,adjusted_nav_per_unit")
         for line_num, row in enumerate(reader, start=2):
             symbol = str(row.get("symbol", "")).strip()
-            if symbol not in required_symbols:
+            if required_symbols is not None and symbol not in required_symbols:
                 continue
             raw_date = str(row.get("date", "")).strip()
             try:
@@ -276,7 +276,11 @@ def run_benchmark(
     cost_bps: float = 0.0,
     annual_risk_free_rate: float = 0.0,
     max_gap_days: int = 5,
+    min_observations: int = 252,
+    comparison_csv: str | Path | None = None,
 ) -> dict[str, Any]:
+    if min_observations < 2:
+        raise DataError("min_observations must be at least 2")
     config = json.loads(Path(config_json).read_text(encoding="utf-8"))
     variants = {
         "original": config["original_portfolio"],
@@ -286,9 +290,27 @@ def run_benchmark(
         name: validate_weights(rows)
         for name, rows in variants.items()
     }
-    required_symbols = set().union(*(set(weights) for weights in weights_by_variant.values()))
-    nav = load_nav_csv(nav_csv, required_symbols)
+    portfolio_symbols = set().union(*(set(weights) for weights in weights_by_variant.values()))
+    nav = load_nav_csv(nav_csv, portfolio_symbols)
+
+    comparison_symbols: set[str] = set()
+    comparison_nav: dict[str, dict[str, float]] = {}
+    if comparison_csv is not None:
+        comparison_nav = load_nav_csv(comparison_csv, None)
+        comparison_symbols = set(comparison_nav)
+        if not comparison_symbols:
+            raise DataError("comparison CSV contains no valid comparison series")
+        if comparison_symbols.intersection(portfolio_symbols):
+            raise DataError("comparison series names must not overlap portfolio holding symbols")
+        nav.update(comparison_nav)
+
+    required_symbols = portfolio_symbols | comparison_symbols
     panel = align_nav(nav, required_symbols, max_gap_days=max_gap_days)
+    if len(panel["dates"]) < min_observations:
+        raise DataError(
+            f"only {len(panel['dates'])} common daily observations; at least "
+            f"{min_observations} required before producing a benchmark result"
+        )
 
     results: dict[str, Any] = {}
     for variant, weights in weights_by_variant.items():
@@ -310,6 +332,21 @@ def run_benchmark(
                 rebalancing="quarterly_rebalance",
             ),
         }
+    comparison_results: dict[str, Any] = {}
+    for symbol in sorted(comparison_symbols):
+        comparison_results[symbol] = {
+            "cost_bps_per_traded_notional": 0.0,
+            "metrics": run_portfolio(
+                panel,
+                {symbol: 1.0},
+                initial_capital=initial_capital,
+                cost_bps=0.0,
+                annual_risk_free_rate=annual_risk_free_rate,
+                rebalancing="buy_and_hold",
+            )["metrics"],
+            "note": "The supplied comparator series is treated as an already-adjusted, cost-basis-specific total-return or net-equity curve; no extra transaction cost is charged.",
+        }
+
     return {
         "schema_version": 1,
         "status": "HISTORICAL_BACKTEST_FROM_COMMON_DAILY_ADJUSTED_NAV",
@@ -317,9 +354,12 @@ def run_benchmark(
         "live_orders_enabled": False,
         "input": {
             "nav_csv": str(nav_csv),
+            "comparison_csv": str(comparison_csv) if comparison_csv is not None else None,
             "config_json": str(config_json),
-            "series_count": len(required_symbols),
+            "portfolio_series_count": len(portfolio_symbols),
+            "comparison_series_count": len(comparison_symbols),
             "date_count": len(panel["dates"]),
+            "minimum_observations_required": min_observations,
             "start_date": panel["dates"][0],
             "end_date": panel["dates"][-1],
             "max_calendar_gap_days": panel["max_calendar_gap_days"],
@@ -335,8 +375,11 @@ def run_benchmark(
             "nav_basis": "adjusted_nav_per_unit; distributions and unit splits must already be reflected",
             "buy_and_hold": "weights are set at the first common date and then allowed to drift",
             "quarterly_rebalance": "target weights are restored at the first common observation in each new calendar quarter",
+            "comparators": "comparison series must already represent total-return index, adjusted fund NAV, or Mofid paper net-equity. No additional comparator transaction cost is charged.",
         },
         "portfolios": results,
+        "comparators": comparison_results,
+        "comparison_status": "COMPLETED" if comparison_results else "NOT_PROVIDED",
     }
 
 
@@ -353,6 +396,12 @@ def main() -> int:
     parser.add_argument("--cost-bps", type=float, required=True, help="all-in cost per traded notional, in basis points")
     parser.add_argument("--annual-risk-free-rate", type=float, default=0.0)
     parser.add_argument("--max-gap-days", type=int, default=5)
+    parser.add_argument("--min-observations", type=int, default=252)
+    parser.add_argument(
+        "--comparison-csv",
+        default=None,
+        help="Optional aligned total-return index or net Mofid paper-equity CSV",
+    )
     args = parser.parse_args()
 
     result = run_benchmark(
@@ -362,6 +411,8 @@ def main() -> int:
         cost_bps=args.cost_bps,
         annual_risk_free_rate=args.annual_risk_free_rate,
         max_gap_days=args.max_gap_days,
+        min_observations=args.min_observations,
+        comparison_csv=args.comparison_csv,
     )
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
