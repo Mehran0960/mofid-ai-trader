@@ -44,7 +44,7 @@ def validate_weights(holdings: list[dict[str, Any]]) -> dict[str, float]:
     return weights
 
 
-def load_nav_csv(path: str | Path, required_symbols: set[str] | None) -> dict[str, dict[str, float]]:
+def load_price_series_csv(path: str | Path, required_symbols: set[str] | None) -> dict[str, dict[str, float]]:
     nav: dict[str, dict[str, float]] = defaultdict(dict)
     seen_rows = 0
     with Path(path).open("r", encoding="utf-8-sig", newline="") as handle:
@@ -269,7 +269,7 @@ def run_portfolio(
 
 
 def run_benchmark(
-    nav_csv: str | Path,
+    price_series_csv: str | Path,
     config_json: str | Path,
     *,
     initial_capital: float = 100.0,
@@ -291,12 +291,12 @@ def run_benchmark(
         for name, rows in variants.items()
     }
     portfolio_symbols = set().union(*(set(weights) for weights in weights_by_variant.values()))
-    nav = load_nav_csv(nav_csv, portfolio_symbols)
+    nav = load_price_series_csv(price_series_csv, portfolio_symbols)
 
     comparison_symbols: set[str] = set()
     comparison_nav: dict[str, dict[str, float]] = {}
     if comparison_csv is not None:
-        comparison_nav = load_nav_csv(comparison_csv, None)
+        comparison_nav = load_price_series_csv(comparison_csv, None)
         comparison_symbols = set(comparison_nav)
         if not comparison_symbols:
             raise DataError("comparison CSV contains no valid comparison series")
@@ -353,7 +353,7 @@ def run_benchmark(
         "execution_authorized": False,
         "live_orders_enabled": False,
         "input": {
-            "nav_csv": str(nav_csv),
+            "price_series_csv": str(price_series_csv),
             "comparison_csv": str(comparison_csv) if comparison_csv is not None else None,
             "config_json": str(config_json),
             "portfolio_series_count": len(portfolio_symbols),
@@ -372,7 +372,7 @@ def run_benchmark(
             "cost_bps_per_traded_notional": cost_bps,
             "annual_risk_free_rate": annual_risk_free_rate,
             "annualization_trading_days": 252,
-            "nav_basis": "adjusted_total_return_per_unit; distributions and unit splits must already be reflected",
+            "price_basis": "adjusted_total_return_per_unit; adjusted traded close for listed ETFs or NAV/total-return series for non-traded funds; distributions and unit splits must already be reflected",
             "buy_and_hold": "weights are set at the first common date and then allowed to drift",
             "quarterly_rebalance": "target weights are restored at the first common observation in each new calendar quarter",
             "comparators": "comparison series must already represent total-return index, adjusted fund NAV, or Mofid paper net-equity. No additional comparator transaction cost is charged.",
@@ -385,7 +385,7 @@ def run_benchmark(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--nav-csv", required=True, help="CSV: date,symbol,adjusted_total_return_per_unit")
+    parser.add_argument("--prices-csv", required=True, help="CSV: date,symbol,adjusted_total_return_per_unit")
     parser.add_argument(
         "--config",
         default="config/benchmarks/tehran-fund-portfolio-2026-12-13.json",
@@ -405,7 +405,7 @@ def main() -> int:
     args = parser.parse_args()
 
     result = run_benchmark(
-        args.nav_csv,
+        args.price_series_csv,
         args.config,
         initial_capital=args.initial_capital,
         cost_bps=args.cost_bps,
