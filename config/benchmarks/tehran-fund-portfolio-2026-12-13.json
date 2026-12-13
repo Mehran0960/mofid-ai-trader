@@ -180,7 +180,7 @@
       "api_cost_guard": "The workflow is manual-only. At 2 credits per 10 adjusted trading days, 252 rows per fund for 12 funds is about 624 credits (300 rows is about 720 credits). 100 starter credits are insufficient for a full-year 12-fund dataset. Paid-credit use requires a separate manual workflow confirmation."
     },
     "maximum_drawdown_target_pct": 20,
-    "maximum_drawdown_rule": "Any portfolio variant with maximum drawdown below -20% fails the user's risk constraint, regardless of gross or net return."
+    "maximum_drawdown_rule": "Each backtest scenario is automatically flagged PASS only if measured maximum drawdown is no worse than -20%; this is a risk acceptance limit, not a forecast or guarantee."
   },
   "guardrails": {
     "live_orders_enabled": false,
