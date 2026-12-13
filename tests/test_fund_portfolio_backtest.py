@@ -1,4 +1,5 @@
 import tempfile
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -98,11 +99,11 @@ class FundPortfolioBacktestTests(unittest.TestCase):
                 ]},
             }), encoding="utf-8")
             nav_path.write_text(
-                "date,symbol,adjusted_nav_per_unit\\n"
-                "2026-01-01,A,100\\n"
-                "2026-01-01,B,100\\n"
-                "2026-01-02,A,101\\n"
-                "2026-01-02,B,99\\n",
+                "date,symbol,adjusted_nav_per_unit\n"
+                "2026-01-01,A,100\n"
+                "2026-01-01,B,100\n"
+                "2026-01-02,A,101\n"
+                "2026-01-02,B,99\n",
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(DataError, "at least 252 required"):
