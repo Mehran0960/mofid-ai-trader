@@ -154,7 +154,7 @@ class FundPortfolioBacktestTests(unittest.TestCase):
             self.assertEqual(result["comparators"]["TSE_TOTAL_RETURN"]["metrics"]["observations"], 252)
 
     def test_duplicate_symbol_rows_are_rejected_by_loader(self):
-        from research.fund_portfolio_backtest import load_nav_csv
+        from research.fund_portfolio_backtest import load_price_series_csv
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "nav.csv"
             path.write_text(
@@ -165,7 +165,7 @@ class FundPortfolioBacktestTests(unittest.TestCase):
                 encoding="utf-8",
             )
             with self.assertRaises(DataError):
-                load_nav_csv(path, {"A", "B"})
+                load_price_series_csv(path, {"A", "B"})
 
 
 if __name__ == "__main__":
