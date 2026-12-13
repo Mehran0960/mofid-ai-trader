@@ -63,6 +63,74 @@ These are the public pages read for the fund descriptions, reported returns, NAV
 - Individual-fund maximum drawdown is not the portfolio's maximum drawdown. It depends on aligned daily returns, covariance, rebalance policy and cost assumptions.
 - FOF holdings can change monthly. Any look-through exposure calculation must be dated and should use the same reporting month for every FOF.
 
+## Corrected look-through and category review
+
+The image's labels are not complete classifications of the underlying risks:
+
+- **FOF concentration is 25%** of the original portfolio: Khosheh 10%, Tameshk 10%, Sanam 5%. These are not three independent asset classes.
+- Khosheh's disclosed Aban 1405 holdings include units of Di Saham, Sahnal, Hamian, Atash and Jam Tala. The exact look-through weights must be taken from the same dated monthly statement before calculating exposure.
+- Tameshk's Aban 1405 statement lists Zeytoon 10.80%, Mahour 8.15%, Tadavom 6.18%, Kambyab 5.96%, Ayar 4.32% and Jam Tala 4.15% among its major holdings. At a 10% portfolio weight, the reported 4.32% Tameshk holding in Ayar corresponds to about 0.432 percentage points of indirect Ayar exposure at that statement date.
+- Sanam's Aban 1405 top positions include Bidar about 21.5%, Jahesh above 15%, Hamtaraz about 12.3%, Shetab above 11.4%, Palayesh above 11% and Dara Yekom near 11%. This makes its FOF sleeve relatively concentrated; do not assume that its high past return is a stable risk-adjusted result.
+- **Nahal is not agriculture-only.** Its Mehr 1405 disclosed mix was saffron 55.23%, copper 17.7%, silver 11.7%, gold 9.32%, zinc 1.81% and rebar 1.07%.
+- **Synergy is energy/petroleum commodity exposure**, with disclosed examples including NaftKPD around 34.74% and NaftAPD around 14.33%, plus electricity/gas-related certificates. It should not be described as a generic broad commodity fund.
+- Emarat Dey's available short-period return in this review is from Fundai and is an adjusted traded-price return, not the same NAV-return measure used by Fundbase for other funds. Fundai's public terms permit citing its data but prohibit automated/bulk scraping. The one-page figure is therefore kept as a sourced observation only, not a bulk data pipeline.
+
+## Return-snapshot correction
+
+The individual fund figures are stored in `data/benchmarks/tehran-fund-snapshot-2026-12-13.json`. They are deliberately labelled `INDIVIDUAL_FUND_SNAPSHOT_ONLY_NOT_A_PORTFOLIO_BACKTEST`.
+
+The rolling-return windows were captured on different dates (roughly 1405/09/18 to 1405/09/22). Emarat Dey is also on a different provider and price-return basis. The weighted arithmetic contributions in the JSON are **diagnostics only**. They are not a synchronized, realized portfolio return, and they must not be used to say that this portfolio beat Mofid, an index or a competing allocation.
+
+## Backtest implementation and run instructions
+
+The read-only engine is `research/fund_portfolio_backtest.py`; its tests are in `tests/test_fund_portfolio_backtest.py`.
+
+Required portfolio NAV file:
+`data/benchmarks/iran_fund_nav_daily.csv`
+
+Required columns:
+`date,symbol,adjusted_nav_per_unit`
+
+Requirements:
+- At least 252 common daily observations across every positive-weight fund.
+- Adjusted total-return NAV per unit: distributions and unit splits already reflected.
+- All required funds must share the same verified date grid; no forward-fill or synthetic values.
+- No common-date gap greater than the configured maximum (default 5 calendar days).
+- Both original and risk-control allocations are tested with buy-and-hold and quarterly rebalancing.
+- Costs are charged on portfolio entry and traded notional during rebalancing.
+
+Example command after a valid NAV file exists:
+
+```bash
+python research/fund_portfolio_backtest.py \
+  --nav-csv data/benchmarks/iran_fund_nav_daily.csv \
+  --output reports/tehran-fund-portfolio-backtest.json \
+  --cost-bps 30 \
+  --max-gap-days 5 \
+  --min-observations 252
+```
+
+The example cost of 30 bps is a scenario input, not a verified fee estimate. Run a cost-sensitivity set (for example 0, 30 and 60 bps) only after replacing these illustrative scenarios with the actual brokerage, exchange, spread, premium/discount and market-impact schedule applicable to each fund.
+
+For a direct comparison, supply `--comparison-csv` with the same columns and one or more aligned series, such as a total-return index, fixed-income or gold-fund composite, or Mofid paper net-equity curve. The comparison series must already be adjusted and on the same dates; Mofid's account/order snapshot is not a substitute for a daily strategy equity curve.
+
+## Latest Mofid data gate — 2026-12-13
+
+A read-only retry at 09:14 Tehran received 3,668 TSETMC rows, but produced zero eligible fresh mapped quotes:
+- 2,483 rows failed the event-time freshness check.
+- 291 rows were unsupported by the current asset-class mapping.
+- 189 rows were outside/unknown market hours.
+- 705 rows lacked valid last/close prices.
+- Eligible open-market rows: 0.
+- The broker market-feed D1 table still had zero rows and zero instruments.
+- The official TSE gateway probes (MarketDate, ETF, Debt and Cash) returned network errors from the GitHub runner.
+
+The read-only run succeeded technically but ended with `NO_FRESH_MAPPED_QUOTES` and `NO_HISTORY`. It generated no watchlist candidates and left live orders disabled. A successful Actions status must not be mistaken for successful ingestion or profitable signal generation.
+
+## Automated tests
+
+The dedicated workflow `Tehran fund portfolio benchmark tests` compiles the engine, runs its unit tests, and checks both weight totals and the disabled execution guard. It runs only on the research branch (and PRs to main); it does not deploy or place trades.
+
 ## Safety boundary
 
 `live_orders_enabled=false`. This benchmark is data and research only. It must not be used to authorize a real order or to silently change user holdings.
