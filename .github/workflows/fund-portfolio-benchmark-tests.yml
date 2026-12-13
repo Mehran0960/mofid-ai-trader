@@ -1,0 +1,39 @@
+name: Tehran fund portfolio benchmark tests
+
+on:
+  push:
+    branches:
+      - research/tehran-fund-portfolio-benchmark
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  portfolio-benchmark-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout trusted repository code
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile backtest module
+        run: python -m py_compile research/fund_portfolio_backtest.py
+      - name: Run benchmark unit tests
+        run: python -m unittest discover -s tests -p "test_fund_portfolio_backtest.py" -v
+      - name: Verify benchmark weight configurations
+        run: |
+          python - <<'PY'
+          import json
+          p = json.load(open("config/benchmarks/tehran-fund-portfolio-2026-12-13.json", encoding="utf-8"))
+          original = sum(x["weight_pct"] for x in p["original_portfolio"])
+          variant = sum(x["weight_pct"] for x in p["review_variant"]["holdings"])
+          assert abs(original - 100) < 1e-9, original
+          assert abs(variant - 100) < 1e-9, variant
+          assert p["guardrails"]["live_orders_enabled"] is False
+          print({"original_weight_pct": original, "variant_weight_pct": variant, "live_orders_enabled": False})
+          PY
