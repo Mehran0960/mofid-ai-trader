@@ -493,6 +493,7 @@ def main() -> int:
     if not built["quotes"]:
         print(json.dumps({
             "result": "NO_FRESH_MAPPED_QUOTES",
+            "market_watch_source_host": snapshot.get("source_host"),
             "market_watch_rows": snapshot.get("row_count", 0),
             "selected_rows": built["selected_count"],
             "selection_diagnostics": built["selection_diagnostics"],
@@ -514,6 +515,7 @@ def main() -> int:
     result = post_quotes(feed_url, token, payload)
     print(json.dumps({
         "result": "TSETMC_QUOTES_INGESTED",
+        "market_watch_source_host": snapshot.get("source_host"),
         "market_watch_rows": snapshot.get("row_count", 0),
         "eligible_rows": built["eligible_count"],
         "selected_rows": built["selected_count"],
