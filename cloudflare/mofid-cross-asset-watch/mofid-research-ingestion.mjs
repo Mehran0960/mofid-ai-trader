@@ -274,9 +274,11 @@ export async function syncMofidResearchReports(env, nowMs = Date.now()) {
     order_authorized: false, live_orders_enabled: false };
 }
 
-async function latestRows(db, sql) {
+async function latestRows(db, sql, params = []) {
   try {
-    const result = await db.prepare(sql).all();
+    const statement = db.prepare(sql);
+    const query = params.length ? statement.bind(...params) : statement;
+    const result = await query.all();
     return result?.results || [];
   } catch { return []; }
 }
@@ -301,7 +303,8 @@ export async function readLatestMofidResearch(env) {
     assetClasses = await latestRows(env.DB,
       "SELECT asset_class,instrument_count,legal_net_turnover_pct,real_net_turnover_pct," +
       "selected_turnover_coverage_pct,market_flow_state,accumulation_count,distribution_count " +
-      "FROM mofid_flow_asset_class_summary WHERE scan_id=? ORDER BY asset_class");
+      "FROM mofid_flow_asset_class_summary WHERE scan_id=? ORDER BY asset_class",
+      [flow.scan_id]);
     const result = await env.DB.prepare(
       "SELECT symbol,asset_class,legal_net_turnover_pct,real_net_turnover_pct,signal,sessions," +
       "confirmed_sessions,market_turnover_rial FROM mofid_flow_instrument_observations " +
