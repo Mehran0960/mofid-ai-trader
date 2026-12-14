@@ -33,7 +33,7 @@ on:
       - ".github/workflows/daily-opportunity-scan.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: mofid-daily-opportunity-scan
@@ -47,7 +47,7 @@ jobs:
       - name: Checkout trusted repository code
         uses: actions/checkout@v7
         with:
-          persist-credentials: false
+          persist-credentials: true
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -129,6 +129,36 @@ jobs:
         with:
           path: .cache/mofid-paper-seed-consumed.txt
           key: mofid-paper-seed-consumed-v1
+
+      - name: Publish read-only daily scan for shared intelligence
+        if: success() && steps.scan-window.outputs.allowed == 'true' && hashFiles('reports/daily-opportunity-scan.json') != ''
+        continue-on-error: true
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          p = pathlib.Path("reports/daily-opportunity-scan.json")
+          report = json.loads(p.read_text(encoding="utf-8"))
+          if report.get("live_orders_enabled") is not False:
+              raise SystemExit("Unsafe live-order flag; refusing publication.")
+          if report.get("private_account_data_used") is not False:
+              raise SystemExit("Private account data detected; refusing publication.")
+          if not report.get("market_date") or not report.get("generated_at_tehran"):
+              raise SystemExit("Missing market date or capture time; refusing publication.")
+          pathlib.Path("data").mkdir(exist_ok=True)
+          pathlib.Path("data/latest-daily-opportunity-scan.json").write_text(
+              json.dumps(report, ensure_ascii=False, separators=(",", ":")) + "\\n",
+              encoding="utf-8"
+          )
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/latest-daily-opportunity-scan.json
+          if git diff --cached --quiet; then
+            echo "Published daily scan is unchanged."
+            exit 0
+          fi
+          git commit -m "data: publish read-only daily Mofid scan"
+          git push origin HEAD:main
 
       - name: Publish machine-readable scan report
         if: always() && steps.scan-window.outputs.allowed == 'true'
