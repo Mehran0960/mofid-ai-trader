@@ -1,10 +1,10 @@
 {
-  "generated_at_tehran": "2026-12-14T23:39:02.005128+03:30",
+  "generated_at_tehran": "2026-12-14T23:44:37.519480+03:30",
   "source": "TSETMC market-watch + full historical ClientType series",
   "freshness": {
     "status": "STALE",
     "latest_event_time": "18:38:03",
-    "age_seconds": 18059
+    "age_seconds": 18394
   },
   "market_universe": {
     "eligible_instruments": 1407,
