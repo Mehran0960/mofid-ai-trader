@@ -81,7 +81,9 @@ export function validateFlowReport(report, nowMs) {
       !report.asset_flows || typeof report.asset_flows !== "object") {
     return { ok: false, error_code: "FLOW_REPORT_FIELDS_INVALID" };
   }
-  const tradeDate = dateText(report.observations[0]?.to_date);
+  const observedDates = [...new Set(report.observations
+    .map(row => dateText(row?.to_date)).filter(Boolean))];
+  const tradeDate = observedDates.length === 1 ? observedDates[0] : null;
   if (!tradeDate || report.observations.some(row => {
     if (!/^[0-9]{5,24}$/.test(String(row?.ins_code || "")) ||
         !String(row?.symbol || "").trim() ||
