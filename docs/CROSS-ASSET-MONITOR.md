@@ -113,3 +113,11 @@ The first D1 seed for 2026-12-14 is verified. The Mofid daily opportunity workfl
 - The 19:00 Tehran daily scan was published and synced successfully to D1 during the first post-deployment full Worker cycle. It produced two research-only `momentum_20` candidates and zero Paper-eligible candidates.
 - That same Worker cycle rejected the flow report because the importer initially treated absent flow aggregates on `INSUFFICIENT_HISTORY` rows as malformed. Version **45** now accepts these explicitly marked incomplete rows, stores missing financial fields as SQL NULL, and derives the flow trade date from complete observations. This keeps incomplete rows auditable without creating numeric values or signals.
 - The next full 15-minute Worker cycle must confirm `flow.status=SYNCED`; do not call recurring flow ingestion proven until D1 contains the full 110-row scan ID. The first daily sync is proven; the first flow sync awaits the next cycle.
+
+
+### Flow-sync validation and cadence — 2026-12-14
+
+- Mofid's latest after-hours report contains 110 selected instruments and 110 successful historical ClientType requests (100% request success within the selected sample, not the whole eligible market). Seven selected instruments are tagged `INSUFFICIENT_HISTORY`; they remain visible with no invented flow aggregates and do not become accumulation/distribution signals.
+- The first post-deployment full Worker cycle synced the latest daily opportunity report successfully (2 research candidates, zero Paper-eligible candidates) but rejected the 110-row flow report because those seven explicitly incomplete rows had absent numeric fields. Worker version **45** now allows only the `INSUFFICIENT_HISTORY` exception, stores absent aggregates as SQL NULL, and requires complete numeric evidence for every directional/mixed flow row.
+- Version 45 has been deployed via the connected Cloudflare account with the existing D1/KV/AI bindings and existing 15-minute full collection cycle preserved. The next full cycle must show `flow.status=SYNCED` before recurring flow ingestion is considered verified.
+- The after-hours scanner runs at 18:45 Tehran; daily opportunity review runs at 19:00 Tehran. Workflow-file-only edits no longer trigger market-data scans, preventing unnecessary TSETMC request bursts.
