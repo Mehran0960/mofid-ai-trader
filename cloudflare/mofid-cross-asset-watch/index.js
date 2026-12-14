@@ -22,6 +22,7 @@ import {
  normalizeCryptoHistoryDays,
  CRYPTO_DERIVATIVES_HISTORY_RETENTION_SECONDS
 } from "./crypto-derivatives-history.mjs";
+import { syncMofidResearchReports, readLatestMofidResearch } from "./mofid-research-ingestion.mjs";
 
 const SYMBOLS = [
 ["GC=F","Gold futures","precious_metals"],["SI=F","Silver futures","precious_metals"],
@@ -617,6 +618,10 @@ async function collect(env,ts){
  }
  const summary=quoteSummary(quotes,ts);
  const historicalEventStudy=await refreshHistoricalEventStudy(env,ts,previous||{});
+ const mofidResearchSync=await syncMofidResearchReports(env,ts).catch(error=>({
+  status:"ERROR",error_code:errorCode(error,"MOFID_RESEARCH_SYNC_FAILED"),
+  research_only:true,order_authorized:false,live_orders_enabled:false
+ }));
  const successfulQuotes=summary.fresh_quote_count+summary.closed_quote_count;
  const runStatus=successfulQuotes>=Math.ceil(SYMBOLS.length*0.7)?"OK":"DEGRADED";
  const snapshot={
@@ -649,7 +654,8 @@ async function collect(env,ts){
    historical_event_study_status:historicalEventStudy?.status||"UNAVAILABLE",
    historical_event_count:Number(historicalEventStudy?.eligible_event_count||0),
    storage:"KV_SINGLE_SNAPSHOT",
-   d1_writes:0
+   d1_writes:0,
+   mofid_research_sync:mofidResearchSync
   },
   decision_authority:{order_authorized:false,live_orders_enabled:false,buy_sell_instruction:null}
  };
@@ -731,6 +737,7 @@ export default {
     fastNewsSourceAttempts:snapshot?.fastNews?.attempted_source_count||0,
     snapshot_age_ms:snapshot?.captured_at_ms?Date.now()-snapshot.captured_at_ms:null,
     collection:snapshot?.collection||null,
+    mofidResearchSync:snapshot?.collection?.mofid_research_sync||{status:"NOT_RUN"},
     latestQuotes:snapshot?.quoteSummary?.quote_count||0,
     newsCount:snapshot?.headlines?.length||0,
     newsUpdatedAt:snapshot?.newsCaptureAt||null,
@@ -747,6 +754,14 @@ export default {
     calendar_count:snapshot?.calendarEvents?.length||0,
     storage:"KV_SNAPSHOT_PLUS_DAILY_CRYPTO_HISTORY",
     liveOrdersEnabled:false
+   });
+  }
+  if(url.pathname==="/mofid-research"){
+   const research=await readLatestMofidResearch(env);
+   return json({
+    ...research,
+    research_only:true,affects_trade_direction:false,
+    order_authorized:false,live_orders_enabled:false
    });
   }
   if(url.pathname==="/trading-context"){
