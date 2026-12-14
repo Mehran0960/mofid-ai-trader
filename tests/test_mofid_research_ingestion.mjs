@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  readLatestMofidResearch,
   syncMofidResearchReports,
   validateDailyReport,
   validateFlowReport
@@ -177,4 +178,50 @@ test("syncs valid public reports into D1 with all order-authority flags hard-dis
   } finally {
     globalThis.fetch = previousFetch;
   }
+});
+
+
+test("reads asset-class summaries and candidates by their scan IDs", async () => {
+  const calls = [];
+  const db = {
+    prepare(sql) {
+      let args = [];
+      return {
+        bind(...values) { args = values; return this; },
+        async all() {
+          calls.push({sql, args});
+          if (sql.includes("FROM mofid_flow_scan_runs")) {
+            return {results: [{scan_id: "flow-1", trade_date: "2026-12-14"}]};
+          }
+          if (sql.includes("FROM mofid_daily_scan_runs")) {
+            return {results: [{scan_id: "daily-1", trade_date: "2026-12-14"}]};
+          }
+          if (sql.includes("FROM mofid_flow_asset_class_summary")) {
+            return {results: [{asset_class: "equity", market_flow_state: "LEGAL_INFLOW"}]};
+          }
+          if (sql.includes("FROM mofid_flow_instrument_observations")) {
+            return {results: [
+              {symbol: "نماد۱", signal: "SUSTAINED_LEGAL_ACCUMULATION"},
+              {symbol: "نماد۲", signal: "SUSTAINED_LEGAL_DISTRIBUTION"}
+            ]};
+          }
+          if (sql.includes("FROM mofid_daily_scan_candidates")) {
+            return {results: [{rank: 1, symbol: "كالا", paper_eligible: 0}]};
+          }
+          return {results: []};
+        }
+      };
+    }
+  };
+  const result = await readLatestMofidResearch({DB: db});
+  assert.equal(result.status, "RESEARCH_ONLY");
+  assert.equal(result.asset_classes.length, 1);
+  assert.equal(result.asset_classes[0].asset_class, "equity");
+  assert.equal(result.sustained_accumulation.length, 1);
+  assert.equal(result.sustained_distribution.length, 1);
+  assert.equal(result.daily_candidates.length, 1);
+  const assetClassCall = calls.find(x => x.sql.includes("FROM mofid_flow_asset_class_summary"));
+  assert.deepEqual(assetClassCall.args, ["flow-1"]);
+  assert.equal(result.order_authorized, false);
+  assert.equal(result.live_orders_enabled, false);
 });
