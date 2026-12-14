@@ -1,4 +1,3 @@
-// Deployment validation: keep the shared macro intelligence Worker on the tested main-branch source.
 import {
   parseFeedXml,
   parseFomcCalendarHtml,
