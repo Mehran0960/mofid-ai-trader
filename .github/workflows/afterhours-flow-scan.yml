@@ -56,30 +56,48 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python - <<'PY'
-          import json, pathlib, sys
-          p = pathlib.Path("reports/afterhours-flow-scan.json")
-          report = json.loads(p.read_text(encoding="utf-8"))
+          import base64, json, os, pathlib, urllib.error, urllib.request
+          report_path = pathlib.Path("reports/afterhours-flow-scan.json")
+          report = json.loads(report_path.read_text(encoding="utf-8"))
           if report.get("data_status") != "DATA_COVERAGE_OK":
               print("Flow report failed its data-coverage gate; not publishing.")
-              sys.exit(0)
+              raise SystemExit(0)
           if report.get("live_orders_enabled") is not False or report.get("broker_orders_submitted") is not False:
               raise SystemExit("Unsafe report authority flags; refusing publication.")
           if not report.get("market_universe", {}).get("selected_instruments"):
               raise SystemExit("Empty selected universe; refusing publication.")
-          pathlib.Path("data").mkdir(exist_ok=True)
-          pathlib.Path("data/latest-afterhours-flow-scan.json").write_text(
-              json.dumps(report, ensure_ascii=False, separators=(",", ":")) + "\n",
-              encoding="utf-8"
+          repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ["GH_TOKEN"]
+          api = "https://api.github.com/repos/" + repo + "/contents/data/latest-afterhours-flow-scan.json"
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "Authorization": "Bearer " + token,
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+          sha = None
+          try:
+              with urllib.request.urlopen(urllib.request.Request(api, headers=headers), timeout=30) as response:
+                  sha = json.load(response).get("sha")
+          except urllib.error.HTTPError as error:
+              if error.code != 404:
+                  raise
+          payload = {
+              "message": "data: publish validated after-hours flow snapshot",
+              "branch": "main",
+              "content": base64.b64encode(report_path.read_bytes()).decode("ascii"),
+          }
+          if sha:
+              payload["sha"] = sha
+          request = urllib.request.Request(
+              api,
+              data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+              headers={**headers, "Content-Type": "application/json"},
+              method="PUT",
           )
+          with urllib.request.urlopen(request, timeout=60) as response:
+              result = json.load(response)
+          print("Published " + result.get("content", {}).get("path", "data/latest-afterhours-flow-scan.json"))
           PY
-          API_PATH="repos/${GITHUB_REPOSITORY}/contents/data/latest-afterhours-flow-scan.json"
-          CONTENT="$(base64 -w0 data/latest-afterhours-flow-scan.json)"
-          CURRENT_SHA="$(gh api "$API_PATH" --jq .sha 2>/dev/null || true)"
-          if [ -n "$CURRENT_SHA" ]; then
-            gh api --method PUT "$API_PATH" -f message="data: publish validated after-hours flow snapshot" -f content="$CONTENT" -f sha="$CURRENT_SHA" -f branch=main
-          else
-            gh api --method PUT "$API_PATH" -f message="data: publish validated after-hours flow snapshot" -f content="$CONTENT" -f branch=main
-          fi
 
       - name: Publish after-hours flow report
         if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push')
