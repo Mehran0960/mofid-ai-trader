@@ -225,3 +225,20 @@ test("reads asset-class summaries and candidates by their scan IDs", async () =>
   assert.equal(result.order_authorized, false);
   assert.equal(result.live_orders_enabled, false);
 });
+
+
+test("preserves insufficient-history observations without inventing flow values or dates", () => {
+  const report = validFlowReport();
+  report.observations.unshift({
+    ins_code: "987654321",
+    symbol: "نماد کم‌سابقه",
+    asset_class: "equity",
+    sessions: 1,
+    signal: "INSUFFICIENT_HISTORY",
+    confirmed_sessions: 0,
+    order_candidate: false
+  });
+  const result = validateFlowReport(report, NOW);
+  assert.equal(result.ok, true);
+  assert.equal(result.tradeDate, "2026-12-14");
+});
