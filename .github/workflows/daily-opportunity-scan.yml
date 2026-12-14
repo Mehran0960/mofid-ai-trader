@@ -137,29 +137,47 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python - <<'PY'
-          import json, pathlib
-          p = pathlib.Path("reports/daily-opportunity-scan.json")
-          report = json.loads(p.read_text(encoding="utf-8"))
+          import base64, json, os, pathlib, urllib.error, urllib.request
+          report_path = pathlib.Path("reports/daily-opportunity-scan.json")
+          report = json.loads(report_path.read_text(encoding="utf-8"))
           if report.get("live_orders_enabled") is not False:
               raise SystemExit("Unsafe live-order flag; refusing publication.")
           if report.get("private_account_data_used") is not False:
               raise SystemExit("Private account data detected; refusing publication.")
           if not report.get("market_date") or not report.get("generated_at_tehran"):
               raise SystemExit("Missing market date or capture time; refusing publication.")
-          pathlib.Path("data").mkdir(exist_ok=True)
-          pathlib.Path("data/latest-daily-opportunity-scan.json").write_text(
-              json.dumps(report, ensure_ascii=False, separators=(",", ":")) + "\n",
-              encoding="utf-8"
+          repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ["GH_TOKEN"]
+          api = "https://api.github.com/repos/" + repo + "/contents/data/latest-daily-opportunity-scan.json"
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "Authorization": "Bearer " + token,
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+          sha = None
+          try:
+              with urllib.request.urlopen(urllib.request.Request(api, headers=headers), timeout=30) as response:
+                  sha = json.load(response).get("sha")
+          except urllib.error.HTTPError as error:
+              if error.code != 404:
+                  raise
+          payload = {
+              "message": "data: publish read-only daily Mofid scan",
+              "branch": "main",
+              "content": base64.b64encode(report_path.read_bytes()).decode("ascii"),
+          }
+          if sha:
+              payload["sha"] = sha
+          request = urllib.request.Request(
+              api,
+              data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+              headers={**headers, "Content-Type": "application/json"},
+              method="PUT",
           )
+          with urllib.request.urlopen(request, timeout=60) as response:
+              result = json.load(response)
+          print("Published " + result.get("content", {}).get("path", "data/latest-daily-opportunity-scan.json"))
           PY
-          API_PATH="repos/${GITHUB_REPOSITORY}/contents/data/latest-daily-opportunity-scan.json"
-          CONTENT="$(base64 -w0 data/latest-daily-opportunity-scan.json)"
-          CURRENT_SHA="$(gh api "$API_PATH" --jq .sha 2>/dev/null || true)"
-          if [ -n "$CURRENT_SHA" ]; then
-            gh api --method PUT "$API_PATH" -f message="data: publish read-only daily Mofid scan" -f content="$CONTENT" -f sha="$CURRENT_SHA" -f branch=main
-          else
-            gh api --method PUT "$API_PATH" -f message="data: publish read-only daily Mofid scan" -f content="$CONTENT" -f branch=main
-          fi
 
       - name: Publish machine-readable scan report
         if: always() && steps.scan-window.outputs.allowed == 'true'
