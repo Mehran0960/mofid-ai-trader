@@ -242,3 +242,30 @@ test("preserves insufficient-history observations without inventing flow values 
   assert.equal(result.ok, true);
   assert.equal(result.tradeDate, "2026-12-14");
 });
+
+
+test("reports PARTIAL when one Mofid report syncs and the other is unavailable", async () => {
+  const flow = validFlowReport();
+  const db = {
+    prepare(sql) {
+      return {
+        bind() { return this; },
+        async first() { return null; },
+        async run() { return {success: true}; }
+      };
+    },
+    async batch() { return {success: true}; }
+  };
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async url => String(url).includes("afterhours-flow")
+    ? {ok: true, status: 200, async json() { return flow; }}
+    : {ok: false, status: 503, async json() { return {}; }};
+  try {
+    const result = await syncMofidResearchReports({DB: db}, NOW);
+    assert.equal(result.flow.status, "SYNCED");
+    assert.equal(result.daily.status, "NOT_AVAILABLE");
+    assert.equal(result.status, "PARTIAL");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
