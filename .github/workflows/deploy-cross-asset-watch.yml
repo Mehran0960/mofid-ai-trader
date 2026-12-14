@@ -7,6 +7,7 @@ on:
       - main
     paths:
       - "cloudflare/mofid-cross-asset-watch/**"
+      - "tests/test_mofid_research_ingestion.mjs"
       - ".github/workflows/deploy-cross-asset-watch.yml"
   pull_request:
     branches:
