@@ -67,3 +67,12 @@ Aggregated news publishers improve discovery but are not a hard dependency when 
 3. Confirm Mofid daily reports include the shared-context status without changing Mofid-local signal eligibility.
 4. Confirm Tabdeal's existing service-binding reader exposes the same context and separately reports AI status.
 5. Keep every live-order switch disabled until its own strategy, account and complete order lifecycle gates pass.
+
+
+## Mofid-only research endpoint
+
+The shared Worker also exposes `GET /mofid-research`, a separate D1-backed research response. It contains Mofid's completed multi-session ClientType flow summaries/watchlists and the daily Mofid candidate report. This payload is intentionally kept outside `/trading-context`: Tabdeal consumes only global/macro evidence, not Tehran equity/fund observations or Mofid-specific candidate labels.
+
+The Mofid reports are published as public research-only JSON files and synced on the existing full Worker collection cycle. Sync is timestamp-validated and idempotent by scan ID. The endpoint always reports `research_only=true`, `affects_trade_direction=false`, `order_authorized=false`, and `live_orders_enabled=false`. Missing, stale, malformed or unsupported reports are rejected rather than promoted into a trading signal.
+
+Mofid's daily opportunity scan is scheduled for 19:00 Tehran, after the 18:45 after-hours historical flow report. This sequencing is intended to make completed flow evidence available to the following session's research review; it does not change any strategy score or paper-eligibility gate.
