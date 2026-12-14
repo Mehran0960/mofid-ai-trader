@@ -314,10 +314,6 @@ export async function readLatestMofidResearch(env) {
     }
   }
   if (daily) {
-    candidates = await latestRows(env.DB,
-      "SELECT rank,symbol,strategy,signal_score,last_close,entry_min,entry_max,stop_reference," +
-      "target_reference,target_net_pct,paper_eligible FROM mofid_daily_scan_candidates " +
-      "WHERE scan_id=? ORDER BY rank").then ? [] : [];
     const result = await env.DB.prepare(
       "SELECT rank,symbol,strategy,signal_score,last_close,entry_min,entry_max,stop_reference," +
       "target_reference,target_net_pct,paper_eligible FROM mofid_daily_scan_candidates " +
