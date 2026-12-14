@@ -1,3 +1,4 @@
+// Keep this deployed entrypoint under the Cloudflare token-backed CI deployment check.
 import {
   parseFeedXml,
   parseFomcCalendarHtml,
