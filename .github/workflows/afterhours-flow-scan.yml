@@ -3,7 +3,7 @@ name: Mofid after-hours historical capital-flow scan
 on:
   workflow_dispatch:
   schedule:
-    # 15:15 UTC = 18:45 Tehran; run after the daily scanner and regular sessions.
+    # 15:15 UTC = 18:45 Tehran; run after all regular listed-asset sessions close and before the 19:00 daily review.
     - cron: "15 15 * * SAT,SUN,MON,TUE,WED"
   push:
     branches:
