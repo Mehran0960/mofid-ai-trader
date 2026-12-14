@@ -105,3 +105,11 @@ A separate read-only feed now imports the Mofid repository's published research 
 - All seeded instrument observations have `order_candidate=false`; the endpoint always returns `research_only=true`, `affects_trade_direction=false`, `order_authorized=false`, and `live_orders_enabled=false`.
 
 The first D1 seed for 2026-12-14 is verified. The Mofid daily opportunity workflow is scheduled for 19:00 Tehran, after the 18:45 historical flow scan, so the next-session review can use both completed reports. A new scheduled Worker cycle is still required to verify automatic post-deployment ingestion end-to-end.
+
+
+### Scheduled ingestion verification — 2026-12-14
+
+- The after-hours flow report with 110 selected instruments and 110 successful history requests was published to `data/latest-afterhours-flow-scan.json`. The 110-row report has an explicit data-quality marker for seven `INSUFFICIENT_HISTORY` instruments; they must remain visible as incomplete observations, not be interpreted as flow signals.
+- The 19:00 Tehran daily scan was published and synced successfully to D1 during the first post-deployment full Worker cycle. It produced two research-only `momentum_20` candidates and zero Paper-eligible candidates.
+- That same Worker cycle rejected the flow report because the importer initially treated absent flow aggregates on `INSUFFICIENT_HISTORY` rows as malformed. Version **45** now accepts these explicitly marked incomplete rows, stores missing financial fields as SQL NULL, and derives the flow trade date from complete observations. This keeps incomplete rows auditable without creating numeric values or signals.
+- The next full 15-minute Worker cycle must confirm `flow.status=SYNCED`; do not call recurring flow ingestion proven until D1 contains the full 110-row scan ID. The first daily sync is proven; the first flow sync awaits the next cycle.
