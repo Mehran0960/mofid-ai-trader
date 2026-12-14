@@ -272,9 +272,14 @@ export async function syncMofidResearchReports(env, nowMs = Date.now()) {
       : { status: "REJECTED", error_code: validation.error_code };
   }
   const statuses = [flow.status, daily.status];
-  const status = statuses.includes("SYNCED") ? "SYNCED" :
-    statuses.includes("REJECTED") ? "PARTIAL" :
-    statuses.every(x => x === "UNCHANGED") ? "UNCHANGED" : "NOT_AVAILABLE";
+  const allSuccessful = statuses.every(x => x === "SYNCED" || x === "UNCHANGED");
+  const anySuccessful = statuses.some(x => x === "SYNCED" || x === "UNCHANGED");
+  const anyRejected = statuses.some(x => x === "REJECTED" || x === "ERROR");
+  const status = allSuccessful
+    ? (statuses.includes("SYNCED") ? "SYNCED" : "UNCHANGED")
+    : anySuccessful
+      ? "PARTIAL"
+      : anyRejected ? "ERROR" : "NOT_AVAILABLE";
   return { status, flow, daily, captured_at_ms: nowMs, research_only: true,
     order_authorized: false, live_orders_enabled: false };
 }
