@@ -82,17 +82,20 @@ export function validateFlowReport(report, nowMs) {
     return { ok: false, error_code: "FLOW_REPORT_FIELDS_INVALID" };
   }
   const tradeDate = dateText(report.observations[0]?.to_date);
-  if (!tradeDate || report.observations.some(row =>
-    !/^[0-9]{5,24}$/.test(String(row?.ins_code || "")) ||
-    !String(row?.symbol || "").trim() ||
-    !ALLOWED_ASSET_CLASSES.has(row?.asset_class) ||
-    !ALLOWED_FLOW_SIGNALS.has(row?.signal) ||
-    row?.order_candidate !== false ||
-    !Number.isInteger(row?.sessions) || row.sessions < 1 || row.sessions > 5 ||
-    (row?.legal_net_flow_rial !== null && !finite(row?.legal_net_flow_rial)) ||
-    (row?.real_net_flow_rial !== null && !finite(row?.real_net_flow_rial)) ||
-    (row?.turnover_rial_estimate !== null && !finite(row?.turnover_rial_estimate))
-  )) {
+  if (!tradeDate || report.observations.some(row => {
+    if (!/^[0-9]{5,24}$/.test(String(row?.ins_code || "")) ||
+        !String(row?.symbol || "").trim() ||
+        !ALLOWED_ASSET_CLASSES.has(row?.asset_class) ||
+        !ALLOWED_FLOW_SIGNALS.has(row?.signal) ||
+        row?.order_candidate !== false ||
+        !Number.isInteger(row?.sessions) || row.sessions < 1 || row.sessions > 5) return true;
+    const values = [row?.legal_net_flow_rial, row?.real_net_flow_rial, row?.turnover_rial_estimate];
+    if (row.signal === "INSUFFICIENT_HISTORY") {
+      return values.some(value => value != null && !finite(value));
+    }
+    return values.some(value => !finite(value)) ||
+      !finite(row?.legal_net_turnover_pct) || !finite(row?.real_net_turnover_pct);
+  })) {
     return { ok: false, error_code: "FLOW_OBSERVATION_INVALID" };
   }
   for (const [assetClass, row] of Object.entries(report.asset_flows)) {
@@ -187,8 +190,8 @@ async function persistFlowReport(env, report, validation) {
     ).bind(
       scanId, String(row.ins_code), String(row.symbol), row.asset_class, row.sessions,
       Number(row.confirmed_sessions) || 0, dateText(row.from_date), dateText(row.to_date),
-      row.legal_net_flow_rial, row.real_net_flow_rial, row.turnover_rial_estimate,
-      row.legal_net_turnover_pct, row.real_net_turnover_pct, row.signal,
+      row.legal_net_flow_rial ?? null, row.real_net_flow_rial ?? null, row.turnover_rial_estimate ?? null,
+      row.legal_net_turnover_pct ?? null, row.real_net_turnover_pct ?? null, row.signal,
       Number(row.market_turnover_rial) || 0, safeJson(row)
     ));
   }
