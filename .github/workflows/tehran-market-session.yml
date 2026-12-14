@@ -1,4 +1,5 @@
 name: Mofid Tehran market session — read-only data ingest
+# A main-branch workflow-file update also triggers one diagnostic ingestion run.
 
 on:
   workflow_dispatch:
