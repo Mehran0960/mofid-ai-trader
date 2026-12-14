@@ -62,7 +62,7 @@ async function fetchReport(url, nowMs) {
   }
 }
 
-function validateFlowReport(report, nowMs) {
+export function validateFlowReport(report, nowMs) {
   if (!report || report.data_status !== "DATA_COVERAGE_OK" ||
       report.source !== "TSETMC market-watch + full historical ClientType series" ||
       report.live_orders_enabled !== false || report.broker_orders_submitted !== false) {
@@ -113,7 +113,7 @@ function validateFlowReport(report, nowMs) {
   return { ok: true, tradeDate, capturedAtMs: timestamp };
 }
 
-function validateDailyReport(report, nowMs) {
+export function validateDailyReport(report, nowMs) {
   const timestamp = reportTimestamp(report);
   const tradeDate = dateText(report?.market_date);
   if (!report || !tradeDate || !timestamp ||
