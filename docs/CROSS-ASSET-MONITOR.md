@@ -91,3 +91,17 @@ The Mofid scanner may attach this context to its paper watch report without chan
 ### Fresh live-quote gate
 
 A full row count is not enough to call the market snapshot fresh: rows labelled `CLOSED_LAST_QUOTE` are not equivalent to live quotes. The shared `/trading-context` endpoint now requires at least **3 of the 15 monitored instruments** to have fresh quotes, as well as at least 70% total symbol coverage and a recent snapshot. If all prices are merely last-known closed-market quotes, the context is `DEGRADED` and the global regime is not promoted to an actionable research bias. This remains a research gate; it does not authorize orders.
+
+
+## Mofid-only research snapshot bridge
+
+A separate read-only feed now imports the Mofid repository's published research reports into the shared D1 database on the existing full-collection cycle (15-minute cadence). It is deliberately **not** folded into the shared `/trading-context` response, so Tabdeal cannot inherit Iran-equity-specific flow labels or candidates.
+
+- Source files: `data/latest-afterhours-flow-scan.json` and `data/latest-daily-opportunity-scan.json` in the Mofid repository.
+- D1 tables: `mofid_flow_scan_runs`, `mofid_flow_asset_class_summary`, `mofid_flow_instrument_observations`, `mofid_daily_scan_runs`, and `mofid_daily_scan_candidates`.
+- Read-only endpoint: `GET /mofid-research`.
+- The bridge validates source timestamps, instrument identifiers, asset classes, sample bounds and explicit no-order flags. Repeated report IDs are idempotent.
+- Daily candidate annotations and historical legal-person flow remain research evidence. They do not change signal scores, Paper eligibility, the macro regime or execution permissions.
+- All seeded instrument observations have `order_candidate=false`; the endpoint always returns `research_only=true`, `affects_trade_direction=false`, `order_authorized=false`, and `live_orders_enabled=false`.
+
+The first D1 seed for 2026-12-14 is verified. The Mofid daily opportunity workflow is scheduled for 19:00 Tehran, after the 18:45 historical flow scan, so the next-session review can use both completed reports. A new scheduled Worker cycle is still required to verify automatic post-deployment ingestion end-to-end.
