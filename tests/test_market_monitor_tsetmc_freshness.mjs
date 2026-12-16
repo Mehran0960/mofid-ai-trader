@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   MAX_DATA_AGE_SECONDS,
   classifyTsetmcEvent,
+  normalizeMarketWatchRow,
   hEvenToSeconds,
   tehranTradeDateFromHttpDateHeader
 } from "../cloudflare/mofid-market-monitor/market-watch-freshness.mjs";
@@ -15,6 +16,65 @@ const clock = {
 };
 
 assert.equal(MAX_DATA_AGE_SECONDS, 300);
+
+const compactQuote = normalizeMarketWatchRow({
+  lva: "فولاد",
+  lvc: "فولاد مبارکه",
+  pdv: 182400,
+  pDrCotVal: 0,
+  pcl: 182400,
+  pClosing: 0,
+  pf: 180000,
+  pmx: 182400,
+  pmn: 178000,
+  py: 177100,
+  pcpc: 5300,
+  qtj: 1289915,
+  qTotTran5J: 0,
+  qtc: 235280496000,
+  qTotCap: 0,
+  ztt: 351,
+  zTotTran: 0,
+  flow: 1
+});
+assert.deepEqual(compactQuote, {
+  symbol: "فولاد",
+  name: "فولاد مبارکه",
+  last: 182400,
+  close: 182400,
+  open: 180000,
+  high: 182400,
+  low: 178000,
+  previousClose: 177100,
+  changePct: 5300,
+  volume: 1289915,
+  value: 235280496000,
+  trades: 351,
+  flow: 1
+});
+
+const legacyQuote = normalizeMarketWatchRow({
+  lVal18AFC: "فملی",
+  lVal30: "ملی صنایع مس ایران",
+  pDrCotVal: 12345,
+  pClosing: 12300,
+  pFirst: 12200,
+  pMax: 12400,
+  pMin: 12100,
+  py: 12000,
+  pcpc: 345,
+  qTotTran5J: 1000,
+  qTotCap: 12345000,
+  zTotTran: 12,
+  flow: 1
+});
+assert.equal(legacyQuote.symbol, "فملی");
+assert.equal(legacyQuote.name, "ملی صنایع مس ایران");
+assert.equal(legacyQuote.last, 12345);
+assert.equal(legacyQuote.close, 12300);
+assert.equal(legacyQuote.volume, 1000);
+assert.equal(legacyQuote.value, 12345000);
+assert.equal(legacyQuote.trades, 12);
 assert.equal(hEvenToSeconds(100400), 10 * 3600 + 4 * 60);
 assert.equal(hEvenToSeconds(126099), null);
 assert.equal(tehranTradeDateFromHttpDateHeader("Wed, 16 Dec 2026 06:35:00 GMT"), tradeDate);
