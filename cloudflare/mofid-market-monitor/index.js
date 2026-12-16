@@ -1,3 +1,5 @@
+import { MAX_DATA_AGE_SECONDS, classifyTsetmcEvent, hEvenToSeconds, tehranTradeDateFromHttpDateHeader } from "./market-watch-freshness.mjs";
+
 const API_URLS = [
   "https://cdn.tsetmc.com/api/ClosingPrice/GetMarketWatch",
   "https://cdn10.tsetmc.com/api/ClosingPrice/GetMarketWatch"
@@ -5,7 +7,6 @@ const API_URLS = [
 const USER_AGENT = "mofid-equity-shadow/1.0";
 const MAX_SYMBOLS = 50;
 const RETENTION_DAYS = 30;
-const MAX_DATA_AGE_SECONDS = 300;
 const REQUEST_TIMEOUT_MS = 12000;
 const INSERT_SQL = "INSERT INTO market_snapshots (snapshot_slot_ms,captured_at_ms,trade_date,event_time,ins_code,symbol,instrument_name,flow,close_price,last_price,open_price,high_price,low_price,previous_close,change_pct,traded_volume,traded_value,trade_count,is_closed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(snapshot_slot_ms,ins_code) DO UPDATE SET captured_at_ms=excluded.captured_at_ms,trade_date=excluded.trade_date,event_time=excluded.event_time,symbol=excluded.symbol,instrument_name=excluded.instrument_name,flow=excluded.flow,close_price=excluded.close_price,last_price=excluded.last_price,open_price=excluded.open_price,high_price=excluded.high_price,low_price=excluded.low_price,previous_close=excluded.previous_close,change_pct=excluded.change_pct,traded_volume=excluded.traded_volume,traded_value=excluded.traded_value,trade_count=excluded.trade_count,is_closed=excluded.is_closed";
 
@@ -52,16 +53,6 @@ function numeric(value) {
   if (value === null || value === undefined || value === "") return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
-}
-
-function hEvenToSeconds(value) {
-  const time = Math.trunc(Number(value));
-  if (!Number.isFinite(time) || time < 0) return null;
-  const hours = Math.floor(time / 10000);
-  const minutes = Math.floor((time % 10000) / 100);
-  const seconds = time % 100;
-  if (hours > 23 || minutes > 59 || seconds > 59) return null;
-  return hours * 3600 + minutes * 60 + seconds;
 }
 
 function safeCode(value) {
@@ -135,12 +126,19 @@ async function fetchMarketOverview(clock) {
     const payload = await upstream.json();
     const overview = payload && payload.marketOverview;
     if (!overview || typeof overview !== "object") return null;
-    const eventDate = Number(overview.marketActivityDEven || overview.lastDataDEven);
-    const eventTime = Number(overview.marketActivityHEven || overview.lastDataHEven);
-    const eventSeconds = hEvenToSeconds(eventTime);
-    if (eventDate !== clock.tradeDate || eventSeconds === null) return null;
-    const ageSeconds = clock.seconds - eventSeconds;
-    if (ageSeconds < -30 || ageSeconds > MAX_DATA_AGE_SECONDS) return null;
+    const eventDate = Number(overview.marketActivityDEven ?? overview.lastDataDEven ?? 0);
+    const eventTime = Number(overview.marketActivityHEven ?? overview.lastDataHEven);
+    const dateHeader = upstream.headers.get("date");
+    const headerMs = dateHeader ? Date.parse(dateHeader) : NaN;
+    const freshness = classifyTsetmcEvent(
+      { dEven: eventDate, hEven: eventTime },
+      clock,
+      {
+        sourceTradeDate: tehranTradeDateFromHttpDateHeader(dateHeader),
+        sourceAgeSeconds: Number.isFinite(headerMs) ? Math.abs(Date.now() - headerMs) / 1000 : null
+      }
+    );
+    if (!freshness.eligible) return null;
     return {
       indexValue: numeric(overview.indexLastValue),
       indexChange: numeric(overview.indexChange),
@@ -148,8 +146,8 @@ async function fetchMarketOverview(clock) {
       equalWeightedIndexChange: numeric(overview.indexEqualWeightedChange),
       marketState: String(overview.marketState ?? "").slice(0, 40),
       marketStateTitle: String(overview.marketStateTitle ?? "").slice(0, 120),
-      eventDate,
-      eventTime,
+      eventDate: freshness.eventDate,
+      eventTime: freshness.eventTime,
       fresh: 1
     };
   } catch {
@@ -224,7 +222,9 @@ async function collectMarketWatch(env, startedAt) {
         headers: {
           "user-agent": USER_AGENT,
           "accept": "application/json,text/plain,*/*",
-          "referer": "https://www.tsetmc.com/"
+          "referer": "https://www.tsetmc.com/",
+          "cache-control": "no-cache",
+          "pragma": "no-cache"
         },
         redirect: "manual",
         signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, 8000))
@@ -244,18 +244,27 @@ async function collectMarketWatch(env, startedAt) {
         continue;
       }
 
+      const dateHeader = upstream.headers.get("date");
+      const headerMs = dateHeader ? Date.parse(dateHeader) : NaN;
+      const sourceTradeDate = tehranTradeDateFromHttpDateHeader(dateHeader);
+      const sourceAgeSeconds = Number.isFinite(headerMs)
+        ? Math.abs(startedAt - headerMs) / 1000
+        : null;
       let currentRows = 0;
+      let inferredDateRows = 0;
       let maxCurrentEventSeconds = -1;
       let candidateLatestDate = 0;
       for (const row of candidateRows) {
         const eventDate = Number(row?.dEven);
-        if (!Number.isInteger(eventDate) || eventDate < 20100101) continue;
-        if (eventDate > candidateLatestDate) candidateLatestDate = eventDate;
-        const eventSeconds = hEvenToSeconds(row?.hEven);
-        if (eventDate === clock.tradeDate && eventSeconds !== null) {
+        if (Number.isInteger(eventDate) && eventDate >= 20100101) {
+          candidateLatestDate = Math.max(candidateLatestDate, eventDate);
+        }
+        const freshness = classifyTsetmcEvent(row, clock, { sourceTradeDate, sourceAgeSeconds });
+        if (freshness.eligible) {
           currentRows++;
-          if (eventSeconds > maxCurrentEventSeconds) {
-            maxCurrentEventSeconds = eventSeconds;
+          if (freshness.dateMode === "INFERRED_FROM_CURRENT_HTTP_DATE") inferredDateRows++;
+          if (freshness.eventSeconds > maxCurrentEventSeconds) {
+            maxCurrentEventSeconds = freshness.eventSeconds;
           }
         }
       }
@@ -265,6 +274,9 @@ async function collectMarketWatch(env, startedAt) {
         host: new URL(apiUrl).hostname,
         httpStatus: upstream.status,
         currentRows,
+        inferredDateRows,
+        sourceTradeDate,
+        sourceAgeSeconds,
         maxCurrentEventSeconds,
         latestObservedDate: candidateLatestDate
       });
@@ -420,15 +432,16 @@ async function collectMarketWatch(env, startedAt) {
   let maxEventTime = null;
   let maxEventDate = null;
   let sameDayRows = 0;
+  let inferredDateRows = 0;
   for (const row of raw) {
-    const eventDate = Number(row.dEven);
-    const eventSeconds = hEvenToSeconds(row.hEven);
-    if (eventDate === clock.tradeDate && eventSeconds !== null) {
+    const freshness = classifyTsetmcEvent(row, clock, chosenSource);
+    if (freshness.eligible) {
       sameDayRows++;
-      if (eventSeconds > maxEventSeconds) {
-        maxEventSeconds = eventSeconds;
-        maxEventTime = Number(row.hEven);
-        maxEventDate = eventDate;
+      if (freshness.dateMode === "INFERRED_FROM_CURRENT_HTTP_DATE") inferredDateRows++;
+      if (freshness.eventSeconds > maxEventSeconds) {
+        maxEventSeconds = freshness.eventSeconds;
+        maxEventTime = freshness.eventTime;
+        maxEventDate = freshness.eventDate;
       }
     }
   }
@@ -447,7 +460,9 @@ async function collectMarketWatch(env, startedAt) {
     await logRun(env, {
       runId, startedAt, tehranDate: clock.date, tehranTime: clock.time,
       status: "STALE_DATA", httpStatus, sourceRows: raw.length,
-      noteCode: ("NO_CURRENT_DATE_" + String(latestObservedDate || "NONE") +
+      noteCode: ("NO_CURRENT_ROWS_HTTP_DATE_" +
+        String(chosenSource?.sourceTradeDate || "MISSING") + "_AGE_" +
+        String(chosenSource?.sourceAgeSeconds === null ? "UNKNOWN" : Math.round(chosenSource.sourceAgeSeconds)) +
         "_ROWS_" + String(observedCurrentDayRows) + "_FIELDS_" + schemaHint).slice(0, 96)
     });
     console.warn(JSON.stringify({
@@ -479,17 +494,17 @@ async function collectMarketWatch(env, startedAt) {
     const value = numeric(row.qTotCap);
     const volume = numeric(row.qTotTran5J);
     const trades = numeric(row.zTotTran);
-    const eventDate = Number(row.dEven);
-    const eventTime = Number(row.hEven);
-    const eventSeconds = hEvenToSeconds(eventTime);
-    const rowAgeSeconds = eventSeconds === null ? null : clock.seconds - eventSeconds;
+    const freshness = classifyTsetmcEvent(row, clock, chosenSource);
+    const eventDate = freshness.eventDate ?? null;
+    const eventTime = freshness.eventTime ?? Number(row.hEven);
+    const rowAgeSeconds = freshness.ageSeconds ?? null;
     const isClosed = row.iClose === true || Number(row.iClose) === 1;
     // A fresh market-wide timestamp does not make every instrument fresh.
-    // Reject each instrument with an old or future event time independently.
+    // dEven=0 is inferred only when the HTTP Date header independently confirms
+    // today's Tehran date; each instrument still needs a fresh in-session hEven.
     if (!insCode || !symbol || last === null || last <= 0 ||
-        close === null || close <= 0 || eventDate !== clock.tradeDate ||
-        eventSeconds === null || rowAgeSeconds === null ||
-        rowAgeSeconds < -30 || rowAgeSeconds > MAX_DATA_AGE_SECONDS ||
+        close === null || close <= 0 || !freshness.eligible ||
+        eventDate !== clock.tradeDate || rowAgeSeconds === null ||
         isClosed || (value ?? 0) <= 0 || (trades ?? 0) <= 0) continue;
 
     normalised.push({
@@ -566,7 +581,7 @@ async function collectMarketWatch(env, startedAt) {
     status: "OK", httpStatus, sourceRows: raw.length,
     selectedRows: saved.count, maxEventTime, maxEventDate,
     freshnessSeconds: ageSeconds,
-    noteCode: ("CURRENT_SESSION_DATA_STORED_" + (selectedSourceHost || "UNKNOWN")).slice(0, 96)
+    noteCode: ("CURRENT_SESSION_DATA_STORED_" + (selectedSourceHost || "UNKNOWN") + "_" + (inferredDateRows ? "HTTP_DATE_INFERRED" : "EXPLICIT_DATE")).slice(0, 96)
   });
 
   console.info(JSON.stringify({
