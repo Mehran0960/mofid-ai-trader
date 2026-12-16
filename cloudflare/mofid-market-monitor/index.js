@@ -1,4 +1,4 @@
-import { MAX_DATA_AGE_SECONDS, classifyTsetmcEvent, hEvenToSeconds, tehranTradeDateFromHttpDateHeader } from "./market-watch-freshness.mjs";
+import { MAX_DATA_AGE_SECONDS, classifyTsetmcEvent, normalizeMarketWatchRow, tehranTradeDateFromHttpDateHeader } from "./market-watch-freshness.mjs";
 
 const API_URLS = [
   "https://cdn.tsetmc.com/api/ClosingPrice/GetMarketWatch",
@@ -488,12 +488,13 @@ async function collectMarketWatch(env, startedAt) {
   const normalised = [];
   for (const row of raw) {
     const insCode = safeCode(row.insCode);
-    const symbol = String(row.lVal18AFC ?? "").trim();
-    const last = numeric(row.pDrCotVal);
-    const close = numeric(row.pClosing);
-    const value = numeric(row.qTotCap);
-    const volume = numeric(row.qTotTran5J);
-    const trades = numeric(row.zTotTran);
+    const quote = normalizeMarketWatchRow(row);
+    const symbol = quote.symbol;
+    const last = quote.last;
+    const close = quote.close;
+    const value = quote.value;
+    const volume = quote.volume;
+    const trades = quote.trades;
     const freshness = classifyTsetmcEvent(row, clock, chosenSource);
     const eventDate = freshness.eventDate ?? null;
     const eventTime = freshness.eventTime ?? Number(row.hEven);
@@ -510,15 +511,15 @@ async function collectMarketWatch(env, startedAt) {
     normalised.push({
       insCode,
       symbol,
-      name: String(row.lVal30 ?? "").trim().slice(0, 120),
-      flow: numeric(row.flow),
+      name: quote.name,
+      flow: quote.flow,
       close,
       last,
-      open: numeric(row.pFirst),
-      high: numeric(row.pMax),
-      low: numeric(row.pMin),
-      previousClose: numeric(row.py),
-      changePct: numeric(row.pcpc),
+      open: quote.open,
+      high: quote.high,
+      low: quote.low,
+      previousClose: quote.previousClose,
+      changePct: quote.changePct,
       volume,
       value,
       trades,
