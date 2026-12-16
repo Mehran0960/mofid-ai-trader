@@ -133,7 +133,7 @@ jobs:
                           )
                           result["d_even_zero_rows"] = sum(
                               1 for row in rows
-                              if isinstance(row, dict) and str(row.get("dEven") or "").strip() == "0"
+                              if isinstance(row, dict) and str(row.get("dEven") if row.get("dEven") is not None else "").strip() == "0"
                           )
                       break
               except Exception as exc:
