@@ -17,9 +17,10 @@ from mofid.market_data import (
 
 
 class FakeResponse:
-    def __init__(self, body, status=200):
+    def __init__(self, body, status=200, headers=None):
         self.body = body
         self.status = status
+        self.headers = headers or {}
 
     def __enter__(self):
         return self
@@ -69,6 +70,25 @@ class MarketDataSourceTests(unittest.TestCase):
         request = urlopen.call_args.args[0]
         self.assertEqual(request.headers["Origin"], "https://www.tsetmc.com")
         self.assertEqual(request.headers["Referer"], "https://www.tsetmc.com/")
+
+    @patch("mofid.market_data.urlopen")
+    def test_market_watch_captures_freshness_metadata_from_http_date(self, urlopen):
+        date_header = "Wed, 09 Dec 2026 06:30:00 GMT"
+        urlopen.return_value = FakeResponse(
+            b'{"marketwatch":[{"insCode":"123","dEven":0,"hEven":100000}]}',
+            headers={"Date": date_header},
+        )
+        result = fetch_market_watch()
+        self.assertEqual(result["source_date_header"], date_header)
+        self.assertEqual(result["source_response_tehran_date"], 20261209)
+        self.assertIsInstance(result["source_date_age_seconds"], float)
+
+    @patch("mofid.market_data.urlopen")
+    def test_market_watch_without_http_date_does_not_invent_response_date(self, urlopen):
+        urlopen.return_value = FakeResponse(b'{"marketwatch":[{"insCode":"123"}]}')
+        result = fetch_market_watch()
+        self.assertIsNone(result["source_response_tehran_date"])
+        self.assertIsNone(result["source_date_age_seconds"])
 
     @patch("mofid.market_data.urlopen")
     def test_market_watch_retries_temporary_http_error(self, urlopen):
