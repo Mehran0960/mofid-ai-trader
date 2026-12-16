@@ -28,6 +28,8 @@ on:
       - "cloudflare/mofid-cross-asset-watch/**"
       - "cloudflare/workers/mofid-cross-asset-watch/**"
       - "cloudflare/mofid-broker-market-feed/**"
+      - "cloudflare/mofid-market-monitor/**"
+      - "cloudflare/workers/mofid-market-monitor/**"
       - "tests/**"
       - "README.md"
       - "docs/**"
