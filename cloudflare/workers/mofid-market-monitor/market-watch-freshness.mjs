@@ -32,6 +32,52 @@ export function tehranTradeDateFromHttpDateHeader(value) {
   return Number(values.year + values.month + values.day);
 }
 
+
+function finiteNumber(...values) {
+  for (const value of values) {
+    if (value === null || value === undefined || value === "" || typeof value === "boolean") continue;
+    const parsed = Number(String(value).replace(/,/g, "").trim());
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function positiveNumber(...values) {
+  for (const value of values) {
+    const parsed = finiteNumber(value);
+    if (parsed !== null && parsed > 0) return parsed;
+  }
+  return null;
+}
+
+function nonEmptyString(...values) {
+  for (const value of values) {
+    if (value === null || value === undefined) continue;
+    const parsed = String(value).trim();
+    if (parsed) return parsed;
+  }
+  return "";
+}
+
+export function normalizeMarketWatchRow(row) {
+  const item = row && typeof row === "object" ? row : {};
+  return {
+    symbol: nonEmptyString(item.lva, item.lVal18AFC, item.symbol),
+    name: nonEmptyString(item.lvc, item.lVal30, item.name).slice(0, 120),
+    last: positiveNumber(item.pdv, item.pDrCotVal, item.pl, item.last),
+    close: positiveNumber(item.pcl, item.pClosing, item.close),
+    open: positiveNumber(item.pf, item.pFirst, item.open),
+    high: positiveNumber(item.pmx, item.pMax, item.high),
+    low: positiveNumber(item.pmn, item.pMin, item.low),
+    previousClose: positiveNumber(item.py, item.yClose, item.previousClose),
+    changePct: finiteNumber(item.pcpc, item.changePct, item.change_pct),
+    volume: positiveNumber(item.qtj, item.qTotTran5J, item.volume, item.traded_volume),
+    value: positiveNumber(item.qtc, item.qTotCap, item.value, item.traded_value),
+    trades: positiveNumber(item.ztt, item.zTotTran, item.trades, item.trade_count),
+    flow: finiteNumber(item.flow)
+  };
+}
+
 export function classifyTsetmcEvent(row, clock, source = {}) {
   const rawDate = row && row.dEven;
   const parsedDate = Number(rawDate);
