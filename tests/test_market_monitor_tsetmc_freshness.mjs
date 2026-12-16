@@ -15,7 +15,7 @@ const clock = {
 };
 
 assert.equal(MAX_DATA_AGE_SECONDS, 300);
-assert.equal(hEvenToSeconds(100400), 10 * 3600 + 40);
+assert.equal(hEvenToSeconds(100400), 10 * 3600 + 4 * 60);
 assert.equal(hEvenToSeconds(126099), null);
 assert.equal(tehranTradeDateFromHttpDateHeader("Wed, 16 Dec 2026 06:35:00 GMT"), tradeDate);
 assert.equal(tehranTradeDateFromHttpDateHeader("not a date"), null);
