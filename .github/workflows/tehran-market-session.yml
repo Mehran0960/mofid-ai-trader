@@ -29,6 +29,8 @@ on:
       - "mofid/market_sessions.py"
       - "mofid/smart_money.py"
       - "cloudflare/mofid-broker-market-feed/**"
+      - "cloudflare/mofid-market-monitor/**"
+      - "cloudflare/workers/mofid-market-monitor/**"
       - "tests/test_live_market_ingest.py"
       - ".github/workflows/tehran-market-session.yml"
 
@@ -69,37 +71,74 @@ jobs:
         run: |
           python - <<'PY'
           import json
-          from datetime import datetime
+          from datetime import datetime, timezone
+          from email.utils import parsedate_to_datetime
+          from urllib.parse import urlencode
+          from urllib.request import Request, urlopen
           from zoneinfo import ZoneInfo
-          from mofid.market_data import fetch_market_watch
 
           now = datetime.now(ZoneInfo("Asia/Tehran"))
-          try:
-              snapshot = fetch_market_watch(timeout=12, retries=0)
-              rows = snapshot.get("rows", [])
-              today = now.strftime("%Y%m%d")
-              rows_for_today = sum(
-                  1 for row in rows
-                  if isinstance(row, dict) and str(row.get("dEven") or "").strip() == today
-              )
-              print(json.dumps({
-                  "probe": "TSETMC_PUBLIC_CDN",
-                  "source_reachable": True,
-              "source_host": snapshot.get("source_host"),
-                  "rows_received": len(rows),
-                  "rows_marked_for_tehran_date": rows_for_today,
-                  "observed_at_tehran": now.isoformat(timespec="seconds"),
-                  "purpose": "NETWORK_REACHABILITY_ONLY_NO_QUOTE_INGESTION"
-              }))
-          except Exception as exc:
-              print(json.dumps({
-                  "probe": "TSETMC_PUBLIC_CDN",
-                  "source_reachable": False,
-                  "error_type": type(exc).__name__,
-                  "observed_at_tehran": now.isoformat(timespec="seconds"),
-                  "purpose": "NETWORK_REACHABILITY_ONLY_NO_QUOTE_INGESTION"
-              }))
-          PY
+          params = [
+              ("market", "0"), ("industrialGroup", ""),
+              *[(f"paperTypes[{i}]", str(i + 1)) for i in range(9)],
+              ("showTraded", "false"), ("withBestLimits", "false"),
+              ("hEven", "0"), ("RefID", "0")
+          ]
+          headers = {
+              "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+              "Accept": "application/json,text/plain,*/*",
+              "Referer": "https://www.tsetmc.com/",
+              "Origin": "https://www.tsetmc.com",
+              "Cache-Control": "no-cache",
+              "Pragma": "no-cache",
+          }
+          targets = [
+              "https://cdn.tsetmc.com/api/ClosingPrice/GetMarketWatch",
+              "https://cdn10.tsetmc.com/api/ClosingPrice/GetMarketWatch",
+          ]
+          result = {
+              "probe": "TSETMC_PUBLIC_CDN",
+              "source_reachable": False,
+              "rows_received": 0,
+              "rows_marked_for_tehran_date": 0,
+              "d_even_zero_rows": 0,
+              "http_date_header_present": False,
+              "http_date_tehran_date": None,
+              "http_date_age_seconds": None,
+              "observed_at_tehran": now.isoformat(timespec="seconds"),
+              "purpose": "NETWORK_AND_DATE_SCHEMA_DIAGNOSTIC_ONLY_NO_QUOTE_INGESTION",
+          }
+          for base in targets:
+              try:
+                  request = Request(base + "?" + urlencode(params), headers=headers, method="GET")
+                  with urlopen(request, timeout=12) as response:
+                      if response.status != 200:
+                          result["last_http_status"] = response.status
+                          continue
+                      payload = json.loads(response.read(12_000_000).decode("utf-8-sig"))
+                      rows = payload.get("marketwatch", []) if isinstance(payload, dict) else []
+                      date_header = response.headers.get("Date")
+                      result["source_reachable"] = True
+                      result["source_host"] = base.split("/")[2]
+                      result["rows_received"] = len(rows) if isinstance(rows, list) else 0
+                      result["http_date_header_present"] = bool(date_header)
+                      if date_header:
+                          server_time = parsedate_to_datetime(date_header)
+                          result["http_date_tehran_date"] = server_time.astimezone(now.tzinfo).strftime("%Y%m%d")
+                          result["http_date_age_seconds"] = round(abs((datetime.now(timezone.utc) - server_time.astimezone(timezone.utc)).total_seconds()), 2)
+                      if isinstance(rows, list):
+                          result["rows_marked_for_tehran_date"] = sum(
+                              1 for row in rows
+                              if isinstance(row, dict) and str(row.get("dEven") or "").strip() == now.strftime("%Y%m%d")
+                          )
+                          result["d_even_zero_rows"] = sum(
+                              1 for row in rows
+                              if isinstance(row, dict) and str(row.get("dEven") or "").strip() == "0"
+                          )
+                      break
+              except Exception as exc:
+                  result["last_error_type"] = type(exc).__name__
+          print(json.dumps(result, ensure_ascii=False))
 
       - name: Probe official TSE ETF and debt gateway (read-only)
         if: github.event_name != 'schedule'
