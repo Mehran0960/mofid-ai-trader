@@ -10,6 +10,8 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from zoneinfo import ZoneInfo
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -25,6 +27,8 @@ USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
+TEHRAN = ZoneInfo("Asia/Tehran")
+MAX_SOURCE_HTTP_DATE_AGE_SECONDS = 180
 
 
 class MarketDataUnavailable(RuntimeError):
@@ -61,12 +65,17 @@ def fetch_market_watch(
     ]
     body_rows = None
     source_host = None
+    source_date_header = None
+    source_response_tehran_date = None
+    source_date_age_seconds = None
     last_error: MarketDataUnavailable | None = None
     headers = {
         "User-Agent": USER_AGENT,
         "Accept": "application/json,text/plain,*/*",
         "Referer": "https://www.tsetmc.com/",
         "Origin": "https://www.tsetmc.com",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
     }
 
     # The secondary TSETMC CDN is an established mirror also used by the
@@ -84,6 +93,7 @@ def fetch_market_watch(
                             f"market-data HTTP status {status}"
                         )
                         break
+                    response_date = getattr(response, "headers", {}).get("Date")
                     body = response.read(12_000_000)
                 try:
                     payload = json.loads(body.decode("utf-8-sig"))
@@ -111,6 +121,22 @@ def fetch_market_watch(
 
                 body_rows = candidate_rows
                 source_host = source_url.split("/", 3)[2]
+                source_date_header = response_date
+                if isinstance(response_date, str) and response_date.strip():
+                    try:
+                        parsed_source_date = parsedate_to_datetime(response_date)
+                        if parsed_source_date.tzinfo is None:
+                            parsed_source_date = parsed_source_date.replace(tzinfo=timezone.utc)
+                        parsed_source_date = parsed_source_date.astimezone(timezone.utc)
+                        source_response_tehran_date = int(
+                            parsed_source_date.astimezone(TEHRAN).strftime("%Y%m%d")
+                        )
+                        source_date_age_seconds = abs(
+                            (datetime.now(timezone.utc) - parsed_source_date).total_seconds()
+                        )
+                    except (TypeError, ValueError, OverflowError):
+                        source_response_tehran_date = None
+                        source_date_age_seconds = None
                 break
             except HTTPError as exc:
                 # Retry only temporary upstream throttling/server errors.
@@ -156,6 +182,9 @@ def fetch_market_watch(
     return {
         "source": "TSETMC public market-watch endpoint",
         "source_host": source_host,
+        "source_date_header": source_date_header,
+        "source_response_tehran_date": source_response_tehran_date,
+        "source_date_age_seconds": source_date_age_seconds,
         "fetched_at_utc": datetime.now(timezone.utc).isoformat(),
         "row_count": len(body_rows),
         "rows": body_rows,
