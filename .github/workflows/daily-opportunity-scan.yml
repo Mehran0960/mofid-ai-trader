@@ -1,9 +1,10 @@
-name: Mofid daily opportunity scan (paper only)
+name: Mofid nightly opportunity and risk scan (paper only)
 
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 19 * * SAT,SUN,MON,TUE,WED"
+    # Run after the 18:45 Tehran historical-flow scan, with time for its report to publish.
+    - cron: "0 20 * * SAT,SUN,MON,TUE,WED"
       timezone: "Asia/Tehran"
   push:
     branches:
@@ -61,7 +62,7 @@ jobs:
       - name: Run unit and safety tests
         run: python -m unittest discover -s tests -v
 
-      - name: Evaluate after-hours scan window (Tehran time)
+      - name: Evaluate nightly report window (Tehran time)
         id: scan-window
         env:
           EVENT_NAME: ${{ github.event_name }}
