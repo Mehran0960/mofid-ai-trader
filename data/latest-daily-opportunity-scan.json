@@ -1,12 +1,12 @@
 {
-  "generated_at_tehran": "2026-12-14T23:39:10+03:30",
-  "market_date": 20261214,
-  "requested_market_date": 20261214,
-  "market_date_source": "REQUESTED_MARKET_DATE_CONFIRMED",
+  "generated_at_tehran": "2026-12-16T04:46:01+03:30",
+  "market_date": 20261215,
+  "requested_market_date": 20261216,
+  "market_date_source": "FALLBACK_TO_LATEST_SHARED_DAILY_HISTORY",
   "universe_source": "TSETMC_MARKET_WATCH_UNIVERSE_ONLY",
   "universe_selection": {
     "policy": "CLASS_BALANCED_ROTATING_TURNOVER",
-    "rotation_slot": 20801,
+    "rotation_slot": 20803,
     "class_limits": {
       "equity": 20,
       "fixed_income": 10,
@@ -24,74 +24,74 @@
   },
   "selected_symbols": 50,
   "symbols_queried_for_history": 50,
-  "symbols_with_any_history": 36,
-  "symbols_with_history": 14,
-  "symbols_with_short_history": 22,
-  "symbols_with_empty_history": 14,
+  "symbols_with_any_history": 35,
+  "symbols_with_history": 20,
+  "symbols_with_short_history": 15,
+  "symbols_with_empty_history": 15,
   "history_failures": 0,
   "strategy_diagnostics": {
     "trend_confluence": {
-      "evaluated_symbols": 14,
-      "candidates": 1,
+      "evaluated_symbols": 20,
+      "candidates": 0,
       "blocked_by_regime": false,
       "rejections": {
-        "RSI_RANGE": 12,
-        "EMA_TREND": 3,
-        "EMA_MOMENTUM": 3,
-        "ABOVE_VWAP": 3,
-        "RELATIVE_VOLUME": 4,
-        "ATR_INVALID": 1
+        "RSI_RANGE": 17,
+        "RELATIVE_VOLUME": 13,
+        "ATR_INVALID": 3,
+        "EMA_TREND": 6,
+        "EMA_MOMENTUM": 6,
+        "ABOVE_VWAP": 4
       }
     },
     "breakout_20": {
-      "evaluated_symbols": 14,
+      "evaluated_symbols": 20,
       "candidates": 0,
       "blocked_by_regime": false,
       "rejections": {
-        "RSI_RANGE": 11,
-        "PRIOR_20_BAR_BREAKOUT": 6,
-        "EMA_TREND": 2,
-        "EMA50_RISING": 2,
-        "RELATIVE_VOLUME": 4,
-        "ATR_INVALID": 1
+        "PRIOR_20_BAR_BREAKOUT": 12,
+        "RSI_RANGE": 16,
+        "RELATIVE_VOLUME": 12,
+        "ATR_INVALID": 3,
+        "EMA_TREND": 1,
+        "EMA50_RISING": 3
       }
     },
     "trend_pullback": {
-      "evaluated_symbols": 14,
+      "evaluated_symbols": 20,
       "candidates": 0,
       "blocked_by_regime": false,
       "rejections": {
-        "PULLBACK_RECOVERY": 13,
-        "RSI_RANGE": 12,
-        "LONG_TREND": 2,
-        "EMA50_RISING": 2,
-        "RELATIVE_VOLUME": 4,
-        "ATR_INVALID": 1
+        "PULLBACK_RECOVERY": 17,
+        "RSI_RANGE": 17,
+        "RELATIVE_VOLUME": 10,
+        "ATR_INVALID": 3,
+        "LONG_TREND": 1,
+        "EMA50_RISING": 3
       }
     },
     "momentum_20": {
-      "evaluated_symbols": 14,
-      "candidates": 2,
+      "evaluated_symbols": 20,
+      "candidates": 1,
       "blocked_by_regime": false,
       "rejections": {
-        "RSI_RANGE": 11,
-        "LONG_TREND": 2,
-        "PRICE_ABOVE_EMA20": 3,
-        "POSITIVE_ROC20": 3,
-        "RELATIVE_VOLUME": 4,
-        "ATR_INVALID": 1
+        "RSI_RANGE": 16,
+        "RELATIVE_VOLUME": 11,
+        "ATR_INVALID": 3,
+        "LONG_TREND": 1,
+        "PRICE_ABOVE_EMA20": 6,
+        "POSITIVE_ROC20": 5
       }
     },
     "mean_reversion": {
-      "evaluated_symbols": 14,
+      "evaluated_symbols": 20,
       "candidates": 0,
       "blocked_by_regime": false,
       "rejections": {
-        "OVERSOLD_RECOVERY": 13,
-        "LONG_TREND": 2,
-        "ABOVE_EMA100": 2,
-        "RELATIVE_VOLUME": 4,
-        "ATR_INVALID": 1
+        "OVERSOLD_RECOVERY": 17,
+        "RELATIVE_VOLUME": 10,
+        "ATR_INVALID": 3,
+        "LONG_TREND": 1,
+        "ABOVE_EMA100": 1
       }
     }
   },
@@ -100,23 +100,23 @@
   "paper_eligible_candidates": [],
   "top_opportunities": [],
   "market_regime": "NEUTRAL",
-  "market_regime_reason": "MIXED_OR_SINGLE_SOURCE_BREADTH_REDUCED_RISK",
+  "market_regime_reason": "SINGLE_SOURCE_BULL_REDUCED_RISK",
   "live_context_regime": "UNKNOWN",
-  "daily_history_regime": "NEUTRAL",
-  "daily_advance_ratio": 0.5384615384615384,
+  "daily_history_regime": "BULL",
+  "daily_advance_ratio": 0.8823529411764706,
   "virtual_capital_rial": 100000000,
   "status": "RESEARCH_CANDIDATES_ONLY",
   "paper_state_source": "RESTORED_FROM_ACTIONS_CACHE",
   "shared_macro_context": {
     "status": "RESEARCH_CONTEXT_READY",
     "reason": null,
-    "captured_at": "2026-12-14T20:09:11.690Z",
-    "age_ms": 50,
+    "captured_at": "2026-12-16T01:16:02.458Z",
+    "age_ms": 24,
     "global_regime": "RISK_OFF",
     "market_regime_status": "RESEARCH_CONTEXT_ONLY",
-    "summary_fa": "Uncertain market conditions with potential for instability.",
-    "analysis_status": "OK",
-    "analysis_available": true,
+    "summary_fa": "",
+    "analysis_status": "INVALID_OUTPUT",
+    "analysis_available": false,
     "core_quality_checks": {
       "monitor": true,
       "quotes": true,
@@ -131,81 +131,63 @@
     },
     "recent_headlines": [
       {
-        "title": "Principal says customers can view accounts after outage, but full functionality not yet restored",
+        "title": "Japan exports growth in November sharply misses estimates, imports overshoot expectations",
         "source": "CNBC Markets",
-        "url": "https://www.cnbc.com/2026/12/14/principal-financial-401k-outage.html",
-        "published_at_ms": 1797278810000,
-        "captured_at_ms": 1797278916000
+        "url": "https://www.cnbc.com/2026/12/16/japan-exports-april-trade.html",
+        "published_at_ms": 1797382947000,
+        "captured_at_ms": 1797383676000
       },
       {
-        "title": "If AI volatility is wrecking your portfolio, check out this sleepy industrial giant, says Mike Khouw",
-        "source": "CNBC Markets",
-        "url": "https://www.cnbc.com/2026/12/14/if-ai-volatility-is-wrecking-your-portfolio-check-out-this-sleepy-industrial-giant-says-mike-khouw.html",
-        "published_at_ms": 1797277674000,
-        "captured_at_ms": 1797278916000
+        "title": "Iran war live: Tehran moves to ‘break’ US blockade as orders go out",
+        "source": "Al Jazeera",
+        "url": "https://www.aljazeera.com/news/liveblog/2026/12/16/iran-war-live-tehran-moves-to-break-the-blockade-as-orders-go-out?traffic_source=rss",
+        "published_at_ms": 1797379200000,
+        "captured_at_ms": 1797383676000
       },
       {
-        "title": "Invest in gold?: The price outlook for 2027 as the market, U.S. dollar and rates weigh on metals",
-        "source": "CNBC Markets",
-        "url": "https://www.cnbc.com/2026/12/14/should-you-invest-in-gold-in-2027.html",
-        "published_at_ms": 1797277402000,
-        "captured_at_ms": 1797278916000
-      },
-      {
-        "title": "ذخیره‌سازی سوخت جایگزین در ۳ استان شمالی کشور",
-        "source": "IRNA — Iran Economy",
-        "url": "https://www.irna.ir/news/86350041/%D8%B0%D8%AE%DB%8C%D8%B1%D9%87-%D8%B3%D8%A7%D8%B2%DB%8C-%D8%B3%D9%88%D8%AE%D8%AA-%D8%AC%D8%A7%DB%8C%DA%AF%D8%B2%DB%8C%D9%86-%D8%AF%D8%B1-%DB%B3-%D8%A7%D8%B3%D8%AA%D8%A7%D9%86-%D8%B4%D9%85%D8%A7%D9%84%DB%8C-%DA%A9%D8%B4%D9%88%D8%B1",
-        "published_at_ms": 1797277366000,
-        "captured_at_ms": 1797278916000
-      },
-      {
-        "title": "Principal outage: Darden, Stanley Black & Decker flag 401(k) disruption",
-        "source": "CNBC Markets",
-        "url": "https://www.cnbc.com/2026/12/14/principal-outage-401k.html",
-        "published_at_ms": 1797277223000,
-        "captured_at_ms": 1797278916000
-      },
-      {
-        "title": "میانگین موزون برق آزاد با تحویل در آذرماه کمتر از ۲۰ هزار تومان بود",
-        "source": "IRNA — Iran Economy",
-        "url": "https://www.irna.ir/news/86349920/%D9%85%DB%8C%D8%A7%D9%86%DA%AF%DB%8C%D9%86-%D9%85%D9%88%D8%B2%D9%88%D9%86-%D8%A8%D8%B1%D9%82-%D8%A2%D8%B2%D8%A7%D8%AF-%D8%A8%D8%A7-%D8%AA%D8%AD%D9%88%DB%8C%D9%84-%D8%AF%D8%B1-%D8%A2%D8%B0%D8%B1%D9%85%D8%A7%D9%87-%DA%A9%D9%85%D8%AA%D8%B1-%D8%A7%D8%B2-%DB%B2%DB%B0-%D9%87%D8%B2%D8%A7%D8%B1-%D8%AA%D9%88%D9%85%D8%A7%D9%86",
-        "published_at_ms": 1797277092000,
-        "captured_at_ms": 1797278916000
-      },
-      {
-        "title": "Apple stock is not cheap. Why it's still worth it in a market looking for value",
-        "source": "CNBC Markets",
-        "url": "https://www.cnbc.com/investingclub/2026/12/14/apple-stock-is-not-cheap-why-its-still-worth-it-in-a-market-looking-for-value.html",
-        "published_at_ms": 1797276724000,
-        "captured_at_ms": 1797278916000
-      },
-      {
-        "title": "Subprime déjà vu? BofA sees 2008-style risks building amid the AI boom.",
+        "title": "‘We’ll never run out of money’: My husband and I are retired with $3 million. Why do I feel guilty about our success?",
         "source": "MarketWatch Top Stories",
-        "url": "https://www.marketwatch.com/story/subprime-deja-vu-bofa-sees-2008-style-risks-building-amid-the-ai-boom-6cb228e5?mod=mw_rss_topstories",
-        "published_at_ms": 1797275700000,
-        "captured_at_ms": 1797278436000
+        "url": "https://www.marketwatch.com/story/well-never-run-out-of-money-my-husband-and-i-are-retired-with-3-million-why-do-i-feel-guilty-about-our-success-80faf790?mod=mw_rss_topstories",
+        "published_at_ms": 1797377460000,
+        "captured_at_ms": 1797382836000
+      },
+      {
+        "title": "Ukraine, AI, energy security dominate final day of G20 discussions",
+        "source": "Al Jazeera",
+        "url": "https://www.aljazeera.com/news/2026/12/15/ukraine-ai-energy-security-dominate-final-day-of-g20-discussions?traffic_source=rss",
+        "published_at_ms": 1797377059000,
+        "captured_at_ms": 1797383676000
+      },
+      {
+        "title": "Palestinian VP urges Israel to lift Gaza siege and end settler violence",
+        "source": "Al Jazeera",
+        "url": "https://www.aljazeera.com/video/newsfeed/2026/12/15/palestinian-vp-urges-israel-to-lift-gaza-siege-and-end-settler-violence?traffic_source=rss",
+        "published_at_ms": 1797376951000,
+        "captured_at_ms": 1797383676000
+      },
+      {
+        "title": "What is TRIPP, the Asia-Europe trade corridor Trump expanded at the G20?",
+        "source": "Al Jazeera",
+        "url": "https://www.aljazeera.com/news/2026/12/15/what-is-tripp-the-asia-europe-trade-corridor-trump-expanded-at-the-g20?traffic_source=rss",
+        "published_at_ms": 1797374447000,
+        "captured_at_ms": 1797383676000
+      },
+      {
+        "title": "Principal Financial’s 401(k) plans are back online following cybersecurity outage",
+        "source": "MarketWatch Top Stories",
+        "url": "https://www.marketwatch.com/story/principal-financials-401-k-plans-are-back-online-following-cybersecurity-outage-e7fa4735?mod=mw_rss_topstories",
+        "published_at_ms": 1797373800000,
+        "captured_at_ms": 1797382836000
+      },
+      {
+        "title": "SEC gives WisdomTree 'no-action' blessing for tokenization of core U.S. stock market index ETF",
+        "source": "CNBC Markets",
+        "url": "https://www.cnbc.com/2026/12/15/wisdomtree-tokenized-etf-sec-no-action-letter.html",
+        "published_at_ms": 1797372767000,
+        "captured_at_ms": 1797383676000
       }
     ],
     "upcoming_events": [
-      {
-        "name": "Producer Price Index for November 2026",
-        "category": "INFLATION",
-        "country": "US",
-        "scheduled_date": "2026-12-15",
-        "scheduled_at_ms": 1797341400000,
-        "time_zone": "America/New_York",
-        "time_precision": "MINUTE"
-      },
-      {
-        "name": "Producer Price Index",
-        "category": "INFLATION",
-        "country": "US",
-        "scheduled_date": "2026-12-15",
-        "scheduled_at_ms": 1797341400000,
-        "time_zone": "America/New_York",
-        "time_precision": "MINUTE"
-      },
       {
         "name": "Census of Fatal Occupational Injuries",
         "category": "OTHER",
@@ -259,42 +241,31 @@
         "scheduled_at_ms": 1797606000000,
         "time_zone": "America/New_York",
         "time_precision": "MINUTE"
+      },
+      {
+        "name": "Work Experience of the Population (Annual)",
+        "category": "OTHER",
+        "country": "US",
+        "scheduled_date": "2026-12-18",
+        "scheduled_at_ms": 1797606000000,
+        "time_zone": "America/New_York",
+        "time_precision": "MINUTE"
+      },
+      {
+        "name": "State Employment and Unemployment (Monthly)",
+        "category": "GROWTH",
+        "country": "US",
+        "scheduled_date": "2026-12-18",
+        "scheduled_at_ms": 1797606000000,
+        "time_zone": "America/New_York",
+        "time_precision": "MINUTE"
       }
     ],
-    "events": [
-      {
-        "headline": "Gold prices may be affected by strong dollar and higher interest rates.",
-        "category": "INFLATION",
-        "horizon": "MONTHS",
-        "evidence_status": "MULTI_PUBLISHER_EVENT_MISMATCH",
-        "impact_status": "HYPOTHESIS_ONLY_NOT_MARKET_CONFIRMED"
-      },
-      {
-        "headline": "Principal Financial Group outage may impact 401(k) plans.",
-        "category": "FISCAL_POLICY",
-        "horizon": "DAYS",
-        "evidence_status": "MULTI_PUBLISHER_EVENT_MISMATCH",
-        "impact_status": "HYPOTHESIS_ONLY_NOT_MARKET_CONFIRMED"
-      },
-      {
-        "headline": "Iran's energy sector may be affected by power grid management.",
-        "category": "ENERGY",
-        "horizon": "MONTHS",
-        "evidence_status": "SINGLE_SOURCE_UNCONFIRMED",
-        "impact_status": "HYPOTHESIS_ONLY_NOT_MARKET_CONFIRMED"
-      },
-      {
-        "headline": "OPEC's stability may be impacted by conflict in Iran and Yemen.",
-        "category": "GEOPOLITICS",
-        "horizon": "LONG_TERM",
-        "evidence_status": "MULTI_PUBLISHER_EVENT_MISMATCH",
-        "impact_status": "HYPOTHESIS_ONLY_NOT_MARKET_CONFIRMED"
-      }
-    ],
+    "events": [],
     "historical_event_study": {
       "status": "DESCRIPTIVE_READY",
-      "generated_at_ms": 1797267636000,
-      "age_ms": 11315690,
+      "generated_at_ms": 1797375636000,
+      "age_ms": 8126458,
       "lookback_days": 365,
       "eligible_event_count": 98,
       "independently_corroborated_event_count": 83,
@@ -306,33 +277,33 @@
     "local_market_references": {
       "provider": "Arzbin",
       "status": "READY",
-      "captured_at_ms": 1797277536000,
-      "age_ms": 1415740,
+      "captured_at_ms": 1797381936000,
+      "age_ms": 1826482,
       "indicative_only": true,
       "affects_trade_direction": false,
       "fiat": [
         {
           "code": "AED",
           "name": "United Arab Emirates Dirham",
-          "buy_toman": 77340.0,
-          "sell_toman": 77800.0,
-          "change": "down",
+          "buy_toman": 77588.0,
+          "sell_toman": 78050.0,
+          "change": "up",
           "canonical_url": "https://www.arzbin.com/currency/aed-to-toman"
         },
         {
           "code": "EUR",
           "name": "Euro",
-          "buy_toman": 305332.0,
-          "sell_toman": 307150.0,
-          "change": "down",
+          "buy_toman": 306376.0,
+          "sell_toman": 308200.0,
+          "change": "up",
           "canonical_url": "https://www.arzbin.com/currency/eur-to-toman"
         },
         {
           "code": "USD",
           "name": "US Dollar",
-          "buy_toman": 284109.0,
-          "sell_toman": 285800.0,
-          "change": "down",
+          "buy_toman": 285003.0,
+          "sell_toman": 286700.0,
+          "change": "up",
           "canonical_url": "https://www.arzbin.com/currency/usd-to-toman"
         }
       ],
@@ -341,7 +312,7 @@
           "code": "AZADI",
           "name": "سکه بهار آزادی",
           "category": "coin",
-          "buy_toman": 239000000.0,
+          "buy_toman": 240000000.0,
           "sell_toman": 245000000.0,
           "change": "flat",
           "canonical_url": "https://www.arzbin.com/gold"
@@ -350,8 +321,8 @@
           "code": "EMAMI",
           "name": "سکه امامی",
           "category": "coin",
-          "buy_toman": 246000000.0,
-          "sell_toman": 251000000.0,
+          "buy_toman": 248500000.0,
+          "sell_toman": 252000000.0,
           "change": "flat",
           "canonical_url": "https://www.arzbin.com/gold"
         },
@@ -360,7 +331,7 @@
           "name": "طلا ۱۸ عیار (گرم)",
           "category": "gold",
           "buy_toman": null,
-          "sell_toman": 24504824.0,
+          "sell_toman": 25174292.0,
           "change": "flat",
           "canonical_url": "https://www.arzbin.com/gold"
         }
@@ -369,78 +340,78 @@
         {
           "code": "BTC",
           "name": "Bitcoin",
-          "toman_price": 13570123411.0,
-          "usd_price": 46709.0,
-          "change_24h_pct": -3.71,
-          "change_7d_pct": -1.261,
+          "toman_price": 12999999998.0,
+          "usd_price": 44558.0,
+          "change_24h_pct": -2.51,
+          "change_7d_pct": -6.9023,
           "is_stale": false,
-          "updated_at": "2026-12-14T19:42:29.462Z",
+          "updated_at": "2026-12-16T00:41:36.679Z",
           "canonical_url": "https://www.arzbin.com/crypto"
         },
         {
           "code": "ETH",
           "name": "Ethereum",
-          "toman_price": 419822891.0,
-          "usd_price": 1446.42,
-          "change_24h_pct": -3.34,
-          "change_7d_pct": -0.3175,
+          "toman_price": 401968653.0,
+          "usd_price": 1390.58,
+          "change_24h_pct": -0.73,
+          "change_7d_pct": -3.7776,
           "is_stale": false,
-          "updated_at": "2026-12-14T19:42:29.469Z",
+          "updated_at": "2026-12-16T00:41:36.689Z",
           "canonical_url": "https://www.arzbin.com/crypto"
         },
         {
           "code": "USDT",
           "name": "Tether",
-          "toman_price": 290206.0,
-          "usd_price": 0.999426,
-          "change_24h_pct": -1.3,
-          "change_7d_pct": -0.0166,
+          "toman_price": 290347.0,
+          "usd_price": 0.998993,
+          "change_24h_pct": 0.05,
+          "change_7d_pct": -0.057,
           "is_stale": false,
-          "updated_at": "2026-12-14T19:42:29.418Z",
+          "updated_at": "2026-12-16T00:41:36.614Z",
           "canonical_url": "https://www.arzbin.com/crypto"
         }
       ]
     },
     "crypto_derivatives": {
       "provider": "Gate.io API v4 public USDT perpetual futures",
-      "status": "PARTIAL",
-      "captured_at_ms": 1797278436000,
-      "age_ms": 515740,
+      "status": "UNAVAILABLE",
+      "captured_at_ms": 1797382836000,
+      "age_ms": 926482,
       "markets": [
         {
           "symbol": "BTCUSDT",
-          "status": "READY",
-          "funding_rate": 6.57e-05,
-          "mark_index_basis_bps": -3.470847,
-          "open_interest_contracts": 688955880.0,
-          "open_interest_value_usd": 3217733989.746,
-          "taker_long_size": 205490.0,
-          "taker_short_size": 51395.0,
-          "open_interest_value_1h_change_pct": -0.188352,
-          "taker_buy_sell_ratio": 3.998249,
+          "status": "PARTIAL",
+          "funding_rate": 0.0001,
+          "mark_index_basis_bps": -3.929923,
+          "open_interest_contracts": 681556540.0,
+          "open_interest_value_usd": 3018266321.8246,
+          "taker_long_size": 160107.0,
+          "taker_short_size": 181358.0,
+          "open_interest_value_1h_change_pct": null,
+          "taker_buy_sell_ratio": 0.882823,
           "checks": {
             "premium": true,
             "open_interest": true,
             "taker": true,
-            "oi_history": true
+            "oi_history": false
           },
           "observed_at_ms": {
-            "premium": 1797278436000,
-            "open_interest": 1797274800000,
-            "taker_ratio": 1797274800000
+            "premium": 1797382836000,
+            "open_interest": 1797379200000,
+            "taker_ratio": 1797379200000
           }
         },
         {
           "symbol": "ETHUSDT",
           "status": "PARTIAL",
-          "funding_rate": 5.2e-06,
-          "mark_index_basis_bps": -3.381292,
-          "open_interest_contracts": 84915356.0,
-          "open_interest_value_usd": 1227867556.2244,
-          "taker_long_size": 5374.0,
-          "taker_short_size": 13910.0,
+          "funding_rate": 8.3e-05,
+          "mark_index_basis_bps": -4.614242,
+          "open_interest_contracts": 75042018.0,
+          "open_interest_value_usd": 1036075125.7188,
+          "taker_long_size": 19485.0,
+          "taker_short_size": 19580.0,
           "open_interest_value_1h_change_pct": null,
-          "taker_buy_sell_ratio": 0.386321,
+          "taker_buy_sell_ratio": 0.995143,
           "checks": {
             "premium": true,
             "open_interest": true,
@@ -448,22 +419,22 @@
             "oi_history": false
           },
           "observed_at_ms": {
-            "premium": 1797278436000,
-            "open_interest": 1797274800000,
-            "taker_ratio": 1797274800000
+            "premium": 1797382836000,
+            "open_interest": 1797379200000,
+            "taker_ratio": 1797379200000
           }
         },
         {
           "symbol": "SOLUSDT",
           "status": "PARTIAL",
-          "funding_rate": 5.71e-05,
-          "mark_index_basis_bps": -1.749169,
-          "open_interest_contracts": 6951384.0,
-          "open_interest_value_usd": 396993540.24,
-          "taker_long_size": 42.0,
-          "taker_short_size": 524.0,
+          "funding_rate": 4.43e-05,
+          "mark_index_basis_bps": -6.182493,
+          "open_interest_contracts": 7139544.0,
+          "open_interest_value_usd": 391746779.28,
+          "taker_long_size": 50.0,
+          "taker_short_size": 194.0,
           "open_interest_value_1h_change_pct": null,
-          "taker_buy_sell_ratio": 0.081792,
+          "taker_buy_sell_ratio": 0.261183,
           "checks": {
             "premium": true,
             "open_interest": true,
@@ -471,32 +442,32 @@
             "oi_history": false
           },
           "observed_at_ms": {
-            "premium": 1797278436000,
-            "open_interest": 1797274800000,
-            "taker_ratio": 1797274800000
+            "premium": 1797382836000,
+            "open_interest": 1797379200000,
+            "taker_ratio": 1797379200000
           }
         },
         {
           "symbol": "ADAUSDT",
           "status": "PARTIAL",
-          "funding_rate": -1.82e-05,
-          "mark_index_basis_bps": -7.463305,
-          "open_interest_contracts": 34021668.0,
-          "open_interest_value_usd": 40996109.94,
-          "taker_long_size": 151.0,
-          "taker_short_size": 1537.0,
+          "funding_rate": -3.56e-05,
+          "mark_index_basis_bps": -8.333333,
+          "open_interest_contracts": 32108124.0,
+          "open_interest_value_usd": 38401316.304,
+          "taker_long_size": 209.0,
+          "taker_short_size": null,
           "open_interest_value_1h_change_pct": null,
-          "taker_buy_sell_ratio": 0.098243,
+          "taker_buy_sell_ratio": null,
           "checks": {
             "premium": true,
             "open_interest": true,
-            "taker": true,
+            "taker": false,
             "oi_history": false
           },
           "observed_at_ms": {
-            "premium": 1797278436000,
-            "open_interest": 1797274800000,
-            "taker_ratio": 1797274800000
+            "premium": 1797382836000,
+            "open_interest": 1797379200000,
+            "taker_ratio": 1797379200000
           }
         }
       ],
@@ -527,51 +498,27 @@
     "pending": [],
     "recent_trades": []
   },
-  "paper_events": [
-    {
-      "event": "SAME_SESSION_SIGNAL_REFRESH",
-      "market_date": 20261214
-    }
-  ],
+  "paper_events": [],
   "live_orders_enabled": false,
   "private_account_data_used": false,
   "candidates": [
     {
-      "symbol": "كالا|44549439964296944",
+      "symbol": "رونق|24744049494761785",
       "strategy": "momentum_20",
-      "signal_score": 84,
-      "last_close": 16270.0,
-      "entry_min": 15977.505391000794,
-      "entry_max": 16562.494608999208,
-      "stop_reference": 14983.023720403491,
-      "target_reference": 19194.946089992067,
-      "target_net_pct": 16.156462810790796,
+      "signal_score": 76,
+      "last_close": 31476.0,
+      "entry_min": 30947.631596942956,
+      "entry_max": 32004.368403057044,
+      "stop_reference": 29151.17902654901,
+      "target_reference": 36759.68403057043,
+      "target_net_pct": 14.983696901473898,
       "risk_multiplier": 0.5,
       "market_regime": "NEUTRAL",
-      "history_bars": 1556,
-      "trade_date": 20261214,
+      "history_bars": 342,
+      "trade_date": 20261215,
       "signal_reason": "MOMENTUM_20",
       "entry_policy": "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND",
       "rank": 1,
-      "paper_eligible": false
-    },
-    {
-      "symbol": "فيروزه|66036975502302203",
-      "strategy": "momentum_20",
-      "signal_score": 82,
-      "last_close": 52823.0,
-      "entry_min": 51951.510350092896,
-      "entry_max": 53694.489649907104,
-      "stop_reference": 48988.44554040874,
-      "target_reference": 61537.89649907104,
-      "target_net_pct": 14.700053122745803,
-      "risk_multiplier": 0.5,
-      "market_regime": "NEUTRAL",
-      "history_bars": 2614,
-      "trade_date": 20261214,
-      "signal_reason": "MOMENTUM_20",
-      "entry_policy": "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND",
-      "rank": 2,
       "paper_eligible": false
     }
   ]
