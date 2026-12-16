@@ -123,6 +123,74 @@ class LiveMarketIngestTests(unittest.TestCase):
         self.assertEqual(age, 30)
         self.assertIsNone(reason)
 
+    def test_zero_d_even_requires_current_recent_http_date(self):
+        row = market_row(dEven=0)
+        age, reason = market_event_age_diagnostic(row, self.now)
+        self.assertIsNone(age)
+        self.assertEqual(reason, "unknown_trade_date_source_unverified")
+
+        age, reason = market_event_age_diagnostic(
+            row,
+            self.now,
+            source_response_tehran_date=20261209,
+            source_date_age_seconds=2,
+        )
+        self.assertEqual(age, 30)
+        self.assertIsNone(reason)
+
+        age, reason = market_event_age_diagnostic(
+            row,
+            self.now,
+            source_response_tehran_date=20261208,
+            source_date_age_seconds=2,
+        )
+        self.assertIsNone(age)
+        self.assertEqual(reason, "unknown_trade_date_source_unverified")
+
+        age, reason = market_event_age_diagnostic(
+            row,
+            self.now,
+            source_response_tehran_date=20261209,
+            source_date_age_seconds=181,
+        )
+        self.assertIsNone(age)
+        self.assertEqual(reason, "source_http_date_missing_or_stale")
+
+    def test_compact_market_watch_aliases_build_fresh_quote(self):
+        row = market_row(
+            dEven=0,
+            lva="فولاد",
+            lvc="فولاد مبارکه",
+            pdv=10_000,
+            pDrCotVal=0,
+            pcl=9_900,
+            pClosing=0,
+            qtc=5_000_000_000,
+            qTotCap=0,
+            qtj=500_000,
+            qTotTran5J=0,
+            ztt=100,
+            zTotTran=0,
+        )
+        identities = {"123456": self.identity.copy()}
+        result = build_live_quotes(
+            [row],
+            identities,
+            self.now,
+            identity_fetcher=Mock(side_effect=AssertionError("cache should be used")),
+            sleep_fn=Mock(),
+            source_response_tehran_date=20261209,
+            source_date_age_seconds=2,
+        )
+        self.assertEqual(len(result["quotes"]), 1)
+        quote = result["quotes"][0]
+        self.assertEqual(quote["symbol"], "فولاد")
+        self.assertEqual(quote["last_price"], 10_000)
+        self.assertEqual(quote["close_price"], 9_900)
+        self.assertEqual(quote["traded_value_rial"], 5_000_000_000)
+        self.assertEqual(quote["traded_shares"], 500_000)
+        self.assertEqual(quote["tsetmc_event_date"], 20261209)
+
     def test_marketwatch_event_time_is_fresh_only_for_current_tehran_day(self):
         row = market_row()
         self.assertEqual(market_event_age_seconds(row, self.now), 30)
