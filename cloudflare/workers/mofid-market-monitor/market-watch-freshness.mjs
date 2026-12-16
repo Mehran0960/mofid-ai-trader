@@ -61,16 +61,26 @@ function nonEmptyString(...values) {
 
 export function normalizeMarketWatchRow(row) {
   const item = row && typeof row === "object" ? row : {};
+  const last = positiveNumber(item.pdv, item.pDrCotVal, item.pl, item.last);
+  const previousClose = positiveNumber(item.py, item.yClose, item.previousClose);
+  // Compact pcpc is an absolute price difference, not a percent. Derive a
+  // true percentage from last vs. previous close; never relabel the delta.
+  const explicitChangePct = finiteNumber(item.changePct, item.change_pct);
+  const changePct = explicitChangePct !== null
+    ? explicitChangePct
+    : last !== null && previousClose !== null && previousClose > 0
+      ? ((last / previousClose) - 1) * 100
+      : null;
   return {
     symbol: nonEmptyString(item.lva, item.lVal18AFC, item.symbol),
     name: nonEmptyString(item.lvc, item.lVal30, item.name).slice(0, 120),
-    last: positiveNumber(item.pdv, item.pDrCotVal, item.pl, item.last),
+    last,
     close: positiveNumber(item.pcl, item.pClosing, item.close),
     open: positiveNumber(item.pf, item.pFirst, item.open),
     high: positiveNumber(item.pmx, item.pMax, item.high),
     low: positiveNumber(item.pmn, item.pMin, item.low),
-    previousClose: positiveNumber(item.py, item.yClose, item.previousClose),
-    changePct: finiteNumber(item.pcpc, item.changePct, item.change_pct),
+    previousClose,
+    changePct,
     volume: positiveNumber(item.qtj, item.qTotTran5J, item.volume, item.traded_volume),
     value: positiveNumber(item.qtc, item.qTotCap, item.value, item.traded_value),
     trades: positiveNumber(item.ztt, item.zTotTran, item.trades, item.trade_count),
