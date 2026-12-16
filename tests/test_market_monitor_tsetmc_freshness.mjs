@@ -46,7 +46,7 @@ assert.deepEqual(compactQuote, {
   high: 182400,
   low: 178000,
   previousClose: 177100,
-  changePct: 5300,
+  changePct: (182400 / 177100 - 1) * 100,
   volume: 1289915,
   value: 235280496000,
   trades: 351,
