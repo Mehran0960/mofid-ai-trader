@@ -93,7 +93,11 @@ def fetch_market_watch(
                             f"market-data HTTP status {status}"
                         )
                         break
-                    response_date = getattr(response, "headers", {}).get("Date")
+                    response_headers = getattr(response, "headers", None)
+                    response_date = (
+                        response_headers.get("Date")
+                        if hasattr(response_headers, "get") else None
+                    )
                     body = response.read(12_000_000)
                 try:
                     payload = json.loads(body.decode("utf-8-sig"))
