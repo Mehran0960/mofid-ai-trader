@@ -9,6 +9,8 @@ on:
       - "cloudflare/mofid-cross-asset-watch/**"
       - "cloudflare/workers/mofid-cross-asset-watch/**"
       - "cloudflare/mofid-broker-market-feed/**"
+      - "cloudflare/mofid-market-monitor/**"
+      - "cloudflare/workers/mofid-market-monitor/**"
       - "tests/**"
       - "README.md"
       - "docs/**"
@@ -76,8 +78,15 @@ jobs:
       - name: Test public broker market-feed history endpoint
         run: node tests/test_broker_market_feed_worker.mjs
 
+      - name: Test TSETMC dEven=0 freshness and HTTP-date validation
+        run: node tests/test_market_monitor_tsetmc_freshness.mjs
+
       - name: Check deployed Worker module syntax
         run: |
+          node --input-type=module --check < cloudflare/mofid-market-monitor/index.js
+          node --check cloudflare/mofid-market-monitor/market-watch-freshness.mjs
+          node --input-type=module --check < cloudflare/workers/mofid-market-monitor/index.js
+          node --check cloudflare/workers/mofid-market-monitor/market-watch-freshness.mjs
           node --input-type=module --check < cloudflare/mofid-cross-asset-watch/index.js
           node --check cloudflare/mofid-cross-asset-watch/event-engine.mjs
           node --check cloudflare/mofid-cross-asset-watch/gate-public-derivatives.mjs
