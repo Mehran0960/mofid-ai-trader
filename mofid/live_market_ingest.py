@@ -61,6 +61,26 @@ def _integer(row: Mapping[str, object], *keys: str) -> int | None:
     return int(value) if value is not None else None
 
 
+def _preferred_number(row: Mapping[str, object], *keys: str) -> float | None:
+    """Prefer the first positive alias while preserving zero-only observations."""
+    zero_seen = False
+    for key in keys:
+        value = row.get(key)
+        if value is None or isinstance(value, bool):
+            continue
+        try:
+            parsed = float(str(value).replace(",", "").strip())
+        except (TypeError, ValueError):
+            continue
+        if parsed != parsed or parsed in (float("inf"), float("-inf")):
+            continue
+        if parsed > 0:
+            return parsed
+        if parsed == 0:
+            zero_seen = True
+    return 0.0 if zero_seen else None
+
+
 def valid_isin(value: object) -> bool:
     return isinstance(value, str) and bool(ISIN_PATTERN.fullmatch(value.strip().upper()))
 
@@ -70,14 +90,31 @@ def market_event_age_diagnostic(
     now: datetime,
     *,
     max_age_seconds: int = 240,
+    source_response_tehran_date: int | None = None,
+    source_date_age_seconds: float | None = None,
 ) -> tuple[int | None, str | None]:
-    """Return a verified event age or a non-sensitive primary rejection code."""
+    """Return a verified event age or a non-sensitive primary rejection code.
+
+    TSETMC's compact MarketWatch feed commonly uses dEven=0. That is an
+    unknown trade date, not proof of today's date. Accept it only when the
+    response Date header independently matches today's Tehran date and is
+    recent; the row still has to pass the per-instrument hEven freshness gate.
+    """
     if max_age_seconds < 1:
         raise ValueError("max_age_seconds must be positive")
     current = now.astimezone(TEHRAN) if now.tzinfo else now.replace(tzinfo=TEHRAN)
     trade_date = int(current.strftime("%Y%m%d"))
     event_date = _integer(row, "dEven", "trade_date")
-    if event_date not in (0, trade_date):
+    if event_date == 0:
+        if source_response_tehran_date != trade_date:
+            return None, "unknown_trade_date_source_unverified"
+        try:
+            source_age = float(source_date_age_seconds)
+        except (TypeError, ValueError):
+            return None, "source_http_date_missing_or_stale"
+        if source_age < 0 or source_age > 180:
+            return None, "source_http_date_missing_or_stale"
+    elif event_date != trade_date:
         return None, "wrong_or_prior_trade_date"
 
     event_time = _integer(row, "hEven", "last_update")
@@ -104,9 +141,16 @@ def market_event_age_diagnostic(
 def market_event_age_seconds(
     row: Mapping[str, object],
     now: datetime,
+    *,
+    source_response_tehran_date: int | None = None,
+    source_date_age_seconds: float | None = None,
 ) -> int | None:
     """Return a verified age for today's TSETMC event time; reject stale rows."""
-    age, _reason = market_event_age_diagnostic(row, now, max_age_seconds=240)
+    age, _reason = market_event_age_diagnostic(
+        row, now, max_age_seconds=240,
+        source_response_tehran_date=source_response_tehran_date,
+        source_date_age_seconds=source_date_age_seconds,
+    )
     return age
 
 
@@ -229,6 +273,8 @@ def select_fresh_open_quote_rows(
     *,
     max_age_seconds: int = 240,
     limits: Mapping[str, int] = QUOTE_SAMPLE_LIMITS,
+    source_response_tehran_date: int | None = None,
+    source_date_age_seconds: float | None = None,
 ) -> dict:
     """Select fresh, open-market price observations without the strict flow threshold.
 
@@ -248,6 +294,8 @@ def select_fresh_open_quote_rows(
         "invalid_or_duplicate_codes": 0,
         "stale_or_invalid_event_timestamps": 0,
         "wrong_or_prior_trade_date": 0,
+        "unknown_trade_date_source_unverified": 0,
+        "source_http_date_missing_or_stale": 0,
         "missing_event_time": 0,
         "invalid_event_time": 0,
         "future_event_time": 0,
@@ -271,7 +319,9 @@ def select_fresh_open_quote_rows(
         # Count exactly one primary rejection reason per input row. This makes
         # empty ingests diagnosable without logging raw prices or identifiers.
         age, timestamp_reason = market_event_age_diagnostic(
-            row, now, max_age_seconds=max_age_seconds
+            row, now, max_age_seconds=max_age_seconds,
+            source_response_tehran_date=source_response_tehran_date,
+            source_date_age_seconds=source_date_age_seconds,
         )
         if age is None:
             diagnostics["stale_or_invalid_event_timestamps"] += 1
@@ -289,14 +339,14 @@ def select_fresh_open_quote_rows(
             diagnostics["markets_closed_or_unknown_hours"] += 1
             continue
 
-        last_price = _number(row, "pDrCotVal", "pdv", "pl")
-        close_price = _number(row, "pClosing", "pc")
+        last_price = _preferred_number(row, "pdv", "pDrCotVal", "pl")
+        close_price = _preferred_number(row, "pcl", "pClosing")
         if last_price is None or last_price <= 0 or close_price is None or close_price <= 0:
             diagnostics["invalid_last_or_close_prices"] += 1
             continue
 
-        traded_value = _number(row, "qTotCap", "qtc")
-        traded_shares = _number(row, "qTotTran5J", "qtj")
+        traded_value = _preferred_number(row, "qtc", "qTotCap")
+        traded_shares = _preferred_number(row, "qtj", "qTotTran5J")
         if traded_value is None or traded_shares is None:
             diagnostics["missing_turnover_or_volume_fields"] += 1
             continue
@@ -332,12 +382,16 @@ def build_live_quotes(
     identity_fetcher: Callable[[str, Mapping[str, object]], dict | None] = fetch_instrument_identity,
     max_new_identities: int = MAX_NEW_IDENTITIES_PER_RUN,
     sleep_fn: Callable[[float], None] = time.sleep,
+    source_response_tehran_date: int | None = None,
+    source_date_age_seconds: float | None = None,
 ) -> dict:
     selection = select_fresh_open_quote_rows(
         market_rows,
         now,
         max_age_seconds=240,
         limits=QUOTE_SAMPLE_LIMITS,
+        source_response_tehran_date=source_response_tehran_date,
+        source_date_age_seconds=source_date_age_seconds,
     )
     selected_rows = selection["rows"]
 
@@ -369,11 +423,15 @@ def build_live_quotes(
             unmapped += 1
             continue
 
-        age = market_event_age_seconds(row, current)
-        last_price = _number(row, "pDrCotVal", "pdv", "pl")
-        close_price = _number(row, "pClosing", "pc")
-        traded_value = _number(row, "qTotCap", "qtc")
-        traded_shares = _number(row, "qTotTran5J", "qtj")
+        age = market_event_age_seconds(
+            row, current,
+            source_response_tehran_date=source_response_tehran_date,
+            source_date_age_seconds=source_date_age_seconds,
+        )
+        last_price = _preferred_number(row, "pdv", "pDrCotVal", "pl")
+        close_price = _preferred_number(row, "pcl", "pClosing")
+        traded_value = _preferred_number(row, "qtc", "qTotCap")
+        traded_shares = _preferred_number(row, "qtj", "qTotTran5J")
         event_time = _integer(row, "hEven")
         symbol = str(row.get("lva") or row.get("lVal18AFC") or identity.get("symbol") or "").strip()
         asset_class = market_class_is_open(row, current)
@@ -481,7 +539,11 @@ def main() -> int:
     snapshot = fetch_market_watch(timeout=18.0)
     market_rows = snapshot.get("rows", [])
     identities = fetch_cached_identities(feed_url)
-    built = build_live_quotes(market_rows, identities, now)
+    built = build_live_quotes(
+        market_rows, identities, now,
+        source_response_tehran_date=snapshot.get("source_response_tehran_date"),
+        source_date_age_seconds=snapshot.get("source_date_age_seconds"),
+    )
 
     market_watch_field_names = sorted({
         str(key)
@@ -494,6 +556,12 @@ def main() -> int:
         print(json.dumps({
             "result": "NO_FRESH_MAPPED_QUOTES",
             "market_watch_source_host": snapshot.get("source_host"),
+            "source_response_tehran_date": snapshot.get("source_response_tehran_date"),
+            "source_date_age_seconds": (
+                round(snapshot["source_date_age_seconds"], 2)
+                if isinstance(snapshot.get("source_date_age_seconds"), (int, float))
+                else None
+            ),
             "market_watch_rows": snapshot.get("row_count", 0),
             "selected_rows": built["selected_count"],
             "selection_diagnostics": built["selection_diagnostics"],
@@ -516,6 +584,12 @@ def main() -> int:
     print(json.dumps({
         "result": "TSETMC_QUOTES_INGESTED",
         "market_watch_source_host": snapshot.get("source_host"),
+        "source_response_tehran_date": snapshot.get("source_response_tehran_date"),
+        "source_date_age_seconds": (
+            round(snapshot["source_date_age_seconds"], 2)
+            if isinstance(snapshot.get("source_date_age_seconds"), (int, float))
+            else None
+        ),
         "market_watch_rows": snapshot.get("row_count", 0),
         "eligible_rows": built["eligible_count"],
         "selected_rows": built["selected_count"],
