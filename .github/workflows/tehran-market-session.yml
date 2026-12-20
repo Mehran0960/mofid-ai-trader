@@ -3,24 +3,6 @@ name: Mofid Tehran market session — read-only data ingest
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - "mofid/live_market_ingest.py"
-      - "mofid/opportunity_scan.py"
-      - "mofid/live_opportunities.py"
-      - "mofid/native_quote_signals.py"
-      - "mofid/market_data.py"
-      - "tests/test_opportunity_scan.py"
-      - "mofid/market_sessions.py"
-      - "mofid/smart_money.py"
-      - "cloudflare/mofid-broker-market-feed/**"
-      - "cloudflare/mofid-market-monitor/**"
-      - "cloudflare/workers/mofid-market-monitor/**"
-      - "tests/test_live_market_ingest.py"
-      - ".github/workflows/tehran-market-session.yml"
-
 permissions:
   contents: read
   id-token: write

@@ -2,32 +2,6 @@ name: Mofid daily opportunity scan (paper only)
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - "mofid/daily_signal_scan.py"
-      - "mofid/paper_portfolio.py"
-      - "mofid/backtest.py"
-      - "mofid/costs.py"
-      - "mofid/observations.py"
-      - "mofid/tick_history.py"
-      - "mofid/historical_research.py"
-      - "mofid/daily_history.py"
-      - "mofid/market_data.py"
-      - "mofid/strategy.py"
-      - "mofid/regime.py"
-      - "mofid/paper_session_report.py"
-      - "mofid/opportunity_policy.py"
-      - "mofid/offline_order_review.py"
-      - "tests/test_opportunity_policy.py"
-      - "tests/test_offline_order_review.py"
-      - "tests/test_daily_signal_scan.py"
-      - "tests/test_market_sessions.py"
-      - "tests/test_live_opportunities.py"
-      - "tests/test_historical_research.py"
-      - "tests/test_paper_portfolio.py"
-
 permissions:
   contents: write
 

@@ -2,16 +2,6 @@ name: Mofid after-hours historical capital-flow scan
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - "mofid/afterhours_flow_scan.py"
-      - "mofid/historical_flow.py"
-      - "mofid/market_data.py"
-      - "mofid/smart_money.py"
-      - "tests/test_afterhours_flow_scan.py"
-
 permissions:
   contents: write
 

@@ -2,15 +2,6 @@ name: BLS official macro calendar ingest
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - "mofid/bls_calendar_ingest.py"
-      - "tests/test_bls_calendar_ingest.py"
-      - "cloudflare/mofid-broker-market-feed/index.js"
-      - ".github/workflows/bls-calendar-ingest.yml"
-
 permissions:
   contents: read
   id-token: write

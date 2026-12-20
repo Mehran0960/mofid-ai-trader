@@ -4,12 +4,6 @@ name: Mofid continuous Tehran session supervisor (read-only)
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - ".github/workflows/mofid-session-supervisor.yml"
-      - "mofid/session_supervisor.py"
 permissions:
   contents: read
   id-token: write

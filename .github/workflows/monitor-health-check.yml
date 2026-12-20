@@ -2,31 +2,6 @@ name: Mofid Cloudflare monitor health check
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - "mofid/monitor_health_probe.py"
-      - ".github/workflows/monitor-health-check.yml"
-      - "mofid/session_supervisor.py"
-      - "mofid/paper_session_report.py"
-      - "mofid/backtest.py"
-      - "mofid/observations.py"
-      - "mofid/regime.py"
-      - "mofid/costs.py"
-      - "mofid/account_snapshot.py"
-      - "mofid/order_execution.py"
-      - "tests/test_order_execution.py"
-      - "mofid/tick_history.py"
-      - "mofid/daily_history.py"
-      - "mofid/historical_research.py"
-      - "mofid/daily_signal_scan.py"
-      - "tests/test_daily_signal_scan.py"
-      - "tests/test_tick_history.py"
-      - "tests/test_daily_history.py"
-      - "mofid/monitor_health_probe.py"
-      - ".github/workflows/mofid-account-snapshot.yml"
-
 permissions:
   contents: read
 

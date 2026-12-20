@@ -2,19 +2,6 @@ name: Mofid historical multi-horizon research
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - ".github/workflows/historical-research.yml"
-      - "mofid/historical_research.py"
-      - "mofid/backtest.py"
-      - "mofid/strategy.py"
-      - "mofid/costs.py"
-      - "mofid/market_data.py"
-      - "mofid/daily_history.py"
-      - "mofid/paper_session_report.py"
-      - "mofid/tick_history.py"
 permissions:
   contents: read
 
