@@ -10,14 +10,6 @@ on:
     paths:
       - ".github/workflows/mofid-session-supervisor.yml"
       - "mofid/session_supervisor.py"
-  schedule:
-    # Start before the TSE/IFB pre-open and keep one read-only runner alive through close.
-    - cron: "51 4 * * 0-3,6"
-    # Start the extended-hours ETF/fund watch after the equity window.
-    - cron: "46 9 * * 0-3,6"
-    # Thursday commodity session.
-    - cron: "11 8 * * 4"
-
 permissions:
   contents: read
   id-token: write
