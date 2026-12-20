@@ -16,10 +16,6 @@ on:
       - "docs/**"
       - ".github/workflows/engine-checks.yml"
   workflow_dispatch:
-  schedule:
-    # 09:05 Tehran time on the usual equity-market days (Sat-Wed).
-    - cron: "5 9 * * 0-3,6"
-      timezone: "Asia/Tehran"
   push:
     branches:
       - main
