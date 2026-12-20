@@ -51,14 +51,19 @@ Raw market-watch data is held in memory only for the duration of the probe and i
 
 ## Secret handling
 
-Required GitHub Actions secrets for the login check:
-- `USERNAME`
-- `Password`
+Required GitHub Environment secrets for Mofid account workflows:
+- Environment: `mofid-readonly`
+- `MOFID_USERNAME`
+- `MOFID_PASSWORD`
 
-Secrets are passed only to the login-probe step as environment variables. Public repository viewers cannot read configured secret values, but every trusted workflow step that receives them can use them. Therefore:
-- do not expose secrets to workflows triggered by untrusted pull requests;
+The read-only account snapshot and session supervisor jobs must reference `environment: mofid-readonly`, run only from `main` via `workflow_dispatch`, and verify that the actor is the repository owner before reading secrets. Do not retain duplicate broker credentials as repository-wide secrets after the Environment secrets are configured.
+
+The future live-order workflow must use a separate `mofid-live` Environment with its own owner approval gate and separately scoped `MOFID_USERNAME` / `MOFID_PASSWORD` secrets. It must not reuse the read-only Environment as an implicit live-order authorization.
+
+GitHub Environment secrets are available only to jobs referencing that Environment, and only after its configured protection rules pass. Public repository viewers cannot read secret values, but trusted workflow code that receives them can use them. Therefore:
+- do not expose secrets to workflows triggered by untrusted pull requests, forks, pushes or comments;
 - do not merge unreviewed code into the default branch;
-- do not add third-party actions or scripts that can access credentials;
+- do not add untrusted or unpinned third-party actions/scripts to credential-bearing jobs;
 - never print environment variables, page text, cookies, tokens, portfolio rows, order rows or balances to the Actions log.
 
 Actions logs in a public repository are publicly viewable. Keep all user-specific outputs out of them.
