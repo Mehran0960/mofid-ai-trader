@@ -49,16 +49,25 @@ def emit(code: str, exit_code: int = 0) -> int:
 
 
 def _positive_number(value: object) -> int | None:
-    if isinstance(value, bool):
+    if isinstance(value, bool) or value is None:
         return None
-    digits = str(value or "").translate(str.maketrans(
+    if isinstance(value, (int, float)):
+        number = float(value)
+        return int(number) if math.isfinite(number) and number > 0 else None
+    text = str(value).strip().translate(str.maketrans(
         "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"
     ))
-    digits = re.sub(r"[^0-9]", "", digits)
-    if not digits:
+    # Broker numeric strings may include thousands separators or a decimal
+    # suffix. Parse numerically instead of deleting punctuation (which would
+    # turn e.g. "2600000.0" into an erroneous "26000000").
+    text = text.replace(",", "").replace("٬", "").replace(" ", "")
+    if text.count(".") > 1:
+        text = text.replace(".", "")
+    try:
+        number = float(text)
+    except (TypeError, ValueError, OverflowError):
         return None
-    number = int(digits)
-    return number if number > 0 else None
+    return int(number) if math.isfinite(number) and number > 0 else None
 
 
 def select_ayar_symbol(payload: object) -> dict[str, Any]:
@@ -375,10 +384,12 @@ def main() -> int:
         return emit("SUBMISSION_OUTCOME_UNCERTAIN_DO_NOT_RERUN_CHECK_MOFID", 9)
     except Exception as exc:
         # Only fixed machine codes/class names are logged; never raw private details.
-        code = str(exc)
-        safe = re.sub(r"[^A-Z0-9_]+", "_", code.upper()).strip("_")[:100]
-        if not safe or len(safe) > 100:
-            safe = type(exc).__name__.upper()
+        raw_code = str(exc)
+        safe = (
+            raw_code
+            if re.fullmatch(r"[A-Z0-9_]{1,100}", raw_code.upper())
+            else type(exc).__name__.upper()
+        )
         return emit(safe or "MANUAL_OFFLINE_ORDER_FAILED", 10)
 
 
