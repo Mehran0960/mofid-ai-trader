@@ -33,11 +33,11 @@ class ManualOfflineOrderTests(unittest.TestCase):
                 dict(inactive, isActive=True),
             ]})
 
-    def test_reads_only_cash_fields_not_credit(self):
+    def test_reads_only_cash_fields_not_credit_and_parses_formatted_values(self):
         self.assertEqual(
             available_buying_power_rial({
-                "buyPowerT0": 1_000_000,
-                "buyPowerT1": 2_000_000,
+                "buyPowerT0": "1,000,000",
+                "buyPowerT1": "2,000,000.0",
                 "t0": 1_500_000,
                 "credit": 99_000_000,
             }),
