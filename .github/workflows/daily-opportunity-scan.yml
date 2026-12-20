@@ -2,9 +2,6 @@ name: Mofid daily opportunity scan (paper only)
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 19 * * SAT,SUN,MON,TUE,WED"
-      timezone: "Asia/Tehran"
   push:
     branches:
       - main
