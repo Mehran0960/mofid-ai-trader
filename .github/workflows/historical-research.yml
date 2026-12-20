@@ -15,11 +15,6 @@ on:
       - "mofid/daily_history.py"
       - "mofid/paper_session_report.py"
       - "mofid/tick_history.py"
-  schedule:
-    # 16:30 UTC = 20:00 Tehran on Wednesday; run after the daily and flow scans.
-    # Full multi-horizon research is weekly; the lighter scanner runs daily.
-    - cron: "30 16 * * WED"
-
 permissions:
   contents: read
 
