@@ -1,0 +1,77 @@
+name: Mofid one-time AYAR offline buy
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_order:
+        description: "I authorize one offline BUY of exactly 4 AYAR units"
+        required: true
+        default: false
+        type: boolean
+      quantity:
+        description: "Exact quantity (locked to 4)"
+        required: true
+        default: "4"
+        type: string
+      price_rial:
+        description: "Limit price per unit in rial; 653490 = 65,349 toman"
+        required: true
+        default: "653490"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofid-manual-offline-ayar-once
+  cancel-in-progress: false
+
+jobs:
+  submit-one-off-offline-order:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'Mehran0960'
+    environment: mofid-live
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout trusted main branch
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Validate exact one-time intent and confirm protected secrets
+        env:
+          CONFIRM_ORDER: \${{ inputs.confirm_order }}
+          QUANTITY: \${{ inputs.quantity }}
+          PRICE_RIAL: \${{ inputs.price_rial }}
+          MOFID_USERNAME: \${{ secrets.MOFID_USERNAME }}
+          MOFID_PASSWORD: \${{ secrets.MOFID_PASSWORD }}
+        run: |
+          test "$CONFIRM_ORDER" = "true" || { echo "::error::Order confirmation checkbox was not selected"; exit 1; }
+          test "$QUANTITY" = "4" || { echo "::error::Only the pre-authorized quantity of 4 is allowed"; exit 1; }
+          case "$PRICE_RIAL" in *[!0-9]*|"") echo "::error::Price must be a positive rial integer"; exit 1 ;; esac
+          test "$PRICE_RIAL" -ge 500000 && test "$PRICE_RIAL" -le 800000 || { echo "::error::Price is outside the guarded AYAR range"; exit 1; }
+          test -n "$MOFID_USERNAME" || { echo "::error::MOFID_USERNAME is missing from mofid-live"; exit 1; }
+          test -n "$MOFID_PASSWORD" || { echo "::error::MOFID_PASSWORD is missing from mofid-live"; exit 1; }
+          echo "MANUAL_ORDER_INTENT=CONFIRMED"
+          echo "BROKER_SECRET_VALUES_LOGGED=false"
+
+      - name: Install browser dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chrome
+
+      - name: Run one-shot broker offline order and verify broker draft
+        env:
+          MOFID_USERNAME: \${{ secrets.MOFID_USERNAME }}
+          MOFID_PASSWORD: \${{ secrets.MOFID_PASSWORD }}
+          MOFID_CONFIRM_ORDER: \${{ inputs.confirm_order }}
+          MOFID_OFFLINE_ORDER_QUANTITY: \${{ inputs.quantity }}
+          MOFID_OFFLINE_ORDER_PRICE_RIAL: \${{ inputs.price_rial }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m mofid.manual_offline_order
