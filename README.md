@@ -66,7 +66,7 @@
 - **Mofid Cloudflare monitor health check:** بررسی دسترسی Worker و کامپایل کد پایش، تیک و گزارش Paper.
 - **Mofid Tehran market session monitor (paper only):** نشست مرورگر پیوسته اکنون در گردش‌کارهای فعال main زمان‌بندی نشده است؛ این قابلیت صرفاً کد موجود/نمونه است.
 - **Mofid read-only private account snapshot:** یک ورود عادی از UI، خواندن فقط‌خواندنی موجودی/قدرت خرید و فهرست سفارش‌ها، انتقال با GitHub OIDC کوتاه‌عمر به فضای خصوصی Cloudflare و حذف snapshot پس از خواندن؛ هیچ سفارش واقعی ارسال نمی‌شود.
-  زمان‌بندی: شنبه تا چهارشنبه ساعت ۱۲:۱۰ تهران (۰۸:۴۰ UTC). خود برنامه فقط در بازهٔ ۱۲:۰۵ تا ۱۲:۲۰ تهران مجاز به ورود است؛ اجرای دستی خارج از بازه پیش از خواندن Secretها متوقف می‌شود. برای اجرا، دو Secret مخزن `USERNAME` و `PASSWORD` لازم‌اند. رویدادهای push صرفاً پیش‌آزمون امن هستند و هرگز به ورود حساب راه نمی‌دهند.
+  اجرای فعلی فقط با `workflow_dispatch` از شاخهٔ `main` و توسط مالک مخزن مجاز است. این Job به GitHub Environment با نام `mofid-readonly` متصل است و فقط دو Environment Secret با نام‌های `MOFID_USERNAME` و `MOFID_PASSWORD` را می‌خواند. این مسیر فقط‌خواندنی است و هیچ سفارش واقعی ارسال نمی‌کند.
 
 در اجرای قبلی پژوهش، ۵۷ تست موفق شدند. بک‌تست واقعی روی ۵ نماد، در نمونهٔ کامل بازده منفی نشان داد و تعداد معاملات خارج از نمونه برای تأیید مزیت کافی نبود؛ به همین دلیل استراتژی قدیمی از اجرای واقعی منع شده است. نسخهٔ جدید مقایسهٔ پنج خانوادهٔ سیگنال و اسکن روزانهٔ نامزدها را اضافه می‌کند؛ تا عبور از آزمون توسعه/اعتبارسنجی/آزمون نهایی، قفل سفارش واقعی حفظ می‌شود.
 
@@ -164,4 +164,4 @@ See [Overnight cross-asset design](docs/OVERNIGHT-CROSS-ASSET.md).
 - It uses a read-only Mofid browser session, discovers the public active-symbol catalogue, rotates through up to 300 symbols in batches of 100, and ingests broker-native quotes into the public D1 feed using a one-time GitHub OIDC token. TSETMC exact-match flow data remains separate and is never fabricated when unavailable.
 - The supervisor reads private account/order state only for internal preflight diagnostics; it emits availability/schema metadata, not balances, holdings, credentials or order values. It never clicks final submit, amend or cancel controls.
 - The worker OIDC allowlist explicitly includes this workflow on `main`. Public quote ingest remains isolated from order/account APIs; live orders remain disabled.
-- The workflow requires `USERNAME` and `PASSWORD` GitHub Actions secrets. If missing, it fails closed before broker login.
+- The workflow requires the `mofid-readonly` GitHub Environment with `MOFID_USERNAME` and `MOFID_PASSWORD` Environment secrets. It runs only by owner-triggered `workflow_dispatch` from `main`; if the Environment or either secret is missing, it fails closed before broker login.
