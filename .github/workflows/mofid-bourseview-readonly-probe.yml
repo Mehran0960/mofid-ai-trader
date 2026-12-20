@@ -1,20 +1,7 @@
 name: Mofid Bourse View public-data diagnostic (read-only)
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - "mofid/bourseview_readonly_probe.py"
-      - "tests/test_bourseview_readonly_probe.py"
-      - ".github/workflows/mofid-bourseview-readonly-probe.yml"
-  push:
-    branches: [main]
-    paths:
-      - "mofid/bourseview_readonly_probe.py"
-      - "tests/test_bourseview_readonly_probe.py"
-      - ".github/workflows/mofid-bourseview-readonly-probe.yml"
   workflow_dispatch:
-
 permissions:
   contents: read
 
