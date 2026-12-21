@@ -10,6 +10,8 @@ import json
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
+import os
 from datetime import datetime
 from math import isfinite
 from typing import Iterable, Mapping
@@ -153,44 +155,51 @@ def build_adjusted_daily_bars(
 
 
 def fetch_daily_history(item: Mapping[str, object]) -> tuple[str, list[SampledBar], bool]:
-    """Fetch one instrument's full public daily history; return (key, bars, failed)."""
+    """Fetch one public daily history via the allowlisted Cloudflare cache Worker.
+
+    GitHub-hosted runners cannot reliably reach TSETMC's public gateways
+    directly. The Cloudflare Worker accepts only instruments observed in the
+    latest market-session universe and caches normalised OHLCV rows in D1.
+    Returns (symbol key, bars, failed).
+    """
     code = str(item.get("ins_code") or "")
     symbol = str(item.get("symbol") or "").strip()
     if not code.isdigit() or not symbol:
         return "", [], True
 
-    url = f"{TSETMC_API}/ClosingPrice/GetClosingPriceDailyList/{code}/0"
+    base_url = os.environ.get(
+        "MOFID_MARKET_MONITOR_BASE_URL",
+        "https://mofid-market-monitor.m-hoseyni-6966.workers.dev",
+    ).rstrip("/")
+    query = urllib.parse.urlencode({"ins_code": code})
     request = urllib.request.Request(
-        url,
+        base_url + "/daily-history?" + query,
         headers={
             "User-Agent": USER_AGENT,
-            "Accept": "application/json,text/plain,*/*",
-            "Referer": "https://www.tsetmc.com/",
+            "Accept": "application/json",
         },
         method="GET",
     )
-    payload = None
-    for attempt in range(2):
-        try:
-            with urllib.request.urlopen(request, timeout=12) as response:
-                if response.status != 200:
-                    raise RuntimeError(f"HTTP_{response.status}")
-                payload = json.loads(response.read(12_000_000).decode("utf-8-sig"))
-            break
-        except urllib.error.HTTPError as exc:
-            if exc.code in (403, 404, 410):
-                return f"{symbol}|{code}", [], False
-            if exc.code == 429 or 500 <= exc.code < 600:
-                time.sleep(0.5 * (attempt + 1))
-                continue
-            return f"{symbol}|{code}", [], True
-        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
-            time.sleep(0.75 * (attempt + 1))
+    key = f"{symbol}|{code}"
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            if int(response.status) != 200:
+                return key, [], True
+            payload = json.loads(response.read(5_000_000).decode("utf-8-sig"))
+    except urllib.error.HTTPError as exc:
+        # A code not present in the latest observed market universe is a
+        # normal no-history result, not a network failure.
+        if exc.code == 404:
+            return key, [], False
+        return key, [], True
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        return key, [], True
 
-    if not isinstance(payload, dict):
-        return f"{symbol}|{code}", [], True
-    rows = payload.get("closingPriceDaily")
+    if not isinstance(payload, dict) or payload.get("status") != "DAILY_HISTORY_READY":
+        return key, [], True
+    rows = payload.get("rows")
     if not isinstance(rows, list) or not rows:
-        return f"{symbol}|{code}", [], False
-    bars = build_adjusted_daily_bars(rows, symbol=f"{symbol}|{code}")
-    return f"{symbol}|{code}", bars, False
+        return key, [], False
+
+    bars = build_adjusted_daily_bars(rows, symbol=key)
+    return key, bars, False
