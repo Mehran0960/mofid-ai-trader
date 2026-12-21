@@ -15,6 +15,7 @@ from mofid.daily_signal_scan import (
     scan_candidates,
     select_paper_candidates,
     _write_report,
+    _write_failure_report,
     select_history_universe,
     select_broker_history_universe,
     summarize_strategy_diagnostics,
@@ -166,6 +167,26 @@ class DailySignalScanTests(unittest.TestCase):
         self.assertEqual(row["symbol"], "TEST")
         self.assertEqual(row["risk_multiplier"], "1.0")
         self.assertEqual(row["entry_policy"], "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND")
+
+    def test_failure_report_is_dated_and_explicitly_disables_live_orders(self):
+        with TemporaryDirectory() as directory:
+            output_dir = Path(directory)
+            with patch("mofid.daily_signal_scan.OUTPUT_DIR", output_dir):
+                with patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": ""}):
+                    result = _write_failure_report(
+                        "2026-12-21T18:00:00+03:30",
+                        "INSUFFICIENT_CURRENT_DAILY_HISTORY",
+                        "NO_SHARED_SESSION_WITH_MINIMUM_SYMBOL_COVERAGE",
+                        {"requested_market_date": 20261221, "history_fetch_failures": 50},
+                    )
+            payload = json.loads((output_dir / "daily-opportunity-scan.json").read_text(encoding="utf-8"))
+        self.assertEqual(result, 2)
+        self.assertEqual(payload["market_date"], 20261221)
+        self.assertEqual(payload["market_date_source"], "CONFIRMED")
+        self.assertEqual(payload["status"], "INSUFFICIENT_CURRENT_DAILY_HISTORY")
+        self.assertEqual(payload["candidates"], [])
+        self.assertFalse(payload["live_orders_enabled"])
+        self.assertFalse(payload["private_account_data_used"])
 
     def test_strategy_diagnostics_count_candidates_without_changing_gates(self):
         diagnostics = summarize_strategy_diagnostics(
