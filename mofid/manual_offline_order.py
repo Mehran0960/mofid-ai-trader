@@ -373,10 +373,14 @@ def submit_manual_offline_once(
 def main() -> int:
     if os.environ.get("MOFID_CONFIRM_ORDER", "").strip().lower() != "true":
         return emit("CONFIRM_ORDER_CHECKBOX_NOT_SELECTED", 2)
+    if os.environ.get("GITHUB_ACTIONS", "").strip().lower() != "true":
+        return emit("GITHUB_ACTIONS_RUNTIME_REQUIRED", 3)
+    if os.environ.get("GITHUB_ACTOR", "").strip() != "Mehran0960":
+        return emit("UNTRUSTED_GITHUB_ACTOR_BLOCKED", 4)
     if os.environ.get("GITHUB_RUN_ATTEMPT", "1").strip() != "1":
-        return emit("RERUN_BLOCKED_TO_PREVENT_DUPLICATE_ORDER", 3)
+        return emit("RERUN_BLOCKED_TO_PREVENT_DUPLICATE_ORDER", 5)
     if os.environ.get("GITHUB_REF", "") != "refs/heads/main":
-        return emit("UNTRUSTED_BRANCH_BLOCKED", 4)
+        return emit("UNTRUSTED_BRANCH_BLOCKED", 6)
 
     username = os.environ.get("MOFID_USERNAME", "")
     password = os.environ.get("MOFID_PASSWORD", "")
