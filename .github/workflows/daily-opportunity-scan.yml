@@ -102,8 +102,8 @@ jobs:
           path: .cache/mofid-paper-seed-consumed.txt
           key: mofid-paper-seed-consumed-v1
 
-      - name: Publish read-only daily scan for shared intelligence
-        if: success() && steps.scan-window.outputs.allowed == 'true' && hashFiles('reports/daily-opportunity-scan.json') != ''
+      - name: Publish read-only daily scan, including dated failure status
+        if: always() && steps.scan-window.outputs.allowed == 'true' && hashFiles('reports/daily-opportunity-scan.json') != ''
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -116,8 +116,13 @@ jobs:
               raise SystemExit("Unsafe live-order flag; refusing publication.")
           if report.get("private_account_data_used") is not False:
               raise SystemExit("Private account data detected; refusing publication.")
-          if not report.get("market_date") or not report.get("generated_at_tehran"):
-              raise SystemExit("Missing market date or capture time; refusing publication.")
+          if not report.get("generated_at_tehran"):
+              raise SystemExit("Missing capture time; refusing publication.")
+          if report.get("status") in {"PAPER_SIGNALS_FOUND", "RESEARCH_CANDIDATES_ONLY"} and not report.get("market_date"):
+              raise SystemExit("Missing confirmed market date for a candidate report; refusing publication.")
+          if report.get("status") not in {"PAPER_SIGNALS_FOUND", "RESEARCH_CANDIDATES_ONLY"}:
+              if report.get("candidates") or report.get("paper_eligible_candidates"):
+                  raise SystemExit("Failure report must not retain trade candidates.")
           repo = os.environ["GITHUB_REPOSITORY"]
           token = os.environ["GH_TOKEN"]
           api = "https://api.github.com/repos/" + repo + "/contents/data/latest-daily-opportunity-scan.json"
