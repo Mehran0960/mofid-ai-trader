@@ -32,7 +32,6 @@ API_BASE = "https://api-mts.orbis.easytrader.ir"
 EXPECTED_SYMBOL = "عیار"
 EXPECTED_ISIN = "IRTKMOFD0001"
 EXPECTED_QUANTITY = 4
-DEFAULT_PRICE_RIAL = 653_490
 MIN_ETF_NOTIONAL_RIAL = 1_000_000
 USER_SELECTOR = "#user-name"
 PASSWORD_SELECTOR = "#password"
@@ -96,18 +95,66 @@ def select_ayar_symbol(payload: object) -> dict[str, Any]:
     return row
 
 
+def offline_access_flags(payload: object) -> tuple[bool | None, bool | None]:
+    """Extract the exact offline-order entitlement and feature flag when present.
+
+    Unknown data is returned as None; callers must fail closed rather than
+    treating a missing claim/flag as permission.
+    """
+    claim: bool | None = None
+    feature: bool | None = None
+    stack: list[tuple[object, int]] = [(payload, 0)]
+
+    def is_offline_feature(value: object) -> bool:
+        name = str(value or "").strip().casefold().replace("_", "-").replace(" ", "-")
+        return name in {"offlineorder", "offline-order"}
+
+    while stack:
+        current, depth = stack.pop()
+        if depth > 12:
+            continue
+        if isinstance(current, Mapping):
+            contracts = current.get("contracts")
+            if isinstance(contracts, list) and all(
+                isinstance(item, (str, int)) for item in contracts
+            ):
+                claim = "OfflineOrder_1.0" in {str(item).strip() for item in contracts}
+
+            name = next(
+                (
+                    current.get(key)
+                    for key in ("name", "featureName", "feature", "key")
+                    if isinstance(current.get(key), str)
+                ),
+                None,
+            )
+            enabled = current.get("enabled")
+            if is_offline_feature(name) and isinstance(enabled, bool):
+                feature = enabled
+
+            for key, value in current.items():
+                if is_offline_feature(key):
+                    if isinstance(value, bool):
+                        feature = value
+                    elif isinstance(value, Mapping) and isinstance(value.get("enabled"), bool):
+                        feature = value["enabled"]
+                if isinstance(value, (Mapping, list)):
+                    stack.append((value, depth + 1))
+        elif isinstance(current, list):
+            stack.extend((item, depth + 1) for item in current if isinstance(item, (Mapping, list)))
+
+    return claim, feature
+
+
 def available_buying_power_rial(payload: object) -> int:
-    """Return the largest recognised cash/buying-power field, never credit."""
+    """Use same-day buying power only; never count later settlement or credit."""
     if not isinstance(payload, Mapping):
         raise ValueError("ACCOUNT_MONEY_SCHEMA_INVALID")
-    values = [
-        _positive_number(payload.get(key))
-        for key in ("buyPowerT0", "buyPowerT1", "buyPowerT2", "t0")
-    ]
-    available = [value for value in values if value is not None]
-    if not available:
-        raise ValueError("ACCOUNT_BUYING_POWER_UNAVAILABLE")
-    return max(available)
+    for key in ("buyPowerT0", "t0"):
+        value = _positive_number(payload.get(key))
+        if value is not None:
+            return value
+    raise ValueError("ACCOUNT_BUYING_POWER_T0_UNAVAILABLE")
 
 
 def validate_manual_intent(
@@ -139,8 +186,11 @@ def _broker_headers(token: str) -> dict[str, str]:
     }
 
 
-def _login_and_capture_token(page, username: str, password: str) -> str:
+def _login_and_capture_token(
+    page, username: str, password: str
+) -> tuple[str, dict[str, bool | None]]:
     token_holder: dict[str, str] = {}
+    access_state: dict[str, bool | None] = {"claim": None, "feature": None}
 
     def capture_authorization(request) -> None:
         try:
@@ -152,7 +202,27 @@ def _login_and_capture_token(page, username: str, password: str) -> str:
         except Exception:
             return
 
+    def capture_access_state(response) -> None:
+        try:
+            host = (urlparse(response.url).hostname or "").lower()
+            if not (host == "easytrader.ir" or host.endswith(".easytrader.ir")):
+                return
+            if int(response.status) != 200:
+                return
+            if "json" not in str(response.headers.get("content-type", "")).lower():
+                return
+            claim, feature = offline_access_flags(response.json())
+            if claim is not None:
+                access_state["claim"] = claim
+            if feature is not None:
+                access_state["feature"] = feature
+        except Exception:
+            # Missing or unrecognised entitlement responses remain None and
+            # block order submission; raw response data is never logged.
+            return
+
     page.on("request", capture_authorization)
+    page.on("response", capture_access_state)
     page.goto(APP_URL, wait_until="domcontentloaded", timeout=35_000)
     try:
         page.locator(USER_SELECTOR).wait_for(state="visible", timeout=20_000)
@@ -171,15 +241,23 @@ def _login_and_capture_token(page, username: str, password: str) -> str:
     page.goto(APP_URL, wait_until="domcontentloaded", timeout=30_000)
     page.locator(LOGIN_SUCCESS_SELECTOR).first.wait_for(state="visible", timeout=20_000)
     deadline = time.monotonic() + 15
-    while "value" not in token_holder and time.monotonic() < deadline:
+    while (
+        ("value" not in token_holder or None in access_state.values())
+        and time.monotonic() < deadline
+    ):
         page.wait_for_timeout(250)
     page.remove_listener("request", capture_authorization)
+    page.remove_listener("response", capture_access_state)
 
     if "value" not in token_holder:
         raise RuntimeError("BROKER_AUTH_TOKEN_NOT_OBSERVED")
+    if access_state["claim"] is not True:
+        raise RuntimeError("OFFLINE_ORDER_ACCOUNT_ENTITLEMENT_NOT_VERIFIED")
+    if access_state["feature"] is not True:
+        raise RuntimeError("OFFLINE_ORDER_FEATURE_FLAG_NOT_ENABLED")
     if (urlparse(page.url).hostname or "").lower() != "d.easytrader.ir":
         raise RuntimeError("EASYTRADER_HOST_NOT_CONFIRMED")
-    return token_holder.pop("value")
+    return token_holder.pop("value"), access_state
 
 
 def _read_symbol_catalogue(context, token: str) -> dict[str, Any]:
@@ -307,9 +385,10 @@ def main() -> int:
 
     try:
         quantity = int(os.environ.get("MOFID_OFFLINE_ORDER_QUANTITY", "4"))
-        price_rial = int(os.environ.get(
-            "MOFID_OFFLINE_ORDER_PRICE_RIAL", str(DEFAULT_PRICE_RIAL)
-        ))
+        raw_price = os.environ.get("MOFID_OFFLINE_ORDER_PRICE_RIAL", "").strip()
+        if not raw_price or raw_price == "0":
+            return emit("CURRENT_LIMIT_PRICE_REQUIRED", 6)
+        price_rial = int(raw_price)
     except (TypeError, ValueError):
         return emit("INVALID_ORDER_INPUTS", 6)
 
@@ -325,7 +404,7 @@ def main() -> int:
                 page = context.new_page()
                 page.set_default_timeout(15_000)
 
-                token = _login_and_capture_token(page, username, password)
+                token, _offline_access = _login_and_capture_token(page, username, password)
                 symbol = _read_symbol_catalogue(context, token)
                 money = _read_money(context, token)
                 buying_power = available_buying_power_rial(money)
