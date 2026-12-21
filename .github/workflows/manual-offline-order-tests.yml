@@ -8,9 +8,12 @@ on:
       - "mofid/manual_offline_order.py"
       - "mofid/order_execution.py"
       - "mofid/ui_order_submission.py"
+      - "mofid/account_snapshot.py"
+      - "mofid/broker_portfolio_probe.py"
       - "tests/test_manual_offline_order.py"
       - "tests/test_order_execution.py"
       - "tests/test_ui_order_submission.py"
+      - "tests/test_broker_portfolio_probe.py"
       - ".github/workflows/mofid-manual-offline-ayar.yml"
       - ".github/workflows/manual-offline-order-tests.yml"
   workflow_dispatch:
@@ -36,8 +39,8 @@ jobs:
       - name: Install Python dependencies
         run: python -m pip install -r requirements.txt
 
-      - name: Compile order modules and focused tests
-        run: python -m py_compile mofid/manual_offline_order.py mofid/order_execution.py mofid/ui_order_submission.py tests/test_manual_offline_order.py tests/test_order_execution.py tests/test_ui_order_submission.py
+      - name: Compile order and account-probe modules
+        run: python -m py_compile mofid/manual_offline_order.py mofid/order_execution.py mofid/ui_order_submission.py mofid/account_snapshot.py mofid/broker_portfolio_probe.py tests/test_manual_offline_order.py tests/test_order_execution.py tests/test_ui_order_submission.py tests/test_broker_portfolio_probe.py
 
       - name: Run manual offline-order safety tests
         run: python -m unittest discover -s tests -p "test_manual_offline_order.py" -v
@@ -46,3 +49,6 @@ jobs:
         run: |
           python -m unittest discover -s tests -p "test_order_execution.py" -v
           python -m unittest discover -s tests -p "test_ui_order_submission.py" -v
+
+      - name: Run redacted broker portfolio schema tests
+        run: python -m unittest discover -s tests -p "test_broker_portfolio_probe.py" -v
