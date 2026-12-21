@@ -1,16 +1,24 @@
 """One-shot, fail-closed submission through the visible EasyTrader ticket.
 
-No HTTP order endpoint is used. A click is never retried. The caller must
-supply a pre-submit order-ID snapshot and a broker-visible reconciliation
-callback; an ambiguous outcome is returned as uncertain and blocks retries.
+Live submit requires an explicit environment enable, an inactive kill switch,
+a fresh broker order-book snapshot, a second order-book read immediately before
+the final click, a caller-supplied price/account revalidation, and post-click
+broker reconciliation. The final click is never retried.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Callable, Mapping, Sequence
 
 from .autonomous_policy import AutonomousReleaseContext, evaluate_autonomous_release
-from .order_execution import OrderDecision, OrderDraft, OrderSubmissionUncertain
+from .order_execution import (
+    OrderDecision,
+    OrderDraft,
+    OrderSubmissionUncertain,
+    has_open_order_for_symbol,
+)
 from .order_form_probe import BUY_SUBMIT, SELL_SUBMIT
 from .ui_order_execution import prepare_ui_order
 from .ui_order_reconciliation import normalise_label
@@ -23,31 +31,93 @@ class UiOrderSubmissionResult:
     reason: str = ""
 
 
+def _raw_order_id(row: Mapping[str, object]) -> str | None:
+    nested = row.get("order")
+    sources = [row]
+    if isinstance(nested, Mapping):
+        sources.append(nested)
+    for source in sources:
+        for key in ("orderId", "id", "orderNumber", "orderNo"):
+            value = source.get(key)
+            if value is not None and str(value).strip():
+                return normalise_label(value)
+    return None
+
+
+def _order_id_set(rows: object) -> set[str] | None:
+    if not isinstance(rows, list):
+        return None
+    result: set[str] = set()
+    for item in rows:
+        if not isinstance(item, Mapping):
+            return None
+        order_id = _raw_order_id(item)
+        if not order_id or order_id in result:
+            return None
+        result.add(order_id)
+    return result
+
+
+def _live_submit_switches_open() -> bool:
+    enabled = os.environ.get("MOFID_LIVE_ORDERS_ENABLED", "").strip().lower() == "true"
+    kill_switch = os.environ.get("MOFID_KILL_SWITCH_ACTIVE", "true").strip().lower()
+    return enabled and kill_switch == "false"
+
+
 def submit_ui_order_once(
     page,
     draft: OrderDraft,
     decision: OrderDecision,
     release: AutonomousReleaseContext,
     *,
-    before_order_ids: Sequence[str],
+    read_open_orders: Callable[[], Sequence[Mapping[str, object]]],
+    pre_submit_revalidate: Callable[[OrderDraft, OrderDecision], bool],
     catalogue: Sequence[Mapping[str, object]],
     reconcile: Callable[[object, Sequence[Mapping[str, object]]], dict],
     timeout_ms: int = 8_000,
+    now: datetime | None = None,
 ) -> UiOrderSubmissionResult:
-    """Submit one online limit order once and verify it in the broker order book."""
+    """Submit one online limit order with two broker-order reads and reconciliation.
+
+    pre_submit_revalidate must re-read the latest quote, daily price band,
+    available cash/holdings, fee and account risk state. It runs after the
+    visible form has been populated and immediately before the final click.
+    """
     if release.mode != "live" or release.channel != "online":
         return UiOrderSubmissionResult("BLOCKED", reason="LIVE_ONLINE_CHANNEL_REQUIRED")
-    gate = evaluate_autonomous_release(release)
+    if not _live_submit_switches_open():
+        return UiOrderSubmissionResult("BLOCKED", reason="LIVE_SUBMIT_SWITCH_OFF_OR_KILL_SWITCH_ON")
+    if not callable(read_open_orders) or not callable(pre_submit_revalidate):
+        return UiOrderSubmissionResult("BLOCKED", reason="PRE_SUBMIT_REVALIDATION_CALLBACK_REQUIRED")
+
+    checked_at = now or datetime.now(release.now.tzinfo)
+    if checked_at.tzinfo is None or checked_at.utcoffset() is None:
+        return UiOrderSubmissionResult("BLOCKED", reason="TIMEZONE_AWARE_SUBMIT_TIME_REQUIRED")
+    if release.now.tzinfo is None or release.now.utcoffset() is None:
+        return UiOrderSubmissionResult("BLOCKED", reason="TIMEZONE_AWARE_RELEASE_TIME_REQUIRED")
+    elapsed = max(0.0, (checked_at - release.now).total_seconds())
+    checked_release = replace(
+        release,
+        now=checked_at,
+        quote_age_seconds=release.quote_age_seconds + elapsed,
+    )
+    gate = evaluate_autonomous_release(checked_release)
     if not gate.allowed:
         return UiOrderSubmissionResult("BLOCKED", reason=",".join(gate.reasons))
     if not decision.allowed or decision.quantity <= 0:
         return UiOrderSubmissionResult("BLOCKED", reason="RISK_ENGINE_BLOCKED_ORDER")
+    if not draft.is_active or not draft.isin or not draft.symbol_name.strip():
+        return UiOrderSubmissionResult("BLOCKED", reason="BROKER_SYMBOL_IDENTITY_NOT_VERIFIED")
 
-    before = {normalise_label(value) for value in before_order_ids if str(value).strip()}
-    if not before:
-        return UiOrderSubmissionResult(
-            "BLOCKED", reason="FRESH_PRE_SUBMIT_ORDER_ID_SNAPSHOT_REQUIRED"
-        )
+    try:
+        before_rows = list(read_open_orders())
+    except Exception as exc:
+        return UiOrderSubmissionResult("BLOCKED", reason="INITIAL_ORDER_BOOK_READ_" + type(exc).__name__)
+    before_ids = _order_id_set(before_rows)
+    if before_ids is None:
+        return UiOrderSubmissionResult("BLOCKED", reason="INITIAL_ORDER_BOOK_SCHEMA_UNCERTAIN")
+    if has_open_order_for_symbol(before_rows, isin=draft.isin):
+        return UiOrderSubmissionResult("BLOCKED", reason="EXISTING_OR_UNKNOWN_OPEN_ORDER_FOR_SYMBOL")
 
     try:
         prepared = prepare_ui_order(page, draft, decision, timeout_ms=timeout_ms)
@@ -57,6 +127,36 @@ def submit_ui_order_once(
         )
     if prepared.submitted or not prepared.submit_button_ready:
         return UiOrderSubmissionResult("BLOCKED", reason="FORM_NOT_READY_FOR_ONE_SHOT")
+
+    # Refresh the order book and account/market checks after the form is filled.
+    try:
+        latest_rows = list(read_open_orders())
+    except Exception as exc:
+        return UiOrderSubmissionResult("BLOCKED", reason="PRE_SUBMIT_ORDER_BOOK_READ_" + type(exc).__name__)
+    latest_ids = _order_id_set(latest_rows)
+    if latest_ids is None:
+        return UiOrderSubmissionResult("BLOCKED", reason="PRE_SUBMIT_ORDER_BOOK_SCHEMA_UNCERTAIN")
+    if latest_ids != before_ids:
+        return UiOrderSubmissionResult("BLOCKED", reason="ORDER_BOOK_CHANGED_DURING_FORM_PREPARATION")
+    if has_open_order_for_symbol(latest_rows, isin=draft.isin):
+        return UiOrderSubmissionResult("BLOCKED", reason="OPEN_ORDER_APPEARED_FOR_SYMBOL")
+    try:
+        revalidated = pre_submit_revalidate(draft, decision)
+    except Exception:
+        revalidated = False
+    if revalidated is not True:
+        return UiOrderSubmissionResult("BLOCKED", reason="LIVE_MARKET_OR_ACCOUNT_REVALIDATION_FAILED")
+
+    checked_at = now or datetime.now(release.now.tzinfo)
+    elapsed = max(0.0, (checked_at - release.now).total_seconds())
+    checked_release = replace(
+        release,
+        now=checked_at,
+        quote_age_seconds=release.quote_age_seconds + elapsed,
+    )
+    gate = evaluate_autonomous_release(checked_release)
+    if not gate.allowed:
+        return UiOrderSubmissionResult("BLOCKED", reason=",".join(gate.reasons))
 
     selector = BUY_SUBMIT if draft.side.upper() == "BUY" else SELL_SUBMIT
     try:
@@ -84,7 +184,7 @@ def submit_ui_order_once(
             continue
         order_id = normalise_label(row.get("order_id"))
         if (
-            order_id and order_id not in before
+            order_id and order_id not in before_ids
             and normalise_label(row.get("symbol")) == normalise_label(draft.symbol_name)
             and row.get("isin") == draft.isin
             and row.get("side") == draft.side.upper()
