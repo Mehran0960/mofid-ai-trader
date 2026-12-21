@@ -816,9 +816,6 @@ export default {
           await env.DB.prepare(
             "INSERT INTO daily_history_cache (ins_code,market_date,fetched_at_ms,row_count,source,rows_json) VALUES (?,?,?,?,?,?) ON CONFLICT(ins_code,market_date) DO UPDATE SET fetched_at_ms=excluded.fetched_at_ms,row_count=excluded.row_count,source=excluded.source,rows_json=excluded.rows_json"
           ).bind(code, marketDate, now, normalised.rows.length, candidate.source, rowsJson).run();
-            await env.DB.prepare(
-              "INSERT INTO daily_history_cache (ins_code,market_date,fetched_at_ms,row_count,source,rows_json) VALUES (?,?,?,?,?,?) ON CONFLICT(ins_code,market_date) DO UPDATE SET fetched_at_ms=excluded.fetched_at_ms,row_count=excluded.row_count,source=excluded.source,rows_json=excluded.rows_json"
-            ).bind(code, marketDate, now, normalised.rows.length, candidate.source, rowsJson).run();
 
           if (Math.random() < 0.02) {
             await env.DB.prepare(
