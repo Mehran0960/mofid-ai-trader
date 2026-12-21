@@ -755,36 +755,71 @@ export default {
       }
 
       let upstreamFailure = "UPSTREAM_UNAVAILABLE";
-      for (const host of ["cdn.tsetmc.com", "cdn10.tsetmc.com"]) {
+      const upstreams = [
+        {
+          url: "https://cdn.tsetmc.com/api/ClosingPrice/GetClosingPriceDailyList/" + code + "/0",
+          format: "json",
+          source: "cdn.tsetmc.com"
+        },
+        {
+          url: "https://cdn10.tsetmc.com/api/ClosingPrice/GetClosingPriceDailyList/" + code + "/0",
+          format: "json",
+          source: "cdn10.tsetmc.com"
+        },
+        {
+          url: "https://old.tsetmc.com/tsev2/data/InstTradeHistory.aspx?i=" +
+            code + "&Top=500&A=0",
+          format: "legacy",
+          source: "old.tsetmc.com"
+        },
+        {
+          url: "https://members.tsetmc.com/tsev2/data/InstTradeHistory.aspx?i=" +
+            code + "&Top=500&A=0",
+          format: "legacy",
+          source: "members.tsetmc.com"
+        }
+      ];
+
+      for (const candidate of upstreams) {
         try {
-          const upstream = await fetch(
-            "https://" + host + "/api/ClosingPrice/GetClosingPriceDailyList/" + code + "/0",
-            {
-              method: "GET",
-              headers: {
-                "user-agent": USER_AGENT,
-                "accept": "application/json,text/plain,*/*",
-                "referer": "https://www.tsetmc.com/",
-                "cache-control": "no-cache"
-              },
-              redirect: "manual",
-              signal: AbortSignal.timeout(12000)
-            }
-          );
+          const upstream = await fetch(candidate.url, {
+            method: "GET",
+            headers: {
+              "user-agent": USER_AGENT,
+              "accept": candidate.format === "json"
+                ? "application/json,text/plain,*/*"
+                : "text/plain,text/html,*/*",
+              "referer": "https://www.tsetmc.com/",
+              "cache-control": "no-cache"
+            },
+            redirect: "follow",
+            signal: AbortSignal.timeout(12000)
+          });
           if (!upstream.ok) {
-            upstreamFailure = "UPSTREAM_HTTP_" + String(upstream.status);
+            upstreamFailure = "UPSTREAM_HTTP_" + String(upstream.status) +
+              "_" + candidate.source.replace(/[^a-z0-9]/gi, "").toUpperCase();
             continue;
           }
-          const payload = await upstream.json();
-          const normalised = normalizeClosingPriceDailyRows(payload, 500);
+          let normalised;
+          if (candidate.format === "json") {
+            normalised = normalizeClosingPriceDailyRows(await upstream.json(), 500);
+          } else {
+            normalised = normalizeLegacyTradeHistoryText(await upstream.text(), 500);
+          }
           if (!normalised.rows.length) {
-            upstreamFailure = normalised.reason || "UPSTREAM_HISTORY_EMPTY";
+            upstreamFailure = (normalised.reason || "UPSTREAM_HISTORY_EMPTY") +
+              "_" + candidate.source.replace(/[^a-z0-9]/gi, "").toUpperCase();
             continue;
           }
+
           const rowsJson = JSON.stringify(normalised.rows);
           await env.DB.prepare(
             "INSERT INTO daily_history_cache (ins_code,market_date,fetched_at_ms,row_count,source,rows_json) VALUES (?,?,?,?,?,?) ON CONFLICT(ins_code,market_date) DO UPDATE SET fetched_at_ms=excluded.fetched_at_ms,row_count=excluded.row_count,source=excluded.source,rows_json=excluded.rows_json"
-          ).bind(code, marketDate, now, normalised.rows.length, host, rowsJson).run();
+          ).bind(code, marketDate, now, normalised.rows.length, candidate.source, rowsJson).run();
+            await env.DB.prepare(
+              "INSERT INTO daily_history_cache (ins_code,market_date,fetched_at_ms,row_count,source,rows_json) VALUES (?,?,?,?,?,?) ON CONFLICT(ins_code,market_date) DO UPDATE SET fetched_at_ms=excluded.fetched_at_ms,row_count=excluded.row_count,source=excluded.source,rows_json=excluded.rows_json"
+            ).bind(code, marketDate, now, normalised.rows.length, candidate.source, rowsJson).run();
+
           if (Math.random() < 0.02) {
             await env.DB.prepare(
               "DELETE FROM daily_history_cache WHERE fetched_at_ms < ?"
@@ -792,7 +827,7 @@ export default {
           }
           return response({
             status: "DAILY_HISTORY_READY",
-            source: host,
+            source: candidate.source,
             market_date: marketDate,
             cached: false,
             fetched_at_ms: now,
@@ -800,8 +835,10 @@ export default {
             rows: normalised.rows
           });
         } catch (error) {
-          const name = String(error?.name || "FETCH_ERROR").replace(/[^A-Z0-9_]/gi, "").slice(0, 24);
-          upstreamFailure = "UPSTREAM_FETCH_" + (name || "ERROR");
+          const name = String(error?.name || "FETCH_ERROR")
+            .replace(/[^A-Z0-9_]/gi, "").slice(0, 24) || "ERROR";
+          upstreamFailure = "UPSTREAM_FETCH_" + name + "_" +
+            candidate.source.replace(/[^a-z0-9]/gi, "").toUpperCase();
         }
       }
       return response({
