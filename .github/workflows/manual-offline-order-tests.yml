@@ -11,10 +11,13 @@ on:
       - "mofid/account_snapshot.py"
       - "mofid/session_supervisor.py"
       - "mofid/broker_portfolio_probe.py"
+      - "mofid/daily_signal_scan.py"
+      - ".github/workflows/daily-opportunity-scan.yml"
       - "tests/test_manual_offline_order.py"
       - "tests/test_order_execution.py"
       - "tests/test_ui_order_submission.py"
       - "tests/test_broker_portfolio_probe.py"
+      - "tests/test_daily_signal_scan.py"
       - ".github/workflows/mofid-manual-offline-ayar.yml"
       - ".github/workflows/manual-offline-order-tests.yml"
   workflow_dispatch:
@@ -53,3 +56,6 @@ jobs:
 
       - name: Run redacted broker portfolio schema tests
         run: python -m unittest discover -s tests -p "test_broker_portfolio_probe.py" -v
+
+      - name: Run daily scan and dated failure-report tests
+        run: python -m unittest discover -s tests -p "test_daily_signal_scan.py" -v
