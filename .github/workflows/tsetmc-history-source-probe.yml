@@ -1,0 +1,183 @@
+name: TSETMC daily history source connectivity probe
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/tsetmc-history-source-probe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tsetmc-history-source-probe
+  cancel-in-progress: true
+
+jobs:
+  read-only-public-history-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe official web gateway and CDN from GitHub runner
+        run: |
+          python - <<'PY'
+          import json
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          USER_AGENT = (
+              "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+          )
+          ISIN = "IRO1NBAB0001"
+          BASE_HEADERS = {
+              "User-Agent": USER_AGENT,
+              "Accept": "application/json,text/plain,*/*",
+              "Accept-Language": "fa-IR,fa;q=0.9,en;q=0.8",
+              "Referer": "https://www.tse.ir/",
+              "Origin": "https://www.tse.ir",
+          }
+
+          def fetch(url):
+              last = None
+              for attempt in range(2):
+                  request = urllib.request.Request(url, headers=BASE_HEADERS, method="GET")
+                  try:
+                      with urllib.request.urlopen(request, timeout=18) as response:
+                          raw = response.read(12_000_000)
+                          return int(response.status), dict(response.headers), raw
+                  except urllib.error.HTTPError as error:
+                      raw = error.read(2048)
+                      last = (int(error.code), dict(error.headers or {}), raw)
+                      if error.code not in (429, 500, 502, 503, 504):
+                          return last
+                  except Exception as error:
+                      last = (0, {}, type(error).__name__.encode("ascii", "ignore"))
+                  time.sleep(0.7 * (attempt + 1))
+              return last or (0, {}, b"")
+
+          def parse_json(status, headers, raw, label):
+              result = {
+                  "source": label,
+                  "http_status": status,
+                  "content_type": headers.get("Content-Type", ""),
+                  "bytes": len(raw),
+                  "json": False,
+                  "count": 0,
+                  "top_level_keys": [],
+                  "first_row_keys": [],
+                  "latest_date": None,
+                  "oldest_date": None,
+              }
+              if status != 200:
+                  return result, None
+              try:
+                  payload = json.loads(raw.decode("utf-8-sig"))
+              except Exception:
+                  return result, None
+              result["json"] = True
+              if isinstance(payload, list):
+                  rows = payload
+                  result["top_level_keys"] = ["$"]
+              elif isinstance(payload, dict):
+                  result["top_level_keys"] = sorted(str(k) for k in payload.keys())[:40]
+                  possible = None
+                  for key in ("items", "Items", "history", "History", "archive", "Archive",
+                              "closingPriceDaily", "data", "Data", "result", "Result"):
+                      if isinstance(payload.get(key), list):
+                          possible = payload[key]
+                          break
+                  rows = possible if possible is not None else []
+              else:
+                  rows = []
+              result["count"] = len(rows)
+              if rows and isinstance(rows[0], dict):
+                  result["first_row_keys"] = sorted(str(k) for k in rows[0].keys())[:60]
+              date_keys = ("devenrlc", "dEven", "tradeDate", "date", "dateTime", "trade_date")
+              dates = []
+              for row in rows:
+                  if not isinstance(row, dict):
+                      continue
+                  for key in date_keys:
+                      value = row.get(key)
+                      if value is not None:
+                          text = str(value)
+                          if text.isdigit() and len(text) >= 8:
+                              dates.append(text[:8])
+                              break
+              if dates:
+                  result["latest_date"] = max(dates)
+                  result["oldest_date"] = min(dates)
+              return result, rows
+
+          webgw_url = (
+              "https://webgw.tse.ir/InstrumentProvider/api/v1/History/Archive/fa"
+              + "?InstrumentId=" + urllib.parse.quote(ISIN)
+          )
+          status, headers, raw = fetch(webgw_url)
+          webgw_summary, webgw_rows = parse_json(
+              status, headers, raw, "WEBGW_HISTORY_ARCHIVE"
+          )
+          print("WEBGW_HISTORY_JSON=" + json.dumps(
+              webgw_summary, ensure_ascii=False, sort_keys=True
+          ))
+
+          search_url = (
+              "https://cdn.tsetmc.com/api/Instrument/GetInstrumentSearch/"
+              + urllib.parse.quote("آبادا")
+          )
+          search_status, search_headers, search_raw = fetch(search_url)
+          search_summary, search_rows = parse_json(
+              search_status, search_headers, search_raw, "CDN_INSTRUMENT_SEARCH"
+          )
+          print("CDN_INSTRUMENT_SEARCH=" + json.dumps(
+              search_summary, ensure_ascii=False, sort_keys=True
+          ))
+
+          def find_inscode(value):
+              if isinstance(value, dict):
+                  for key in ("insCode", "inscode", "instrumentId"):
+                      candidate = value.get(key)
+                      if isinstance(candidate, (str, int)) and str(candidate).isdigit():
+                          return str(candidate)
+                  for child in value.values():
+                      found = find_inscode(child)
+                      if found:
+                          return found
+              elif isinstance(value, list):
+                  for child in value:
+                      found = find_inscode(child)
+                      if found:
+                          return found
+              return None
+
+          ins_code = find_inscode(search_rows)
+          if ins_code:
+              cdn_url = (
+                  "https://cdn.tsetmc.com/api/ClosingPrice/GetClosingPriceDailyList/"
+                  + urllib.parse.quote(ins_code) + "/0"
+              )
+              cdn_status, cdn_headers, cdn_raw = fetch(cdn_url)
+              cdn_summary, _ = parse_json(
+                  cdn_status, cdn_headers, cdn_raw, "CDN_DAILY_CLOSING_PRICE"
+              )
+              cdn_summary["ins_code_resolved"] = True
+          else:
+              cdn_summary = {
+                  "source": "CDN_DAILY_CLOSING_PRICE",
+                  "http_status": None,
+                  "ins_code_resolved": False,
+              }
+          print("CDN_DAILY_HISTORY=" + json.dumps(
+              cdn_summary, ensure_ascii=False, sort_keys=True
+          ))
+
+          if webgw_summary["http_status"] != 200 and cdn_summary.get("http_status") != 200:
+              raise SystemExit("Both public daily-history sources are unavailable from GitHub runner.")
+          if webgw_summary["http_status"] == 200 and webgw_summary["count"] < 120:
+              print("WARNING=Official web gateway returned fewer than 120 daily rows for the probe instrument.")
+          PY
