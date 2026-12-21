@@ -8,6 +8,7 @@ diagnostics and never submits a broker order.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sys
@@ -239,6 +240,18 @@ def load_easytrader_symbol_universe(context, bearer_token: str) -> tuple[list[di
         return [], "SYMBOLS_" + type(exc).__name__
 
 
+def _safe_quote_integer(value: object) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = float(str(value).replace(",", "").strip())
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(number) or number < 0 or not number.is_integer():
+        return None
+    return int(number)
+
+
 def fetch_easytrader_quote_batch(
     context,
     bearer_token: str,
@@ -317,6 +330,20 @@ def fetch_easytrader_quote_batch(
                 "traded_shares": traded_shares,
                 "best_buy_price": best_bid,
                 "best_sell_price": best_ask,
+                # Broker-validated limits. None means not present/confirmed;
+                # downstream order sizing must fail closed instead of guessing.
+                "low_allowed_price": _safe_quote_integer(row.get("lowAllowedPrice")),
+                "high_allowed_price": _safe_quote_integer(row.get("highAllowedPrice")),
+                "min_valid_buy_volume": _safe_quote_integer(row.get("minValidBuyVolume")),
+                "max_valid_buy_volume": _safe_quote_integer(row.get("maxValidBuyVolume")),
+                "min_valid_sell_volume": _safe_quote_integer(row.get("minValidSellVolume")),
+                "max_valid_sell_volume": _safe_quote_integer(row.get("maxValidSellVolume")),
+                "price_tick_size": _safe_quote_integer(row.get("priceTickSize")),
+                "min_daily_traded_price": _safe_quote_integer(row.get("minDailyTradedPrice")),
+                "max_daily_traded_price": _safe_quote_integer(row.get("maxDailyTradedPrice")),
+                "symbol_state": str(row.get("symbolState") or row.get("stateCode") or "")[:40],
+                "buy_volume_limit_confirmed": _safe_quote_integer(row.get("maxValidBuyVolume")) is not None,
+                "sell_volume_limit_confirmed": _safe_quote_integer(row.get("maxValidSellVolume")) is not None,
             })
         movers.sort(key=lambda item: (-item["change_pct"], -item["traded_value_rial"]))
         return {
