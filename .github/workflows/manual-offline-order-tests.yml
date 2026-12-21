@@ -11,6 +11,7 @@ on:
       - "mofid/account_snapshot.py"
       - "mofid/session_supervisor.py"
       - "mofid/broker_portfolio_probe.py"
+      - "tests/test_session_supervisor_quotes.py"
       - "mofid/daily_history.py"
       - "mofid/daily_signal_scan.py"
       - "cloudflare/mofid-market-monitor/index.js"
@@ -50,7 +51,7 @@ jobs:
 
       - name: Compile order, account and daily-history modules
         run: |
-          python -m py_compile mofid/manual_offline_order.py mofid/order_execution.py mofid/ui_order_submission.py mofid/account_snapshot.py mofid/broker_portfolio_probe.py mofid/daily_history.py tests/test_manual_offline_order.py tests/test_order_execution.py tests/test_ui_order_submission.py tests/test_broker_portfolio_probe.py tests/test_daily_signal_scan.py tests/test_daily_history.py
+          python -m py_compile mofid/manual_offline_order.py mofid/order_execution.py mofid/ui_order_submission.py mofid/account_snapshot.py mofid/broker_portfolio_probe.py mofid/daily_history.py tests/test_manual_offline_order.py tests/test_order_execution.py tests/test_ui_order_submission.py tests/test_broker_portfolio_probe.py tests/test_daily_signal_scan.py tests/test_daily_history.py mofid/session_supervisor.py tests/test_session_supervisor_quotes.py
           node --input-type=module --check < cloudflare/mofid-market-monitor/index.js
           node --check cloudflare/mofid-market-monitor/daily-history-proxy.mjs
 
@@ -61,6 +62,9 @@ jobs:
         run: |
           python -m unittest discover -s tests -p "test_order_execution.py" -v
           python -m unittest discover -s tests -p "test_ui_order_submission.py" -v
+
+      - name: Run Mofid broker quote limits tests
+        run: python -m unittest discover -s tests -p "test_session_supervisor_quotes.py" -v
 
       - name: Run redacted broker portfolio schema tests
         run: python -m unittest discover -s tests -p "test_broker_portfolio_probe.py" -v
