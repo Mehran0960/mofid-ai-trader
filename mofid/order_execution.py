@@ -159,6 +159,26 @@ def has_conflicting_open_order(
     return False
 
 
+def has_open_order_for_symbol(
+    rows: list[dict],
+    *,
+    isin: str,
+) -> bool:
+    """Fail closed when any non-terminal or unknown order exists for an ISIN."""
+    if not isinstance(rows, list):
+        return True
+    for item in rows:
+        if not isinstance(item, Mapping):
+            return True
+        row = _order_row(item)
+        row_isin = str(_field(row, "symbolIsin", "isin", default="") or "")
+        if row_isin != isin:
+            continue
+        if not _is_terminal_order(row):
+            return True
+    return False
+
+
 def _positive_int(value: object) -> int | None:
     if isinstance(value, bool):
         return None
