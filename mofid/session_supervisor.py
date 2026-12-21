@@ -48,6 +48,7 @@ from .market_routing import (
     select_broker_native_quote_universe,
 )
 from .account_snapshot import collect_portfolio_structure
+from .broker_portfolio_probe import verify_portfolio_asset_crosscheck
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 APP_URL = "https://d.easytrader.ir/"
@@ -675,6 +676,10 @@ MARKET_CLASSES_JSON=json.dumps({
                                 emit("ORDER_BOOK_UI_HOME_RESTORE", STATUS="OK")
 
                     private_account_state = fetch_private_account_state(context, bearer_token)
+                    portfolio_quantity_crosscheck = verify_portfolio_asset_crosscheck(
+                        private_account_state.get("performance_rows"),
+                        portfolio_structure,
+                    )
                     emit(
                         "BROKER_PRIVATE_READONLY_PREFLIGHT",
                         MONEY_AVAILABLE=str(private_account_state.get("money_available")).lower(),
@@ -718,6 +723,10 @@ MARKET_CLASSES_JSON=json.dumps({
                             ensure_ascii=False,
                             separators=(",", ":"),
                         ),
+                        PORTFOLIO_QUANTITY_CROSSCHECK_STATUS=portfolio_quantity_crosscheck.get("status", "UNKNOWN"),
+                        PORTFOLIO_QUANTITY_MATCHED_ROWS=portfolio_quantity_crosscheck.get("matched_rows", 0),
+                        PORTFOLIO_QUANTITY_MISMATCHED_ROWS=portfolio_quantity_crosscheck.get("mismatched_rows", 0),
+                        PORTFOLIO_QUANTITY_CROSSCHECK_REASON=portfolio_quantity_crosscheck.get("reason", "none"),
                         SELLABLE_QUANTITY_VERIFIED="false",
                         PRIVATE_VALUES_LOGGED="false",
                     )
