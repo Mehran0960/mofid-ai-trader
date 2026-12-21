@@ -43,7 +43,7 @@ jobs:
 
           status, health = read_json("/health")
           assert status == 200, {"health_http_status": status}
-          assert health.get("service") == "mofid-market-monitor", health
+          assert health.get("service") == "mofid-equity-shadow", health
           assert health.get("liveOrdersEnabled") is False, health
 
           history_status = None
