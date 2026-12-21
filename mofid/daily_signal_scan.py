@@ -195,11 +195,21 @@ def _write_failure_report(
     detail_code: str,
     diagnostics: dict | None = None,
 ) -> int:
+    diagnostic_values = diagnostics or {}
+    requested_date = diagnostic_values.get("requested_market_date") or diagnostic_values.get("market_date")
+    try:
+        requested_date = int(requested_date) if requested_date is not None else None
+    except (TypeError, ValueError, OverflowError):
+        requested_date = None
     payload = {
         "generated_at_tehran": generated_at,
+        "generated_date_tehran": generated_at[:10],
+        "market_date": requested_date,
+        "market_date_source": "CONFIRMED" if requested_date else "UNAVAILABLE",
+        "requested_market_date": requested_date,
         "status": status,
         "detail_code": detail_code,
-        "diagnostics": diagnostics or {},
+        "diagnostics": diagnostic_values,
         "candidates": [],
         "live_orders_enabled": False,
         "private_account_data_used": False,
