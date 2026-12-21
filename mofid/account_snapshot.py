@@ -26,11 +26,13 @@ from .offline_order_probe import probe_offline_order_endpoints
 from .order_form_probe import get_catalogue_probe_symbol, probe_order_forms
 from .order_catalogue import load_active_probe_symbols, safe_ticket_diagnostics
 from .offline_frontend_probe import inspect_conditional_orders_page, scan_offline_frontend_routes
+from .broker_portfolio_probe import summarise_portfolio_performance
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 APP_URL = "https://d.easytrader.ir/"
 API_BASE = "https://api-mts.orbis.easytrader.ir"
 ACCOUNT_MONEY_URL = API_BASE + "/easy/api/money"
+PORTFOLIO_PERFORMANCE_URL = API_BASE + "/assetmodule/api/performance"
 PRIVATE_STATE_URL = "https://mofid-private-account-state.m-hoseyni-6966.workers.dev/ingest"
 
 USER_SELECTOR = "#user-name"
@@ -100,6 +102,40 @@ def sanitise_money(payload: object) -> dict[str, int | float]:
         raise RuntimeError("MONEY_FIELDS_NOT_RECOGNISED")
     safe["currency"] = "IRR"
     return safe
+
+
+
+def read_portfolio_performance_schema(context, token: str) -> dict:
+    """Read the actual portfolio endpoint and retain schema only, never values."""
+    try:
+        response = context.request.get(
+            PORTFOLIO_PERFORMANCE_URL,
+            headers={
+                "Authorization": "Bearer " + token,
+                "Accept": "application/json",
+                "Accept-Language": "fa",
+                "Origin": "https://d.easytrader.ir",
+                "Referer": APP_URL,
+            },
+            timeout=15_000,
+        )
+        if int(response.status) != 200:
+            return {
+                "status": "PORTFOLIO_PERFORMANCE_HTTP_" + str(int(response.status)),
+                "item_count": 0,
+                "field_paths": [],
+                "field_types": {},
+                "semantic_matches": {},
+            }
+        return summarise_portfolio_performance(response.json())
+    except Exception as exc:
+        return {
+            "status": "PORTFOLIO_PERFORMANCE_ERROR_" + type(exc).__name__,
+            "item_count": 0,
+            "field_paths": [],
+            "field_types": {},
+            "semantic_matches": {},
+        }
 
 
 
@@ -402,6 +438,8 @@ def main() -> int:
                     return 5
 
                 money = sanitise_money(money_payload)
+                portfolio_api_schema = read_portfolio_performance_schema(context, token)
+                money["portfolio_performance_schema"] = portfolio_api_schema
                 money["ui_navigation"] = ui_navigation_hints
                 money["network_paths"] = network_path_hints
                 money["portfolio_structure"] = portfolio_structure
@@ -483,6 +521,14 @@ def main() -> int:
                     PORTFOLIO_STRUCTURE_AVAILABLE=str(bool(portfolio_structure.get("available"))).lower(),
                     PORTFOLIO_TABLE_COUNT=len(portfolio_structure.get("tables") or []),
                     PORTFOLIO_READ_ERROR=portfolio_structure.get("error_code", "none"),
+                    PORTFOLIO_API_STATUS=portfolio_api_schema.get("status", "UNKNOWN"),
+                    PORTFOLIO_API_ITEM_COUNT=portfolio_api_schema.get("item_count", 0),
+                    PORTFOLIO_API_FIELDS_JSON=json.dumps(
+                        portfolio_api_schema.get("field_paths", []), ensure_ascii=False
+                    ),
+                    PORTFOLIO_API_SEMANTIC_MATCHES_JSON=json.dumps(
+                        portfolio_api_schema.get("semantic_matches", {}), ensure_ascii=False
+                    ),
                     CURRENCY=money.get("currency", "IRR"),
                     PRIVATE_VALUES_LOGGED="false",
                     MANUAL_READONLY_PREFLIGHT=str(manual_preflight).lower(),
