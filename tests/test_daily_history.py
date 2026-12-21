@@ -56,6 +56,64 @@ class DailyHistoryTests(unittest.TestCase):
         self.assertEqual(len(bars), 1)
         self.assertEqual(bars[0].trade_date, 20260102)
 
+
+    def test_fetch_daily_history_uses_allowlisted_worker_proxy(self):
+        import json
+        from unittest.mock import patch
+        from mofid.daily_history import fetch_daily_history
+
+        payload = {
+            "status": "DAILY_HISTORY_READY",
+            "rows": [{
+                "dEven": 20261216,
+                "priceFirst": 1000,
+                "priceMax": 1050,
+                "priceMin": 990,
+                "pClosing": 1040,
+                "priceYesterday": 995,
+                "qTotTran5J": 100,
+                "qTotCap": 104000,
+            }],
+        }
+
+        class Response:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self, size=-1): return json.dumps(payload).encode("utf-8")
+
+        with patch("urllib.request.urlopen", return_value=Response()) as urlopen:
+            key, bars, failed = fetch_daily_history({"ins_code":"123456789", "symbol":"نمونه"})
+        self.assertEqual(key, "نمونه|123456789")
+        self.assertFalse(failed)
+        self.assertEqual(len(bars), 1)
+        self.assertEqual(bars[0].trade_date, 20261216)
+        self.assertIn("/daily-history?ins_code=123456789", urlopen.call_args.args[0].full_url)
+
+    def test_fetch_daily_history_fails_closed_when_worker_is_unavailable(self):
+        from unittest.mock import patch
+        from urllib.error import URLError
+        from mofid.daily_history import fetch_daily_history
+
+        with patch("urllib.request.urlopen", side_effect=URLError("unavailable")):
+            key, bars, failed = fetch_daily_history({"ins_code":"123456789", "symbol":"نمونه"})
+        self.assertEqual(key, "نمونه|123456789")
+        self.assertEqual(bars, [])
+        self.assertTrue(failed)
+
+    def test_fetch_daily_history_treats_non_allowlisted_symbol_as_no_history(self):
+        import json
+        from unittest.mock import patch
+        from urllib.error import HTTPError
+        from mofid.daily_history import fetch_daily_history
+
+        error = HTTPError("https://worker/daily-history", 404, "not in latest universe", {}, None)
+        with patch("urllib.request.urlopen", side_effect=error):
+            key, bars, failed = fetch_daily_history({"ins_code":"123456789", "symbol":"نمونه"})
+        self.assertEqual(key, "نمونه|123456789")
+        self.assertEqual(bars, [])
+        self.assertFalse(failed)
+
     def test_requires_symbol_name(self):
         with self.assertRaises(ValueError):
             build_adjusted_daily_bars([], symbol=" ")
