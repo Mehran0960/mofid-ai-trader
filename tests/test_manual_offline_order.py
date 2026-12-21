@@ -3,6 +3,7 @@ import unittest
 from mofid.manual_offline_order import (
     EXPECTED_ISIN,
     available_buying_power_rial,
+    offline_access_flags,
     select_ayar_symbol,
     validate_manual_intent,
 )
@@ -33,16 +34,42 @@ class ManualOfflineOrderTests(unittest.TestCase):
                 dict(inactive, isActive=True),
             ]})
 
-    def test_reads_only_cash_fields_not_credit_and_parses_formatted_values(self):
+    def test_uses_same_day_buying_power_not_later_settlement_or_credit(self):
         self.assertEqual(
             available_buying_power_rial({
                 "buyPowerT0": "1,000,000",
                 "buyPowerT1": "2,000,000.0",
+                "buyPowerT2": 9_000_000,
                 "t0": 1_500_000,
                 "credit": 99_000_000,
             }),
-            2_000_000,
+            1_000_000,
         )
+
+    def test_requires_same_day_buying_power(self):
+        with self.assertRaisesRegex(ValueError, "T0"):
+            available_buying_power_rial({
+                "buyPowerT1": 9_000_000,
+                "buyPowerT2": 12_000_000,
+                "credit": 99_000_000,
+            })
+
+    def test_offline_order_access_requires_both_account_claim_and_feature_flag(self):
+        claim, feature = offline_access_flags({
+            "userAccountInfo": {"contracts": ["OTHER", "OfflineOrder_1.0"]},
+            "features": [{"name": "OfflineOrder", "enabled": True}],
+        })
+        self.assertIs(claim, True)
+        self.assertIs(feature, True)
+
+    def test_missing_or_disabled_offline_access_is_not_authorised(self):
+        claim, feature = offline_access_flags({
+            "userAccountInfo": {"contracts": ["OTHER"]},
+            "features": [{"name": "offline-order", "enabled": False}],
+        })
+        self.assertIs(claim, False)
+        self.assertIs(feature, False)
+        self.assertEqual(offline_access_flags({"unknown": []}), (None, None))
 
     def test_allows_exact_four_unit_order_with_funds_and_etf_minimum(self):
         notional, required = validate_manual_intent(
