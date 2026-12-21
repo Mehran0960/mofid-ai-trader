@@ -12,6 +12,7 @@ from mofid.order_execution import (
     RiskProfile,
     build_order_payload,
     evaluate_order,
+    has_open_order_for_symbol,
 )
 
 
@@ -149,6 +150,18 @@ class OrderExecutionTests(unittest.TestCase):
         sell_payload = build_order_payload(sell_draft, sell, now=NOW)
         self.assertEqual(sell_payload["order"]["side"], 1)
         self.assertLess(sell_payload["order"]["totalValue"], sell.quantity * sell_draft.price)
+
+    def test_open_orders_for_symbol_block_any_side_and_unknown_state(self):
+        active_buy = {"orderId":"1","symbolIsin":"IRTEST00001","side":0,"state":6}
+        active_sell = {"orderId":"2","symbolIsin":"IRTEST00001","side":1,"state":6}
+        unknown = {"orderId":"3","symbolIsin":"IRTEST00001","side":0,"state":"UNKNOWN"}
+        terminal = {"orderId":"4","symbolIsin":"IRTEST00001","side":1,"state":3}
+        other = {"orderId":"5","symbolIsin":"IROTHER00001","side":0,"state":6}
+        self.assertTrue(has_open_order_for_symbol([active_buy], isin="IRTEST00001"))
+        self.assertTrue(has_open_order_for_symbol([active_sell], isin="IRTEST00001"))
+        self.assertTrue(has_open_order_for_symbol([unknown], isin="IRTEST00001"))
+        self.assertFalse(has_open_order_for_symbol([terminal, other], isin="IRTEST00001"))
+        self.assertTrue(has_open_order_for_symbol([{"malformed": True}], isin="IRTEST00001"))
 
     def test_gateway_does_not_submit_when_live_disabled(self):
         class FakeContext:
