@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {normalizeClosingPriceDailyRows} from "../cloudflare/mofid-market-monitor/daily-history-proxy.mjs";
+import {normalizeClosingPriceDailyRows, normalizeLegacyTradeHistoryText} from "../cloudflare/mofid-market-monitor/daily-history-proxy.mjs";
 
 const good = {
   closingPriceDaily: [
@@ -23,3 +23,18 @@ assert.equal(parsed.rows[2].qTotCap,140400);
 assert.equal(normalizeClosingPriceDailyRows({}).reason,"CLOSING_PRICE_DAILY_ARRAY_MISSING");
 assert.equal(normalizeClosingPriceDailyRows({closingPriceDaily:[]}).reason,"NO_VALID_DAILY_OHLCV_ROWS");
 console.log("DAILY_HISTORY_PROXY_NORMALISATION_OK");
+
+
+const legacyText = [
+  "20261219@1050@990@1040@1045@1000@995@104000@100@10",
+  "20261220@1080@1030@1072@1075@1040@1040@134000@125@12",
+  "20261220@1080@1030@1072@1075@1040@1040@134000@125@12",
+  "20261340@100@90@95@96@92@90@9000@100@2"
+].join(";");
+const legacy = normalizeLegacyTradeHistoryText(legacyText);
+assert.equal(legacy.rows.length,2);
+assert.equal(legacy.rows[0].dEven,20261219);
+assert.equal(legacy.rows[1].pClosing,1072);
+assert.equal(legacy.rows[1].qTotTran5J,125);
+assert.equal(normalizeLegacyTradeHistoryText("bad;row").reason,"LEGACY_HISTORY_SCHEMA_INVALID");
+console.log("LEGACY_TSETMC_HISTORY_NORMALISATION_OK");
