@@ -46,12 +46,6 @@ class BrokerPortfolioProbeTests(unittest.TestCase):
             self.assertEqual(result["status"], "PORTFOLIO_PERFORMANCE_SCHEMA_INVALID")
             self.assertEqual(result["item_count"], 0)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
-
     def test_portfolio_quantity_crosscheck_collapses_repeated_grid_columns_and_rows(self):
         headers = [
             "جزئیات", "تعداد", "ارزش فعلی", "قیمت سربه‌سر",
@@ -93,13 +87,25 @@ if __name__ == "__main__":
 
         ambiguous = verify_portfolio_asset_crosscheck(
             [{"symbolName": "الف", "asset": 11}],
-            {"tables": [{"headers": ["تعداد", "نماد"], "rows": []},
-                        {"headers": ["تعداد", "نماد"], "rows": []}]},
+            {
+                "tables": [
+                    {"headers": ["تعداد", "نماد"], "rows": []},
+                    {"headers": ["تعداد", "نماد"], "rows": []},
+                ]
+            },
         )
-        self.assertEqual(ambiguous["status"], "PORTFOLIO_QUANTITY_CROSSCHECK_BLOCKED")
+        self.assertEqual(
+            ambiguous["status"], "PORTFOLIO_QUANTITY_CROSSCHECK_BLOCKED"
+        )
 
         missing_asset = verify_portfolio_asset_crosscheck(
             [{"symbolName": "الف", "asset": None}],
             {"tables": [{"headers": headers, "rows": [["11", "الف"]]}]},
         )
-        self.assertEqual(missing_asset["reason"], "API_SYMBOL_OR_ASSET_UNAVAILABLE")
+        self.assertEqual(
+            missing_asset["reason"], "API_SYMBOL_OR_ASSET_UNAVAILABLE"
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
