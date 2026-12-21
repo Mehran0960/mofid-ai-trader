@@ -1,0 +1,90 @@
+name: Mofid market-data Worker connectivity smoke test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "cloudflare/mofid-market-monitor/index.js"
+      - "cloudflare/mofid-market-monitor/daily-history-proxy.mjs"
+      - ".github/workflows/mofid-market-data-worker-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofid-market-data-worker-smoke
+  cancel-in-progress: true
+
+jobs:
+  public-market-data-connectivity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Probe deployed public market-data Worker
+        run: |
+          python - <<'PY'
+          import json
+          import urllib.error
+          import urllib.request
+
+          base = "https://mofid-market-monitor.m-hoseyni-6966.workers.dev"
+          headers = {
+              "User-Agent": "mofid-market-data-smoke/1.0",
+              "Accept": "application/json",
+          }
+
+          def read_json(path):
+              request = urllib.request.Request(base + path, headers=headers, method="GET")
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  raw = response.read(2_000_000)
+                  return int(response.status), json.loads(raw.decode("utf-8-sig"))
+
+          status, health = read_json("/health")
+          assert status == 200, {"health_http_status": status}
+          assert health.get("service") == "mofid-market-monitor", health
+          assert health.get("liveOrdersEnabled") is False, health
+
+          history_status = None
+          history = {}
+          try:
+              history_status, history = read_json(
+                  "/daily-history?ins_code=33958467435534836"
+              )
+          except urllib.error.HTTPError as error:
+              history_status = int(error.code)
+              try:
+                  history = json.loads(error.read(2_000_000).decode("utf-8-sig"))
+              except Exception:
+                  history = {}
+          assert history_status in {200, 404, 502, 503}, {
+              "daily_history_http_status": history_status
+          }
+          if history_status == 200:
+              assert history.get("status") == "DAILY_HISTORY_READY", history
+              rows = history.get("rows")
+              assert isinstance(rows, list) and len(rows) == history.get("row_count"), {
+                  "status": history.get("status"),
+                  "row_count": history.get("row_count")
+              }
+              history_outcome = "READY"
+          elif history_status in {404, 503}:
+              history_outcome = history.get("error", "NOT_IN_LATEST_SESSION_UNIVERSE")
+          else:
+              history_outcome = history.get("error", "SOURCE_UNAVAILABLE")
+
+          print(json.dumps({
+              "worker_health": "OK",
+              "live_orders_enabled": health.get("liveOrdersEnabled"),
+              "latest_trade_date": health.get("latestTradeDate"),
+              "daily_history_http_status": history_status,
+              "daily_history_outcome": history_outcome,
+              "daily_history_source": history.get("source"),
+              "daily_history_cached": history.get("cached"),
+              "daily_history_rows": history.get("row_count", 0),
+              "daily_history_market_date": history.get("market_date"),
+              "raw_prices_logged": False,
+              "account_data_used": False,
+          }, ensure_ascii=False))
+          PY
