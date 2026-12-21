@@ -1,28 +1,29 @@
 import unittest
 
 from mofid.manual_offline_order import (
-    EXPECTED_ISIN,
     available_buying_power_rial,
     offline_access_flags,
     select_ayar_symbol,
     validate_manual_intent,
+    validate_offline_baseline,
 )
 
 
 class ManualOfflineOrderTests(unittest.TestCase):
-    def test_selects_exact_active_ayar_isin(self):
+    def test_resolves_exact_active_ayar_symbol_from_live_catalogue(self):
         row = {
-            "symbolIsin": EXPECTED_ISIN,
+            "symbolIsin": "IRTKMOFD0001",
             "symbolName": "عیار",
             "symbolTitle": "صندوق سرمایه‌گذاری عیار",
             "isActive": True,
         }
         selected = select_ayar_symbol({"symbols": [row]})
         self.assertEqual(selected["broker_symbol_name"], "عیار")
+        self.assertEqual(selected["broker_symbol_isin"], "IRTKMOFD0001")
 
     def test_rejects_missing_inactive_or_ambiguous_symbol(self):
         inactive = {
-            "symbolIsin": EXPECTED_ISIN,
+            "symbolIsin": "IRTKMOFD0001",
             "symbolName": "عیار",
             "isActive": False,
         }
@@ -71,34 +72,46 @@ class ManualOfflineOrderTests(unittest.TestCase):
         self.assertIs(feature, False)
         self.assertEqual(offline_access_flags({"unknown": []}), (None, None))
 
-    def test_allows_exact_four_unit_order_with_funds_and_etf_minimum(self):
+    def test_allows_exact_four_unit_order_with_current_broker_limits(self):
         notional, required = validate_manual_intent(
             quantity=4,
-            price_rial=653_490,
+            price_rial=653_500,
             buying_power_rial=3_000_000,
+            low_allowed_price=600_000,
+            high_allowed_price=700_000,
+            min_quantity=1,
+            max_quantity=10_000,
+            price_tick_size=100,
         )
-        self.assertEqual(notional, 2_613_960)
-        self.assertEqual(required, 2_640_100)
+        self.assertEqual(notional, 2_614_000)
+        self.assertEqual(required, 2_640_140)
 
-    def test_rejects_wrong_quantity_price_and_insufficient_funds(self):
+    def test_rejects_quantity_price_cash_and_tick_mismatches(self):
+        common = dict(
+            price_rial=653_500, buying_power_rial=3_000_000,
+            low_allowed_price=600_000, high_allowed_price=700_000,
+            min_quantity=1, max_quantity=10_000, price_tick_size=100,
+        )
         with self.assertRaisesRegex(ValueError, "FOUR_UNIT"):
-            validate_manual_intent(
-                quantity=5,
-                price_rial=653_490,
-                buying_power_rial=3_000_000,
-            )
-        with self.assertRaisesRegex(ValueError, "PRICE_OUTSIDE"):
-            validate_manual_intent(
-                quantity=4,
-                price_rial=900_000,
-                buying_power_rial=3_000_000,
-            )
+            validate_manual_intent(quantity=5, **common)
+        with self.assertRaisesRegex(ValueError, "CURRENT_BROKER_LIMITS"):
+            validate_manual_intent(quantity=4, **dict(common, price_rial=750_000))
+        with self.assertRaisesRegex(ValueError, "TICK_SIZE"):
+            validate_manual_intent(quantity=4, **dict(common, price_rial=653_550))
         with self.assertRaisesRegex(ValueError, "INSUFFICIENT"):
-            validate_manual_intent(
-                quantity=4,
-                price_rial=653_490,
-                buying_power_rial=2_600_000,
-            )
+            validate_manual_intent(quantity=4, **dict(common, buying_power_rial=2_600_000))
+
+    def test_offline_order_baseline_requires_unique_complete_ids(self):
+        self.assertEqual(validate_offline_baseline([], "IRTKMOFD0001"), set())
+        rows = [{"draft_id":"draft-1","symbol_isin":"IRTKMOFD0001","side":"0"}]
+        self.assertEqual(validate_offline_baseline(rows, "IRTKMOFD0001"), {"draft-1"})
+        with self.assertRaisesRegex(RuntimeError, "INCOMPLETE"):
+            validate_offline_baseline([{"symbol_isin":"IRTKMOFD0001","side":"0"}], "IRTKMOFD0001")
+        with self.assertRaisesRegex(RuntimeError, "INCOMPLETE"):
+            validate_offline_baseline([
+                {"draft_id":"draft-1","symbol_isin":"IRTKMOFD0001","side":"0"},
+                {"draft_id":"draft-1","symbol_isin":"IRTKMOFD0001","side":"0"},
+            ], "IRTKMOFD0001")
 
 
 if __name__ == "__main__":
