@@ -67,3 +67,35 @@ export function normalizeClosingPriceDailyRows(payload, limit = 500) {
     source_row_count: rows.length
   };
 }
+
+
+export function normalizeLegacyTradeHistoryText(text, limit = 500) {
+  if (typeof text !== "string" || !text.trim()) {
+    return {rows: [], reason: "LEGACY_HISTORY_TEXT_EMPTY"};
+  }
+  const closingPriceDaily = [];
+  for (const rawRow of text.split(";")) {
+    const row = rawRow.trim();
+    if (!row) continue;
+    const columns = row.split("@");
+    if (columns.length < 10) continue;
+    const [date, high, low, close, last, opening, yesterday, value, volume, trades] = columns;
+    closingPriceDaily.push({
+      dEven: date,
+      priceMax: high,
+      priceMin: low,
+      pClosing: close,
+      pDrCotVal: last,
+      priceFirst: opening,
+      priceYesterday: yesterday,
+      qTotCap: value,
+      qTotTran5J: volume,
+      zTotTran: trades
+    });
+  }
+  if (!closingPriceDaily.length) {
+    return {rows: [], reason: "LEGACY_HISTORY_SCHEMA_INVALID"};
+  }
+  const result = normalizeClosingPriceDailyRows({closingPriceDaily}, limit);
+  return {...result, source_row_count: closingPriceDaily.length};
+}
