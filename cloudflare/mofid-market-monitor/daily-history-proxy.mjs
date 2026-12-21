@@ -1,4 +1,4 @@
-"""Safe normalisation for the public TSETMC daily closing-price archive."""
+// Safe normalisation for the public TSETMC daily closing-price archive.
 function toNumber(value) {
   if (value === null || value === undefined || value === "") return null;
   const number = Number(String(value).replace(/,/g, "").trim());
