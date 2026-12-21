@@ -44,7 +44,7 @@ jobs:
           status, health = read_json("/health")
           assert status == 200, {"health_http_status": status}
           assert health.get("service") == "mofid-equity-shadow", health
-          assert health.get("liveOrdersEnabled") is False, health
+          assert health.get("live_orders_enabled") is False, health
 
           history_status = None
           history = {}
@@ -76,8 +76,8 @@ jobs:
 
           print(json.dumps({
               "worker_health": "OK",
-              "live_orders_enabled": health.get("liveOrdersEnabled"),
-              "latest_trade_date": health.get("latestTradeDate"),
+              "live_orders_enabled": health.get("live_orders_enabled"),
+              "latest_snapshot_ms": health.get("latest_snapshot_ms"),
               "daily_history_http_status": history_status,
               "daily_history_outcome": history_outcome,
               "daily_history_source": history.get("source"),
