@@ -1,4 +1,5 @@
 import { MAX_DATA_AGE_SECONDS, classifyTsetmcEvent, normalizeMarketWatchRow, tehranTradeDateFromHttpDateHeader } from "./market-watch-freshness.mjs";
+import { normalizeClosingPriceDailyRows } from "./daily-history-proxy.mjs";
 
 const API_URLS = [
   "https://cdn.tsetmc.com/api/ClosingPrice/GetMarketWatch",
@@ -705,6 +706,110 @@ export default {
         "SELECT snapshot_slot_ms,captured_at_ms,trade_date,event_time,ins_code,symbol,close_price,last_price,open_price,high_price,low_price,previous_close,change_pct,traded_volume,traded_value,trade_count FROM market_snapshots WHERE ins_code=? ORDER BY snapshot_slot_ms DESC LIMIT ?"
       ).bind(code, requested).all();
       return response({rows: rows.results || []});
+    }
+
+    if (path === "/daily-history") {
+      if (request.method !== "GET") return response({error: "METHOD_NOT_ALLOWED"}, 405);
+      const code = url.searchParams.get("ins_code") || "";
+      if (!/^\d{5,24}$/.test(code)) return response({error: "INVALID_INSTRUMENT_CODE"}, 400);
+
+      // A caller may only request history for an instrument present in the
+      // latest current-session quote universe stored by this Worker or by the
+      // authenticated Mofid market-feed ingest Worker.
+      const latestDateRow = await env.DB.prepare(
+        "SELECT MAX(trade_date) AS trade_date FROM (SELECT trade_date FROM market_snapshots UNION ALL SELECT trade_date FROM broker_market_snapshots)"
+      ).first();
+      const marketDate = Number(latestDateRow?.trade_date || 0);
+      if (!Number.isInteger(marketDate) || marketDate < 20100101) {
+        return response({error: "NO_CURRENT_MARKET_UNIVERSE"}, 503);
+      }
+      const allowed = await env.DB.prepare(
+        "SELECT (EXISTS(SELECT 1 FROM market_snapshots WHERE ins_code=? AND trade_date=?) OR EXISTS(SELECT 1 FROM broker_market_snapshots WHERE tsetmc_ins_code=? AND trade_date=?)) AS allowed"
+      ).bind(code, marketDate, code, marketDate).first();
+      if (Number(allowed?.allowed || 0) !== 1) {
+        return response({error: "INSTRUMENT_NOT_IN_LATEST_SESSION_UNIVERSE", market_date: marketDate}, 404);
+      }
+
+      const now = Date.now();
+      const cacheAgeMs = 6 * 60 * 60 * 1000;
+      const cached = await env.DB.prepare(
+        "SELECT rows_json,row_count,fetched_at_ms,source FROM daily_history_cache WHERE ins_code=? AND market_date=? AND fetched_at_ms>=?"
+      ).bind(code, marketDate, now - cacheAgeMs).first();
+      if (cached?.rows_json && Number(cached.row_count || 0) > 0) {
+        try {
+          const rows = JSON.parse(cached.rows_json);
+          if (Array.isArray(rows) && rows.length === Number(cached.row_count)) {
+            return response({
+              status: "DAILY_HISTORY_READY",
+              source: cached.source,
+              market_date: marketDate,
+              cached: true,
+              fetched_at_ms: cached.fetched_at_ms,
+              row_count: rows.length,
+              rows
+            });
+          }
+        } catch {
+          // Corrupt cache is ignored and refreshed from the upstream source.
+        }
+      }
+
+      let upstreamFailure = "UPSTREAM_UNAVAILABLE";
+      for (const host of ["cdn.tsetmc.com", "cdn10.tsetmc.com"]) {
+        try {
+          const upstream = await fetch(
+            "https://" + host + "/api/ClosingPrice/GetClosingPriceDailyList/" + code + "/0",
+            {
+              method: "GET",
+              headers: {
+                "user-agent": USER_AGENT,
+                "accept": "application/json,text/plain,*/*",
+                "referer": "https://www.tsetmc.com/",
+                "cache-control": "no-cache"
+              },
+              redirect: "manual",
+              signal: AbortSignal.timeout(12000)
+            }
+          );
+          if (!upstream.ok) {
+            upstreamFailure = "UPSTREAM_HTTP_" + String(upstream.status);
+            continue;
+          }
+          const payload = await upstream.json();
+          const normalised = normalizeClosingPriceDailyRows(payload, 500);
+          if (!normalised.rows.length) {
+            upstreamFailure = normalised.reason || "UPSTREAM_HISTORY_EMPTY";
+            continue;
+          }
+          const rowsJson = JSON.stringify(normalised.rows);
+          await env.DB.prepare(
+            "INSERT INTO daily_history_cache (ins_code,market_date,fetched_at_ms,row_count,source,rows_json) VALUES (?,?,?,?,?,?) ON CONFLICT(ins_code,market_date) DO UPDATE SET fetched_at_ms=excluded.fetched_at_ms,row_count=excluded.row_count,source=excluded.source,rows_json=excluded.rows_json"
+          ).bind(code, marketDate, now, normalised.rows.length, host, rowsJson).run();
+          if (Math.random() < 0.02) {
+            await env.DB.prepare(
+              "DELETE FROM daily_history_cache WHERE fetched_at_ms < ?"
+            ).bind(now - 30 * 24 * 60 * 60 * 1000).run();
+          }
+          return response({
+            status: "DAILY_HISTORY_READY",
+            source: host,
+            market_date: marketDate,
+            cached: false,
+            fetched_at_ms: now,
+            row_count: normalised.rows.length,
+            rows: normalised.rows
+          });
+        } catch (error) {
+          const name = String(error?.name || "FETCH_ERROR").replace(/[^A-Z0-9_]/gi, "").slice(0, 24);
+          upstreamFailure = "UPSTREAM_FETCH_" + (name || "ERROR");
+        }
+      }
+      return response({
+        error: "DAILY_HISTORY_SOURCE_UNAVAILABLE",
+        detail: upstreamFailure,
+        market_date: marketDate,
+        live_orders_enabled: false
+      }, 502);
     }
 
     return response({error: "NOT_FOUND"}, 404);
