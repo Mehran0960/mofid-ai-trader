@@ -9,6 +9,7 @@ on:
       - "mofid/order_execution.py"
       - "mofid/ui_order_submission.py"
       - "mofid/account_snapshot.py"
+      - "mofid/session_supervisor.py"
       - "mofid/broker_portfolio_probe.py"
       - "tests/test_manual_offline_order.py"
       - "tests/test_order_execution.py"
