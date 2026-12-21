@@ -172,6 +172,10 @@ def has_open_order_for_symbol(
             return True
         row = _order_row(item)
         row_isin = str(_field(row, "symbolIsin", "isin", default="") or "")
+        # A row without an ISIN cannot be proven unrelated to the requested
+        # instrument, so block rather than risk a duplicate/conflicting order.
+        if not row_isin:
+            return True
         if row_isin != isin:
             continue
         if not _is_terminal_order(row):
