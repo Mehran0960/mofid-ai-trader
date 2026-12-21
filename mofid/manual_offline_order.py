@@ -30,16 +30,12 @@ from .ui_order_reconciliation import normalise_label
 APP_URL = "https://d.easytrader.ir/"
 API_BASE = "https://api-mts.orbis.easytrader.ir"
 EXPECTED_SYMBOL = "عیار"
-EXPECTED_ISIN = "IRTKMOFD0001"
 EXPECTED_QUANTITY = 4
-MIN_ETF_NOTIONAL_RIAL = 1_000_000
+ISIN_PATTERN = re.compile(r"^IR[A-Z0-9]{10}$")
 USER_SELECTOR = "#user-name"
 PASSWORD_SELECTOR = "#password"
 LOGIN_SUBMIT_SELECTOR = "#primary_form button"
 LOGIN_SUCCESS_SELECTOR = 'li[data-cy="mw-menu-icon"]'
-
-ALLOWED_INPUT_PRICE_MIN_RIAL = 500_000
-ALLOWED_INPUT_PRICE_MAX_RIAL = 800_000
 
 
 def emit(code: str, exit_code: int = 0) -> int:
@@ -70,29 +66,33 @@ def _positive_number(value: object) -> int | None:
 
 
 def select_ayar_symbol(payload: object) -> dict[str, Any]:
-    """Select exactly one active broker-catalogue row by the known AYAR ISIN."""
+    """Resolve AYAR from the live Mofid catalogue, never from a guessed ISIN."""
     if not isinstance(payload, Mapping):
         raise ValueError("SYMBOL_CATALOGUE_SCHEMA_INVALID")
     rows = payload.get("symbols")
     if not isinstance(rows, list):
         raise ValueError("SYMBOL_CATALOGUE_SCHEMA_INVALID")
 
-    matches = [
-        row for row in rows
-        if isinstance(row, Mapping)
-        and str(row.get("symbolIsin") or "").strip() == EXPECTED_ISIN
-        and row.get("isActive") is True
-    ]
-    if len(matches) != 1:
-        raise ValueError("AYAR_ACTIVE_ISIN_NOT_UNIQUE")
+    matches = []
+    for row in rows:
+        if not isinstance(row, Mapping) or row.get("isActive") is not True:
+            continue
+        name = str(row.get("symbolName") or "").strip()
+        title = str(row.get("symbolTitle") or "").strip()
+        isin = str(row.get("symbolIsin") or "").strip().upper()
+        label = normalise_label(name + " " + title)
+        if EXPECTED_SYMBOL not in label:
+            continue
+        if not name or not ISIN_PATTERN.fullmatch(isin):
+            continue
+        matches.append(dict(row))
 
-    row = dict(matches[0])
-    name = str(row.get("symbolName") or "").strip()
-    title = str(row.get("symbolTitle") or "").strip()
-    if not name or EXPECTED_SYMBOL not in normalise_label(name + " " + title):
-        raise ValueError("AYAR_BROKER_SYMBOL_NAME_UNCONFIRMED")
-    row["broker_symbol_name"] = name
-    return row
+    if len(matches) != 1:
+        raise ValueError("AYAR_ACTIVE_CATALOGUE_MATCH_NOT_UNIQUE")
+    selected = matches[0]
+    selected["broker_symbol_name"] = str(selected["symbolName"]).strip()
+    selected["broker_symbol_isin"] = str(selected["symbolIsin"]).strip().upper()
+    return selected
 
 
 def offline_access_flags(payload: object) -> tuple[bool | None, bool | None]:
@@ -162,14 +162,27 @@ def validate_manual_intent(
     quantity: int,
     price_rial: int,
     buying_power_rial: int,
+    low_allowed_price: int,
+    high_allowed_price: int,
+    min_quantity: int,
+    max_quantity: int,
+    price_tick_size: int | None = None,
 ) -> tuple[int, int]:
+    """Validate the fixed four-unit instruction against the broker's live limits."""
     if quantity != EXPECTED_QUANTITY:
         raise ValueError("ONLY_THE_PREAUTHORISED_FOUR_UNIT_INTENT_IS_ALLOWED")
-    if not ALLOWED_INPUT_PRICE_MIN_RIAL <= price_rial <= ALLOWED_INPUT_PRICE_MAX_RIAL:
-        raise ValueError("PRICE_OUTSIDE_MANUAL_INTENT_GUARD")
+    if low_allowed_price <= 0 or high_allowed_price < low_allowed_price:
+        raise ValueError("BROKER_PRICE_LIMITS_UNAVAILABLE")
+    if not low_allowed_price <= price_rial <= high_allowed_price:
+        raise ValueError("PRICE_OUTSIDE_CURRENT_BROKER_LIMITS")
+    if min_quantity <= 0 or max_quantity < min_quantity:
+        raise ValueError("BROKER_BUY_QUANTITY_LIMITS_UNAVAILABLE")
+    if not min_quantity <= quantity <= max_quantity:
+        raise ValueError("QUANTITY_OUTSIDE_CURRENT_BROKER_LIMITS")
+    if price_tick_size is not None:
+        if price_tick_size <= 0 or price_rial % price_tick_size:
+            raise ValueError("PRICE_NOT_ON_BROKER_TICK_SIZE")
     notional = quantity * price_rial
-    if notional < MIN_ETF_NOTIONAL_RIAL:
-        raise ValueError("ETF_MINIMUM_NOTIONAL_NOT_MET")
     required_with_fee_buffer = math.ceil(notional * 1.01)
     if buying_power_rial < required_with_fee_buffer:
         raise ValueError("INSUFFICIENT_AVAILABLE_BUYING_POWER")
@@ -288,6 +301,72 @@ def _read_money(context, token: str) -> dict[str, Any]:
         raise RuntimeError("ACCOUNT_MONEY_SCHEMA_INVALID")
     return payload
 
+def _read_ayar_quote(context, token: str, isin: str) -> dict[str, int]:
+    """Read broker limits for the exact AYAR ISIN; retain only required numbers."""
+    response = context.request.post(
+        API_BASE + "/symbols/api/marketdata/v2",
+        data=json.dumps([isin]),
+        headers={**_broker_headers(token), "Content-Type": "application/json"},
+        timeout=15_000,
+    )
+    if int(response.status) != 200:
+        raise RuntimeError("BROKER_QUOTE_HTTP_" + str(response.status))
+    payload = response.json()
+    rows = payload if isinstance(payload, list) else (
+        payload.get("marketData") if isinstance(payload, dict) else None
+    )
+    if not isinstance(rows, list):
+        raise RuntimeError("BROKER_QUOTE_SCHEMA_INVALID")
+    matches = [
+        row for row in rows
+        if isinstance(row, Mapping)
+        and str(row.get("symbolIsin") or "").strip().upper() == isin
+    ]
+    if len(matches) != 1:
+        raise RuntimeError("AYAR_BROKER_QUOTE_NOT_UNIQUE")
+    row = matches[0]
+    low = _positive_number(row.get("lowAllowedPrice"))
+    high = _positive_number(row.get("highAllowedPrice"))
+    minimum = _positive_number(row.get("minValidBuyVolume"))
+    maximum = _positive_number(row.get("maxValidBuyVolume"))
+    if None in (low, high, minimum, maximum):
+        raise RuntimeError("BROKER_QUOTE_LIMIT_FIELDS_UNAVAILABLE")
+    tick = _positive_number(row.get("priceTickSize"))
+    preferred = (
+        _positive_number(row.get("bestBuyPrice"))
+        or _positive_number(row.get("bestBidPrice"))
+        or _positive_number(row.get("lastTradedPrice"))
+        or _positive_number(row.get("closingPrice"))
+    )
+    if preferred is None:
+        raise RuntimeError("BROKER_REFERENCE_PRICE_UNAVAILABLE")
+    return {
+        "preferred_price_rial": preferred,
+        "low_allowed_price": low,
+        "high_allowed_price": high,
+        "min_valid_buy_volume": minimum,
+        "max_valid_buy_volume": maximum,
+        "price_tick_size": tick or 0,
+    }
+
+
+def validate_offline_baseline(rows: object, isin: str) -> set[str]:
+    """Reject incomplete/duplicate active-order rows before any submit click."""
+    if not isinstance(rows, list):
+        raise RuntimeError("OFFLINE_ORDER_BASELINE_INVALID")
+    identifiers: set[str] = set()
+    for row in rows:
+        if not isinstance(row, Mapping):
+            raise RuntimeError("OFFLINE_ORDER_BASELINE_ROW_INVALID")
+        draft_id = str(row.get("draft_id") or "").strip()
+        row_isin = str(row.get("symbol_isin") or "").strip().upper()
+        side = row.get("side")
+        if not draft_id or draft_id in identifiers or not row_isin or side is None:
+            raise RuntimeError("OFFLINE_ORDER_BASELINE_INCOMPLETE")
+        identifiers.add(draft_id)
+    return identifiers
+
+
 
 def _is_buy_side(value: object) -> bool:
     try:
@@ -304,6 +383,7 @@ def submit_manual_offline_once(
     before_rows: list[dict[str, Any]],
     baseline_verified: bool,
     reconcile,
+    pre_submit_validate,
     manual_confirmation: bool,
 ) -> str:
     """Prepare a verified offline ticket, click once, and verify a new draft ID."""
@@ -313,25 +393,27 @@ def submit_manual_offline_once(
         raise RuntimeError("OFFLINE_ORDER_BASELINE_NOT_VERIFIED")
     if decision.allowed is not True or decision.quantity != EXPECTED_QUANTITY:
         raise RuntimeError("MANUAL_ORDER_DECISION_INVALID")
-    if draft.side != "BUY" or draft.isin != EXPECTED_ISIN:
+    if draft.side != "BUY" or not ISIN_PATTERN.fullmatch(str(draft.isin or "").upper()):
         raise RuntimeError("MANUAL_ORDER_IDENTITY_MISMATCH")
-
+    before_ids = validate_offline_baseline(before_rows, draft.isin)
     for row in before_rows:
         if (
-            str(row.get("symbol_isin") or "").strip() == EXPECTED_ISIN
+            str(row.get("symbol_isin") or "").strip().upper() == draft.isin.upper()
             and _is_buy_side(row.get("side"))
         ):
             raise RuntimeError("AN_ACTIVE_AYAR_BUY_ORDER_ALREADY_EXISTS")
 
-    before_ids = {
-        str(row.get("draft_id") or "").strip()
-        for row in before_rows
-        if str(row.get("draft_id") or "").strip()
-    }
-
     submit_selector = _prepare_offline_order_form(
         page, draft, decision, timeout_ms=10_000
     )
+    # Re-read same-day funds, live broker limits and open orders after the form
+    # is prepared and immediately before the single irreversible click.
+    try:
+        revalidated = pre_submit_validate()
+    except Exception:
+        revalidated = False
+    if revalidated is not True:
+        raise RuntimeError("OFFLINE_PRE_SUBMIT_REVALIDATION_FAILED")
 
     # Irreversible action: one click only. Any uncertainty stops the workflow.
     try:
@@ -358,7 +440,7 @@ def submit_manual_offline_once(
         if (
             draft_id
             and draft_id not in before_ids
-            and str(row.get("symbol_isin") or "").strip() == EXPECTED_ISIN
+            and str(row.get("symbol_isin") or "").strip().upper() == draft.isin.upper()
             and _is_buy_side(row.get("side"))
             and row.get("volume") == int(decision.quantity)
             and row.get("price") == int(draft.price)
@@ -389,10 +471,10 @@ def main() -> int:
 
     try:
         quantity = int(os.environ.get("MOFID_OFFLINE_ORDER_QUANTITY", "4"))
-        raw_price = os.environ.get("MOFID_OFFLINE_ORDER_PRICE_RIAL", "").strip()
-        if not raw_price or raw_price == "0":
-            return emit("CURRENT_LIMIT_PRICE_REQUIRED", 6)
-        price_rial = int(raw_price)
+        raw_price = os.environ.get("MOFID_OFFLINE_ORDER_PRICE_RIAL", "AUTO").strip()
+        price_override = None if raw_price.upper() == "AUTO" else int(raw_price)
+        if price_override is not None and price_override <= 0:
+            return emit("INVALID_ORDER_INPUTS", 6)
     except (TypeError, ValueError):
         return emit("INVALID_ORDER_INPUTS", 6)
 
@@ -410,33 +492,46 @@ def main() -> int:
 
                 token, _offline_access = _login_and_capture_token(page, username, password)
                 symbol = _read_symbol_catalogue(context, token)
+                isin = str(symbol["broker_symbol_isin"])
+                quote = _read_ayar_quote(context, token, isin)
+                price_rial = price_override or quote["preferred_price_rial"]
                 money = _read_money(context, token)
                 buying_power = available_buying_power_rial(money)
+                tick = quote["price_tick_size"] or None
                 notional, _required = validate_manual_intent(
                     quantity=quantity,
                     price_rial=price_rial,
                     buying_power_rial=buying_power,
+                    low_allowed_price=quote["low_allowed_price"],
+                    high_allowed_price=quote["high_allowed_price"],
+                    min_quantity=quote["min_valid_buy_volume"],
+                    max_quantity=quote["max_valid_buy_volume"],
+                    price_tick_size=tick,
                 )
 
-                # The active-list reader validates the broker response schema. An
-                # empty list is a valid, verified baseline and must not block this
-                # one-off, manually authorised order.
+                # Empty active-offline list is a valid baseline. Non-empty rows
+                # must have complete unique broker IDs before duplicate checks.
                 before_rows = read_active_offline_order_rows(context.request, token)
-                if not isinstance(before_rows, list):
-                    raise RuntimeError("OFFLINE_ORDER_BASELINE_INVALID")
+                before_ids = validate_offline_baseline(before_rows, isin)
+                if any(
+                    str(row.get("symbol_isin") or "").strip().upper() == isin
+                    and _is_buy_side(row.get("side"))
+                    for row in before_rows
+                ):
+                    raise RuntimeError("AN_ACTIVE_AYAR_BUY_ORDER_ALREADY_EXISTS")
 
                 draft = OrderDraft(
                     side="BUY",
-                    isin=EXPECTED_ISIN,
+                    isin=isin,
                     symbol_name=str(symbol["broker_symbol_name"]),
                     asset_class="gold_fund",
                     price=price_rial,
                     stop_price=None,
                     commission_rate=None,
-                    low_allowed_price=ALLOWED_INPUT_PRICE_MIN_RIAL,
-                    high_allowed_price=ALLOWED_INPUT_PRICE_MAX_RIAL,
-                    min_quantity=1,
-                    max_quantity=100_000,
+                    low_allowed_price=quote["low_allowed_price"],
+                    high_allowed_price=quote["high_allowed_price"],
+                    min_quantity=quote["min_valid_buy_volume"],
+                    max_quantity=quote["max_valid_buy_volume"],
                     requested_quantity=quantity,
                     is_active=True,
                 )
@@ -447,6 +542,32 @@ def main() -> int:
                     notional_rial=notional,
                 )
 
+                def pre_submit_validate() -> bool:
+                    latest_money = _read_money(context, token)
+                    latest_cash = available_buying_power_rial(latest_money)
+                    latest_quote = _read_ayar_quote(context, token, isin)
+                    latest_notional, _ = validate_manual_intent(
+                        quantity=quantity,
+                        price_rial=price_rial,
+                        buying_power_rial=latest_cash,
+                        low_allowed_price=latest_quote["low_allowed_price"],
+                        high_allowed_price=latest_quote["high_allowed_price"],
+                        min_quantity=latest_quote["min_valid_buy_volume"],
+                        max_quantity=latest_quote["max_valid_buy_volume"],
+                        price_tick_size=latest_quote["price_tick_size"] or None,
+                    )
+                    latest_rows = read_active_offline_order_rows(context.request, token)
+                    latest_ids = validate_offline_baseline(latest_rows, isin)
+                    if latest_ids != before_ids:
+                        return False
+                    if any(
+                        str(row.get("symbol_isin") or "").strip().upper() == isin
+                        and _is_buy_side(row.get("side"))
+                        for row in latest_rows
+                    ):
+                        return False
+                    return latest_notional == notional
+
                 draft_id = submit_manual_offline_once(
                     page,
                     draft,
@@ -454,6 +575,7 @@ def main() -> int:
                     before_rows=before_rows,
                     baseline_verified=True,
                     reconcile=lambda: read_active_offline_order_rows(context.request, token),
+                    pre_submit_validate=pre_submit_validate,
                     manual_confirmation=True,
                 )
                 # Do not publish broker identifiers, balance, credentials or tokens.
