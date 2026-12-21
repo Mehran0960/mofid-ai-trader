@@ -26,7 +26,10 @@ from .offline_order_probe import probe_offline_order_endpoints
 from .order_form_probe import get_catalogue_probe_symbol, probe_order_forms
 from .order_catalogue import load_active_probe_symbols, safe_ticket_diagnostics
 from .offline_frontend_probe import inspect_conditional_orders_page, scan_offline_frontend_routes
-from .broker_portfolio_probe import summarise_portfolio_performance
+from .broker_portfolio_probe import (
+    summarise_portfolio_performance,
+    verify_portfolio_asset_crosscheck,
+)
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 APP_URL = "https://d.easytrader.ir/"
@@ -105,8 +108,14 @@ def sanitise_money(payload: object) -> dict[str, int | float]:
 
 
 
-def read_portfolio_performance_schema(context, token: str) -> dict:
-    """Read the actual portfolio endpoint and retain schema only, never values."""
+def read_portfolio_performance_schema(
+    context, token: str, portfolio_structure: dict | None = None
+) -> dict:
+    """Read portfolio schema and compare asset quantities with the visible grid.
+
+    Only schema paths and aggregate cross-check diagnostics are returned; raw
+    holdings, ISINs, quantities and monetary values stay in process memory.
+"""
     try:
         response = context.request.get(
             PORTFOLIO_PERFORMANCE_URL,
@@ -127,7 +136,13 @@ def read_portfolio_performance_schema(context, token: str) -> dict:
                 "field_types": {},
                 "semantic_matches": {},
             }
-        return summarise_portfolio_performance(response.json())
+        payload = response.json()
+        schema = summarise_portfolio_performance(payload)
+        items = payload.get("items") if isinstance(payload, dict) else None
+        schema["quantity_crosscheck"] = verify_portfolio_asset_crosscheck(
+            items, portfolio_structure
+        )
+        return schema
     except Exception as exc:
         return {
             "status": "PORTFOLIO_PERFORMANCE_ERROR_" + type(exc).__name__,
@@ -438,7 +453,9 @@ def main() -> int:
                     return 5
 
                 money = sanitise_money(money_payload)
-                portfolio_api_schema = read_portfolio_performance_schema(context, token)
+                portfolio_api_schema = read_portfolio_performance_schema(
+                    context, token, portfolio_structure
+                )
                 money["portfolio_performance_schema"] = portfolio_api_schema
                 money["ui_navigation"] = ui_navigation_hints
                 money["network_paths"] = network_path_hints
@@ -529,6 +546,16 @@ def main() -> int:
                     PORTFOLIO_API_SEMANTIC_MATCHES_JSON=json.dumps(
                         portfolio_api_schema.get("semantic_matches", {}), ensure_ascii=False
                     ),
+                    PORTFOLIO_QUANTITY_CROSSCHECK_STATUS=(
+                        portfolio_api_schema.get("quantity_crosscheck", {}).get("status", "UNKNOWN")
+                    ),
+                    PORTFOLIO_QUANTITY_MATCHED_ROWS=(
+                        portfolio_api_schema.get("quantity_crosscheck", {}).get("matched_rows", 0)
+                    ),
+                    PORTFOLIO_QUANTITY_MISMATCHED_ROWS=(
+                        portfolio_api_schema.get("quantity_crosscheck", {}).get("mismatched_rows", 0)
+                    ),
+                    SELLABLE_QUANTITY_VERIFIED="false",
                     CURRENCY=money.get("currency", "IRR"),
                     PRIVATE_VALUES_LOGGED="false",
                     MANUAL_READONLY_PREFLIGHT=str(manual_preflight).lower(),
