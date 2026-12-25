@@ -166,6 +166,40 @@ class ThresholdStrategyTests(unittest.TestCase):
         self.assertEqual(signal.action, "WAIT")
         self.assertEqual(signal.reason, "ORDER_BELOW_BROKER_MINIMUM_QUANTITY")
 
+    def test_same_execution_cannot_report_lower_cumulative_fill_quantity(self):
+        pending = mark_order_pending(state(), order_id="ord-5", side="BUY")
+        updated = record_execution(
+            pending,
+            order_id="ord-5",
+            side="BUY",
+            cumulative_filled_quantity=500,
+            cumulative_average_fill_price=990,
+            order_terminal=False,
+        )
+        with self.assertRaisesRegex(ValueError, "EXECUTION_QUANTITY_REGRESSION"):
+            record_execution(
+                updated,
+                order_id="ord-5",
+                side="BUY",
+                cumulative_filled_quantity=400,
+                cumulative_average_fill_price=990,
+                order_terminal=True,
+            )
+
+    def test_policy_accepts_numeric_threshold_and_fee_inputs(self):
+        policy = ThresholdPolicy(
+            order_notional_rial=2_000_000,
+            threshold_pct=1,
+            commission_rate=0.01,
+        )
+        _, signal = evaluate_threshold(
+            state(), quote(990), now=NOW,
+            sellable_quantity=0, buying_power_rial=2_000_000,
+            policy=policy,
+        )
+        self.assertEqual(signal.action, "BUY")
+        self.assertLessEqual(signal.notional_rial, 2_000_000)
+
     def test_unconfirmed_execution_cannot_move_anchor(self):
         pending = mark_order_pending(state(), order_id="ord-4", side="BUY")
         with self.assertRaises(ValueError):
