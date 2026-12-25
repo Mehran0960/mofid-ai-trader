@@ -67,7 +67,7 @@ class ThresholdStrategyTests(unittest.TestCase):
 
     def test_one_percent_rise_emits_fixed_notional_sell_capped_by_free_holding(self):
         _, signal = evaluate_threshold(
-            state(), quote(1_010), now=NOW,
+            state(), quote(1_010, min_order_value_rial=1_000_000), now=NOW,
             sellable_quantity=1_250, buying_power_rial=5_000_000,
         )
         self.assertEqual(signal.action, "SELL")
