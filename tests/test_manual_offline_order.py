@@ -203,7 +203,7 @@ class ManualOfflineOrderTests(unittest.TestCase):
         )
         page=FakePage()
         with patch("mofid.manual_offline_order._prepare_offline_order_form", return_value="#submit"):
-            with self.assertRaisesRegex(OrderSubmissionUncertain, "NOT_UNIQUELY_VERIFIED"):
+            with self.assertRaisesRegex(OrderSubmissionUncertain, "DO_NOT_RETRY"):
                 submit_manual_offline_once(
                     page, draft, decision, before_rows=[original],
                     baseline_verified=True, reconcile=lambda: [original, added, duplicate],

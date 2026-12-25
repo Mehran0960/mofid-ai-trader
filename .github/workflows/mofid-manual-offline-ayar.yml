@@ -27,9 +27,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  submit-one-off-offline-order:
+  release-approval:
     if: github.event_name == 'workflow_dispatch' && inputs.confirm_order == true && github.ref == 'refs/heads/main' && github.actor == 'Mehran0960'
     environment: mofid-live
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the protected live-order approval gate
+        run: echo "LIVE_ORDER_APPROVAL_GATE=PASSED"
+
+  submit-one-off-offline-order:
+    needs: release-approval
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_order == true && github.ref == 'refs/heads/main' && github.actor == 'Mehran0960'
+    environment: mofid-readonly
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

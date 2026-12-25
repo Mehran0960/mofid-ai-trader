@@ -542,8 +542,8 @@ def main() -> int:
                     price_tick_size=tick,
                 )
 
-                # Empty active-offline list is a valid baseline. Non-empty rows
-                # must have complete unique broker IDs before duplicate checks.
+                # Require the known original 3-unit AYAR buy as a baseline;
+                # after success, the resulting two active buys block reruns.
                 before_rows = read_active_offline_order_rows(context.request, token)
                 before_ids, existing_ayar_ids = validate_prior_ayar_buy_order(
                     before_rows, isin
