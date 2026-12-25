@@ -8,8 +8,11 @@ on:
       - ".github/workflows/threshold-strategy-check.yml"
       - "mofid/threshold_strategy.py"
       - "mofid/account_schedule.py"
+      - "mofid/account_snapshot.py"
+      - "mofid/account_snapshot_security.py"
       - "tests/test_threshold_strategy.py"
       - "tests/test_account_schedule.py"
+      - "tests/test_account_snapshot_privacy.py"
       - "tests/test_session_supervisor_workflow.py"
       - ".github/workflows/mofid-account-snapshot.yml"
       - ".github/workflows/mofid-session-supervisor.yml"
@@ -22,7 +25,10 @@ on:
       - ".github/workflows/mofid-session-supervisor.yml"
       - "mofid/threshold_strategy.py"
       - "mofid/account_schedule.py"
+      - "mofid/account_snapshot.py"
+      - "mofid/account_snapshot_security.py"
       - "tests/test_threshold_strategy.py"
+      - "tests/test_account_snapshot_privacy.py"
       - "tests/test_account_schedule.py"
       - "tests/test_session_supervisor_workflow.py"
   workflow_dispatch:
@@ -58,4 +64,5 @@ jobs:
       - name: Run read-only account scheduling tests
         run: |
           python -m unittest discover -s tests -p "test_account_schedule.py" -v
+          python -m unittest discover -s tests -p "test_account_snapshot_privacy.py" -v
           python -m unittest discover -s tests -p "test_session_supervisor_workflow.py" -v
