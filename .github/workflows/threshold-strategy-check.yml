@@ -1,0 +1,46 @@
+name: Mofid threshold strategy checks
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/threshold-strategy-check.yml"
+      - "mofid/threshold_strategy.py"
+      - "tests/test_threshold_strategy.py"
+  push:
+    branches:
+      - feature/intraday-threshold-trader
+    paths:
+      - ".github/workflows/threshold-strategy-check.yml"
+      - "mofid/threshold_strategy.py"
+      - "tests/test_threshold_strategy.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofid-threshold-strategy-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  threshold-strategy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout trusted repository code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Compile strategy and tests
+        run: python -m compileall -q mofid tests
+
+      - name: Run threshold strategy unit tests
+        run: python -m unittest discover -s tests -p "test_threshold_strategy.py" -v
