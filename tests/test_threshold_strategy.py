@@ -141,6 +141,40 @@ class ThresholdStrategyTests(unittest.TestCase):
         self.assertEqual(updated.anchor_price, 1_000)
         self.assertIsNone(updated.pending_order_id)
 
+    def test_partially_filled_order_cannot_be_closed_as_unfilled(self):
+        pending = mark_order_pending(state(), order_id="ord-6", side="BUY")
+        partially_filled = record_execution(
+            pending,
+            order_id="ord-6",
+            side="BUY",
+            cumulative_filled_quantity=100,
+            cumulative_average_fill_price=990,
+            order_terminal=False,
+        )
+        with self.assertRaisesRegex(ValueError, "ORDER_HAS_CONFIRMED_PARTIAL_FILL"):
+            close_order_without_fill(partially_filled, order_id="ord-6")
+
+    def test_execution_must_match_the_pending_order_and_side(self):
+        pending = mark_order_pending(state(), order_id="ord-7", side="SELL")
+        with self.assertRaisesRegex(ValueError, "EXECUTION_ORDER_ID_MISMATCH"):
+            record_execution(
+                pending,
+                order_id="different-order",
+                side="SELL",
+                cumulative_filled_quantity=10,
+                cumulative_average_fill_price=1_010,
+                order_terminal=True,
+            )
+        with self.assertRaisesRegex(ValueError, "EXECUTION_SIDE_MISMATCH"):
+            record_execution(
+                pending,
+                order_id="ord-7",
+                side="BUY",
+                cumulative_filled_quantity=10,
+                cumulative_average_fill_price=1_010,
+                order_terminal=True,
+            )
+
     def test_stale_quote_blocks_signal(self):
         old_quote = replace(quote(1_020), observed_at=NOW - timedelta(seconds=121))
         _, signal = evaluate_threshold(
