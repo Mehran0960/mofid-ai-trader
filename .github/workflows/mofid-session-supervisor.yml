@@ -1,11 +1,20 @@
 name: Mofid continuous Tehran session supervisor (read-only)
 
-# Explicit UTC cron times (Tehran is UTC+03:30). One runner covers each session window.
+# Explicit UTC cron times (Tehran is UTC+03:30): 08:21, 13:16 and Thursday 11:41.
 
 on:
   schedule:
-    - cron: "25 5 * * 6,0,1,2,3"
+    - cron: "51 4 * * 0-3,6"
+    - cron: "46 9 * * 0-3,6"
+    - cron: "11 8 * * 4"
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/mofid-session-supervisor.yml"
+      - "mofid/session_supervisor.py"
+      - "mofid/market_sessions.py"
 permissions:
   contents: read
   id-token: write
@@ -16,7 +25,7 @@ concurrency:
 
 jobs:
   read-only-market-supervisor:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.actor == 'Mehran0960'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.actor == 'Mehran0960'))
     environment: mofid-readonly
     runs-on: ubuntu-latest
     timeout-minutes: 360
