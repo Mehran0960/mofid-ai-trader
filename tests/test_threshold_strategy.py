@@ -102,6 +102,15 @@ class ThresholdStrategyTests(unittest.TestCase):
         self.assertEqual(signal.action, "WAIT")
         self.assertEqual(signal.reason, "ORDER_ALREADY_PENDING")
 
+    def test_external_broker_order_blocks_signal_for_same_instrument(self):
+        _, signal = evaluate_threshold(
+            state(), quote(990), now=NOW,
+            sellable_quantity=5_000, buying_power_rial=5_000_000,
+            instrument_has_active_broker_order=True,
+        )
+        self.assertEqual(signal.action, "WAIT")
+        self.assertEqual(signal.reason, "BROKER_ORDER_ALREADY_PENDING")
+
     def test_fill_price_not_order_limit_price_becomes_new_anchor(self):
         pending = mark_order_pending(state(), order_id="ord-1", side="BUY")
         updated = record_execution(
