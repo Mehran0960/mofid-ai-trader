@@ -28,14 +28,22 @@ class ThresholdPolicy:
     def validate(self) -> None:
         if self.order_notional_rial <= 0:
             raise ValueError("ORDER_NOTIONAL_MUST_BE_POSITIVE")
-        if not self.threshold_pct.is_finite() or self.threshold_pct <= 0:
+        try:
+            threshold = Decimal(str(self.threshold_pct))
+        except Exception as exc:
+            raise ValueError("THRESHOLD_MUST_BE_POSITIVE") from exc
+        if not threshold.is_finite() or threshold <= 0:
             raise ValueError("THRESHOLD_MUST_BE_POSITIVE")
         if self.max_quote_age_seconds <= 0:
             raise ValueError("MAX_QUOTE_AGE_MUST_BE_POSITIVE")
+        try:
+            commission = Decimal(str(self.commission_rate))
+        except Exception as exc:
+            raise ValueError("COMMISSION_RATE_INVALID") from exc
         if (
-            not self.commission_rate.is_finite()
-            or self.commission_rate < 0
-            or self.commission_rate > Decimal("0.05")
+            not commission.is_finite()
+            or commission < 0
+            or commission > Decimal("0.05")
         ):
             raise ValueError("COMMISSION_RATE_INVALID")
 
@@ -50,6 +58,7 @@ class InstrumentState:
     last_fill_order_id: str | None = None
     pending_order_id: str | None = None
     pending_side: Side | None = None
+    last_fill_quantity: int = 0
 
     @property
     def anchor_price(self) -> int | None:
@@ -116,7 +125,10 @@ def evaluate_threshold(
         return wait("INSTRUMENT_NOT_ACTIVE_OR_TRADABLE")
     if quote.last_price <= 0:
         return wait("INVALID_LAST_PRICE")
-    if now.tzinfo is None or quote.observed_at.tzinfo is None:
+    if (
+        now.tzinfo is None or now.utcoffset() is None
+        or quote.observed_at.tzinfo is None or quote.observed_at.utcoffset() is None
+    ):
         return wait("TIMEZONE_AWARE_QUOTE_REQUIRED")
     age = (now - quote.observed_at).total_seconds()
     if age < -5 or age > policy.max_quote_age_seconds:
@@ -147,14 +159,16 @@ def evaluate_threshold(
     if anchor <= 0:
         return wait("INVALID_REFERENCE_PRICE", anchor)
 
+    threshold_pct = Decimal(str(policy.threshold_pct))
+    commission_rate = Decimal(str(policy.commission_rate))
     change = (
         (Decimal(quote.last_price) - Decimal(anchor))
         * Decimal("100")
         / Decimal(anchor)
     )
-    if change >= policy.threshold_pct:
+    if change >= threshold_pct:
         side: Side = "SELL"
-    elif change <= -policy.threshold_pct:
+    elif change <= -threshold_pct:
         side = "BUY"
     else:
         return wait("WITHIN_THRESHOLD", anchor, change)
@@ -169,7 +183,7 @@ def evaluate_threshold(
         quantity = min(quantity, _floor_to_lot(max(0, sellable_quantity), quote.lot_size))
     else:
         effective_unit_cost = int(
-            (Decimal(quote.last_price) * (Decimal("1") + policy.commission_rate))
+            (Decimal(quote.last_price) * (Decimal("1") + commission_rate))
             .to_integral_value(rounding=ROUND_CEILING)
         )
         if effective_unit_cost <= 0:
@@ -232,15 +246,18 @@ def record_execution(
         raise ValueError("EXECUTION_ORDER_ID_MISMATCH")
     if state.pending_side and state.pending_side != side:
         raise ValueError("EXECUTION_SIDE_MISMATCH")
-    if state.last_fill_order_id == order_id and state.last_fill_price == cumulative_average_fill_price:
-        updated = state
-    else:
-        updated = replace(
-            state,
-            last_fill_price=int(cumulative_average_fill_price),
-            last_fill_side=side,
-            last_fill_order_id=order_id,
-        )
+    if (
+        state.last_fill_order_id == order_id
+        and cumulative_filled_quantity < state.last_fill_quantity
+    ):
+        raise ValueError("EXECUTION_QUANTITY_REGRESSION")
+    updated = replace(
+        state,
+        last_fill_price=int(cumulative_average_fill_price),
+        last_fill_side=side,
+        last_fill_order_id=order_id,
+        last_fill_quantity=int(cumulative_filled_quantity),
+    )
     if order_terminal:
         return replace(updated, pending_order_id=None, pending_side=None)
     return replace(updated, pending_order_id=order_id, pending_side=side)
