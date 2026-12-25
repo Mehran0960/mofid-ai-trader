@@ -107,8 +107,13 @@ def evaluate_threshold(
     policy: ThresholdPolicy = ThresholdPolicy(),
     sellable_quantity: int,
     buying_power_rial: int,
+    instrument_has_active_broker_order: bool = False,
 ) -> tuple[InstrumentState, ThresholdSignal]:
-    """Evaluate one portfolio instrument; no order is submitted and no fill is assumed."""
+    """Evaluate one instrument; caller supplies exact-ISIN online/offline order state.
+
+    If the broker reports any active or unclassified order for this ISIN, pass
+    instrument_has_active_broker_order=True. No order is submitted here.
+    """
     policy.validate()
 
     def wait(reason: str, anchor: int | None = None, change: Decimal | None = None):
@@ -133,6 +138,8 @@ def evaluate_threshold(
     age = (now - quote.observed_at).total_seconds()
     if age < -5 or age > policy.max_quote_age_seconds:
         return wait("STALE_OR_FUTURE_QUOTE")
+    if instrument_has_active_broker_order:
+        return wait("BROKER_ORDER_ALREADY_PENDING", state.anchor_price)
     if state.pending_order_id:
         return wait("ORDER_ALREADY_PENDING", state.anchor_price)
     if (
