@@ -6,13 +6,13 @@ from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
 TEHRAN = ZoneInfo("Asia/Tehran")
-SNAPSHOT_START = time(12, 5)
-SNAPSHOT_END = time(12, 20)
+SNAPSHOT_START = time(18, 10)
+SNAPSHOT_END = time(23, 55)
 TRADING_WEEKDAYS = frozenset({5, 6, 0, 1, 2})  # Saturday through Wednesday
 
 
 def in_account_snapshot_window(now: datetime | None = None) -> bool:
-    """Allow a read-only broker login only from 12:05 to 12:20 Tehran, Sat-Wed."""
+    """Allow a read-only broker login after the final Tehran session runner, 18:10-23:55 Sat-Wed."""
     current = now or datetime.now(TEHRAN)
     if current.tzinfo is None:
         current = current.replace(tzinfo=TEHRAN)
