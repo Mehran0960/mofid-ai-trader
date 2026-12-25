@@ -1,6 +1,7 @@
 name: Manual Mofid offline-order safety tests
 
 on:
+  pull_request:
   push:
     branches:
       - main
