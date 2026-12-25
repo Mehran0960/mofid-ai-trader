@@ -62,7 +62,7 @@ class InstrumentState:
 
     @property
     def anchor_price(self) -> int | None:
-        return self.last_fill_price or self.reference_price
+        return self.last_fill_price if self.last_fill_price is not None else self.reference_price
 
 
 @dataclass(frozen=True)
@@ -225,6 +225,8 @@ def close_order_without_fill(state: InstrumentState, *, order_id: str) -> Instru
     """Clear a rejected/cancelled/expired order only after broker terminal status is confirmed."""
     if not order_id.strip() or state.pending_order_id != order_id:
         raise ValueError("PENDING_ORDER_ID_MISMATCH")
+    if state.last_fill_order_id == order_id and state.last_fill_quantity > 0:
+        raise ValueError("ORDER_HAS_CONFIRMED_PARTIAL_FILL")
     return replace(state, pending_order_id=None, pending_side=None)
 
 
@@ -242,9 +244,9 @@ def record_execution(
         raise ValueError("INVALID_EXECUTION_SIDE")
     if cumulative_filled_quantity <= 0 or cumulative_average_fill_price <= 0:
         raise ValueError("NO_CONFIRMED_EXECUTION")
-    if state.pending_order_id and state.pending_order_id != order_id:
+    if not order_id.strip() or state.pending_order_id != order_id:
         raise ValueError("EXECUTION_ORDER_ID_MISMATCH")
-    if state.pending_side and state.pending_side != side:
+    if state.pending_side != side:
         raise ValueError("EXECUTION_SIDE_MISMATCH")
     if (
         state.last_fill_order_id == order_id
