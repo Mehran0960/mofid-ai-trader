@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime
-from decimal import Decimal, ROUND_FLOOR
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from typing import Literal
 
 
@@ -144,6 +144,9 @@ def evaluate_threshold(
             state.symbol, quote.last_price, quote.last_price, Decimal("0"),
         )
 
+    if anchor <= 0:
+        return wait("INVALID_REFERENCE_PRICE", anchor)
+
     change = (
         (Decimal(quote.last_price) - Decimal(anchor))
         * Decimal("100")
@@ -167,7 +170,7 @@ def evaluate_threshold(
     else:
         effective_unit_cost = int(
             (Decimal(quote.last_price) * (Decimal("1") + policy.commission_rate))
-            .to_integral_value(rounding=ROUND_FLOOR)
+            .to_integral_value(rounding=ROUND_CEILING)
         )
         if effective_unit_cost <= 0:
             return wait("INVALID_EFFECTIVE_BUY_PRICE", anchor, change)
@@ -202,6 +205,13 @@ def mark_order_pending(
     if state.pending_order_id:
         raise ValueError("ANOTHER_ORDER_IS_ALREADY_PENDING")
     return replace(state, pending_order_id=order_id, pending_side=side)
+
+
+def close_order_without_fill(state: InstrumentState, *, order_id: str) -> InstrumentState:
+    """Clear a rejected/cancelled/expired order only after broker terminal status is confirmed."""
+    if not order_id.strip() or state.pending_order_id != order_id:
+        raise ValueError("PENDING_ORDER_ID_MISMATCH")
+    return replace(state, pending_order_id=None, pending_side=None)
 
 
 def record_execution(
