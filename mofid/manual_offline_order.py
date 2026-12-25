@@ -1,7 +1,7 @@
 """One-shot, explicitly user-directed offline buy for Mofid.
 
 This is separate from autonomous strategy execution. It accepts only the
-pre-authorized four-unit AYAR instruction, uses Mofid's visible offline ticket,
+pre-authorized additional three-unit AYAR instruction, uses Mofid's visible offline ticket,
 clicks the final submit control once, then verifies a new broker draft ID via
 the broker's read-only active-offline-order endpoint. It never retries.
 """
@@ -30,7 +30,8 @@ from .ui_order_reconciliation import normalise_label
 APP_URL = "https://d.easytrader.ir/"
 API_BASE = "https://api-mts.orbis.easytrader.ir"
 EXPECTED_SYMBOL = "عیار"
-EXPECTED_QUANTITY = 4
+EXPECTED_QUANTITY = 3
+EXPECTED_EXISTING_QUANTITY = 3
 ISIN_PATTERN = re.compile(r"^IR[A-Z0-9]{10}$")
 USER_SELECTOR = "#user-name"
 PASSWORD_SELECTOR = "#password"
@@ -170,7 +171,7 @@ def validate_manual_intent(
 ) -> tuple[int, int]:
     """Validate the fixed four-unit instruction against the broker's live limits."""
     if quantity != EXPECTED_QUANTITY:
-        raise ValueError("ONLY_THE_PREAUTHORISED_FOUR_UNIT_INTENT_IS_ALLOWED")
+        raise ValueError("ONLY_THE_PREAUTHORISED_THREE_UNIT_INTENT_IS_ALLOWED")
     if low_allowed_price <= 0 or high_allowed_price < low_allowed_price:
         raise ValueError("BROKER_PRICE_LIMITS_UNAVAILABLE")
     if not low_allowed_price <= price_rial <= high_allowed_price:
@@ -375,6 +376,30 @@ def _is_buy_side(value: object) -> bool:
         return normalise_label(value) in {"buy", "خرید"}
 
 
+def validate_prior_ayar_buy_order(
+    rows: object, isin: str
+) -> tuple[set[str], set[str]]:
+    """Require the one known original 3-unit AYAR buy before adding exactly one more.
+
+    Once this workflow succeeds there will be two active AYAR buys, so a later
+    dispatch fails closed rather than adding a third identical order.
+    """
+    identifiers = validate_offline_baseline(rows, isin)
+    existing = [
+        row for row in rows
+        if str(row.get("symbol_isin") or "").strip().upper() == isin.upper()
+        and _is_buy_side(row.get("side"))
+    ]
+    if len(existing) != 1:
+        raise RuntimeError("EXPECTED_ONE_EXISTING_AYAR_BUY_ORDER")
+    if _positive_number(existing[0].get("volume")) != EXPECTED_EXISTING_QUANTITY:
+        raise RuntimeError("EXISTING_AYAR_BUY_QUANTITY_NOT_THREE")
+    existing_id = str(existing[0].get("draft_id") or "").strip()
+    if not existing_id:
+        raise RuntimeError("EXISTING_AYAR_BUY_ID_MISSING")
+    return identifiers, {existing_id}
+
+
 def submit_manual_offline_once(
     page,
     draft: OrderDraft,
@@ -395,13 +420,9 @@ def submit_manual_offline_once(
         raise RuntimeError("MANUAL_ORDER_DECISION_INVALID")
     if draft.side != "BUY" or not ISIN_PATTERN.fullmatch(str(draft.isin or "").upper()):
         raise RuntimeError("MANUAL_ORDER_IDENTITY_MISMATCH")
-    before_ids = validate_offline_baseline(before_rows, draft.isin)
-    for row in before_rows:
-        if (
-            str(row.get("symbol_isin") or "").strip().upper() == draft.isin.upper()
-            and _is_buy_side(row.get("side"))
-        ):
-            raise RuntimeError("AN_ACTIVE_AYAR_BUY_ORDER_ALREADY_EXISTS")
+    before_ids, existing_ayar_ids = validate_prior_ayar_buy_order(
+        before_rows, draft.isin
+    )
 
     submit_selector = _prepare_offline_order_form(
         page, draft, decision, timeout_ms=10_000
@@ -432,16 +453,28 @@ def submit_manual_offline_once(
     if not isinstance(observed, list):
         raise OrderSubmissionUncertain("OFFLINE_ORDER_LIST_INVALID_AFTER_CLICK_DO_NOT_RETRY")
 
+    after_ayar_orders = [
+        row for row in observed
+        if isinstance(row, Mapping)
+        and str(row.get("symbol_isin") or "").strip().upper() == draft.isin.upper()
+        and _is_buy_side(row.get("side"))
+    ]
+    after_ayar_ids = {
+        str(row.get("draft_id") or "").strip()
+        for row in after_ayar_orders
+        if str(row.get("draft_id") or "").strip()
+    }
+    if len(after_ayar_orders) != 2 or not existing_ayar_ids.issubset(after_ayar_ids):
+        raise OrderSubmissionUncertain(
+            "ORIGINAL_AND_ONE_ADDITIONAL_AYAR_ORDER_NOT_VERIFIED_DO_NOT_RETRY"
+        )
+
     matches = []
-    for row in observed:
-        if not isinstance(row, Mapping):
-            continue
+    for row in after_ayar_orders:
         draft_id = str(row.get("draft_id") or "").strip()
         if (
             draft_id
             and draft_id not in before_ids
-            and str(row.get("symbol_isin") or "").strip().upper() == draft.isin.upper()
-            and _is_buy_side(row.get("side"))
             and row.get("volume") == int(decision.quantity)
             and row.get("price") == int(draft.price)
         ):
@@ -470,7 +503,7 @@ def main() -> int:
         return emit("MOFID_ENVIRONMENT_SECRETS_MISSING", 5)
 
     try:
-        quantity = int(os.environ.get("MOFID_OFFLINE_ORDER_QUANTITY", "4"))
+        quantity = int(os.environ.get("MOFID_OFFLINE_ORDER_QUANTITY", "3"))
         raw_price = os.environ.get("MOFID_OFFLINE_ORDER_PRICE_RIAL", "AUTO").strip()
         price_override = None if raw_price.upper() == "AUTO" else int(raw_price)
         if price_override is not None and price_override <= 0:
@@ -512,13 +545,9 @@ def main() -> int:
                 # Empty active-offline list is a valid baseline. Non-empty rows
                 # must have complete unique broker IDs before duplicate checks.
                 before_rows = read_active_offline_order_rows(context.request, token)
-                before_ids = validate_offline_baseline(before_rows, isin)
-                if any(
-                    str(row.get("symbol_isin") or "").strip().upper() == isin
-                    and _is_buy_side(row.get("side"))
-                    for row in before_rows
-                ):
-                    raise RuntimeError("AN_ACTIVE_AYAR_BUY_ORDER_ALREADY_EXISTS")
+                before_ids, existing_ayar_ids = validate_prior_ayar_buy_order(
+                    before_rows, isin
+                )
 
                 draft = OrderDraft(
                     side="BUY",
@@ -557,14 +586,13 @@ def main() -> int:
                         price_tick_size=latest_quote["price_tick_size"] or None,
                     )
                     latest_rows = read_active_offline_order_rows(context.request, token)
-                    latest_ids = validate_offline_baseline(latest_rows, isin)
-                    if latest_ids != before_ids:
+                    try:
+                        latest_ids, latest_ayar_ids = validate_prior_ayar_buy_order(
+                            latest_rows, isin
+                        )
+                    except RuntimeError:
                         return False
-                    if any(
-                        str(row.get("symbol_isin") or "").strip().upper() == isin
-                        and _is_buy_side(row.get("side"))
-                        for row in latest_rows
-                    ):
+                    if latest_ids != before_ids or latest_ayar_ids != existing_ayar_ids:
                         return False
                     return latest_notional == notional
 
