@@ -55,6 +55,32 @@ class SessionSupervisorQuoteTests(unittest.TestCase):
         self.assertTrue(row["buy_volume_limit_confirmed"])
         self.assertTrue(row["sell_volume_limit_confirmed"])
 
+    def test_portfolio_probe_can_keep_zero_turnover_reference_quotes(self):
+        isin = "IR0TEST00002"
+        context = FakeContext([{
+            "symbolIsin": isin,
+            "lastTradedPrice": 653500,
+            "closingPrice": 653500,
+            "totalTradeValue": 0,
+            "totalNumberOfSharesTraded": 0,
+            "bestBuyPrice": 653400,
+            "bestSellPrice": 653600,
+        }])
+        skipped = fetch_easytrader_quote_batch(
+            context, "a" * 80,
+            [{"isin": isin, "name": "صندوق عیار", "market_class": "gold_silver"}],
+        )
+        self.assertEqual(skipped["observations"], [])
+
+        included = fetch_easytrader_quote_batch(
+            context, "a" * 80,
+            [{"isin": isin, "name": "صندوق عیار", "market_class": "gold_silver"}],
+            include_zero_turnover=True,
+        )
+        self.assertEqual(included["status"], "OK")
+        self.assertEqual(len(included["observations"]), 1)
+        self.assertEqual(included["observations"][0]["traded_value_rial"], 0)
+
     def test_missing_or_invalid_broker_limits_remain_unverified(self):
         isin="IR0TEST00001"
         context=FakeContext([{
