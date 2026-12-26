@@ -19,6 +19,7 @@ INGEST_URL = "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev/ingest
 BROKER_FEED_BASE_URL = "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
 OIDC_AUDIENCE = "mofid-broker-market-feed"
 MAX_QUOTES_PER_BATCH = 500
+NO_WRITE_SCHEMA_PROBE_ROWS = 100
 
 
 class BrokerMarketFeedError(RuntimeError):
@@ -244,6 +245,29 @@ def verify_ingest_oidc_without_write(
 
 
 
+def _safe_response_metadata(headers: object) -> str:
+    """Return only bounded, non-secret edge response metadata."""
+    if not hasattr(headers, "get"):
+        return ""
+    items = []
+    for header, label in (
+        ("CF-Ray", "CF_RAY"),
+        ("Server", "SERVER"),
+        ("Content-Type", "CONTENT_TYPE"),
+    ):
+        try:
+            raw = headers.get(header, "")
+        except Exception:
+            raw = ""
+        if not isinstance(raw, str):
+            continue
+        value = raw.split(";", 1)[0].strip()
+        value = re.sub(r"[^A-Za-z0-9]+", "_", value.upper()).strip("_")[:64]
+        if value:
+            items.append(label + "_" + value)
+    return "_".join(items)[:180]
+
+
 def verify_ingest_schema_without_write(
     *,
     ingest_url: str = INGEST_URL,
@@ -252,10 +276,11 @@ def verify_ingest_schema_without_write(
     captured_at_ms: int | None = None,
     trade_date: int | None = None,
 ) -> dict:
-    """Probe the real quote-body path using one deliberately invalid synthetic row.
+    """Probe a production-sized quote batch using only synthetic invalid rows.
 
-    The Worker must reject last_price=0 during row sanitization, before writing
-    either the replay JTI or any quote to D1. No live market or account data is sent.
+    Each row has complete public-market schema but last_price=0, forcing the
+    Worker to reject the whole batch during sanitization, before either replay
+    JTI or quote data can be written to D1.
     """
     from zoneinfo import ZoneInfo
     import time
@@ -269,23 +294,32 @@ def verify_ingest_schema_without_write(
     if now_ms <= 0 or not re.fullmatch(r"[0-9]{8}", str(session_date)):
         raise ValueError("invalid no-write schema probe timestamp")
 
-    payload = {
-        "schema_version": 1,
-        "captured_at_ms": now_ms,
-        "trade_date": session_date,
-        "quotes": [{
-            "isin": "DIAGNOSTIC-NO-WRITE",
-            "symbol": "OIDC_SCHEMA_PROBE",
-            "market_class": "instrument_specific",
+    quotes = []
+    for index in range(NO_WRITE_SCHEMA_PROBE_ROWS):
+        quotes.append({
+            "isin": f"IRO1DIAGNOSTIC{index:04d}",
+            "symbol": f"نمونه آزمایشی {index:03d}",
+            "market_class": "equity",
+            "tsetmc_ins_code": str(123450000 + index),
+            "tsetmc_event_date": session_date,
+            "tsetmc_event_time": 90000 + index,
+            "market_watch_age_seconds": 30,
             "last_price": 0,
             "close_price": 1,
             "traded_value_rial": 0,
             "traded_shares": 0,
-        }],
+            "best_buy_price": 0,
+            "best_sell_price": 0,
+        })
+    payload = {
+        "schema_version": 1,
+        "captured_at_ms": now_ms,
+        "trade_date": session_date,
+        "quotes": quotes,
     }
     request = urllib.request.Request(
         ingest_url,
-        data=json.dumps(payload, separators=(",", ":")).encode("utf-8"),
+        data=json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
         headers={
             "Authorization": "Bearer " + token,
             "Content-Type": "application/json",
@@ -313,7 +347,11 @@ def verify_ingest_schema_without_write(
         response_data = {}
 
     if status == 400 and isinstance(response_data, dict) and response_data.get("error") == "QUOTE_SCHEMA_INVALID":
-        return {"status": "SCHEMA_REJECTED_NO_WRITE", "database_write": False}
+        return {
+            "status": "SCHEMA_REJECTED_NO_WRITE",
+            "database_write": False,
+            "synthetic_rows": NO_WRITE_SCHEMA_PROBE_ROWS,
+        }
     if status == 401:
         code = _safe_server_code(
             response_data.get("code") or response_data.get("error")
@@ -322,8 +360,12 @@ def verify_ingest_schema_without_write(
             "BROKER_FEED_SCHEMA_PROBE_OIDC_REJECTED" + ("_" + code if code else "")
         )
     if status == 403:
-        raise BrokerMarketFeedError("BROKER_FEED_SCHEMA_PROBE_EDGE_BLOCKED_403")
+        raise BrokerMarketFeedError(
+            "BROKER_FEED_SCHEMA_PROBE_EDGE_BLOCKED_403_"
+            + _safe_response_metadata(getattr(request, "_response_headers", None))
+        )
     raise BrokerMarketFeedError("BROKER_FEED_SCHEMA_PROBE_UNEXPECTED_STATUS_" + str(status))
+
 
 
 def ingest_quote_batch(
@@ -368,6 +410,9 @@ def ingest_quote_batch(
         except (UnicodeDecodeError, json.JSONDecodeError, OSError):
             pass
         suffix = "_" + server_code if server_code else ""
+        edge_metadata = _safe_response_metadata(getattr(exc, "headers", None))
+        if edge_metadata:
+            suffix += "_" + edge_metadata
         raise BrokerMarketFeedError("BROKER_FEED_HTTP_" + str(exc.code) + suffix) from None
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
         raise BrokerMarketFeedError("BROKER_FEED_RESPONSE_UNCERTAIN") from None
