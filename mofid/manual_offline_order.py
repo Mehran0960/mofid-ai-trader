@@ -1,7 +1,6 @@
 """One-shot, explicitly user-directed offline buy for Mofid.
 
-This is separate from autonomous strategy execution. It accepts only the
-pre-authorized four-unit AYAR instruction, uses Mofid's visible offline ticket,
+This is separate from autonomous strategy execution. It accepts only a hard-capped 200,000-toman AYAR budget, uses Mofid's visible offline ticket,
 clicks the final submit control once, then verifies a new broker draft ID via
 the broker's read-only active-offline-order endpoint. It never retries.
 """
@@ -30,7 +29,7 @@ from .ui_order_reconciliation import normalise_label
 APP_URL = "https://d.easytrader.ir/"
 API_BASE = "https://api-mts.orbis.easytrader.ir"
 EXPECTED_SYMBOL = "عیار"
-EXPECTED_QUANTITY = 4
+MAX_BUDGET_TOMAN = 200_000
 ISIN_PATTERN = re.compile(r"^IR[A-Z0-9]{10}$")
 USER_SELECTOR = "#user-name"
 PASSWORD_SELECTOR = "#password"
@@ -159,7 +158,7 @@ def available_buying_power_rial(payload: object) -> int:
 
 def validate_manual_intent(
     *,
-    quantity: int,
+    budget_toman: int,
     price_rial: int,
     buying_power_rial: int,
     low_allowed_price: int,
@@ -167,26 +166,33 @@ def validate_manual_intent(
     min_quantity: int,
     max_quantity: int,
     price_tick_size: int | None = None,
-) -> tuple[int, int]:
-    """Validate the fixed four-unit instruction against the broker's live limits."""
-    if quantity != EXPECTED_QUANTITY:
-        raise ValueError("ONLY_THE_PREAUTHORISED_FOUR_UNIT_INTENT_IS_ALLOWED")
+) -> tuple[int, int, int]:
+    """Size a single offline AYAR buy under a hard 200,000-toman gross cap."""
+    if budget_toman <= 0 or budget_toman > MAX_BUDGET_TOMAN:
+        raise ValueError("BUDGET_OVER_CAP_OR_INVALID")
     if low_allowed_price <= 0 or high_allowed_price < low_allowed_price:
         raise ValueError("BROKER_PRICE_LIMITS_UNAVAILABLE")
     if not low_allowed_price <= price_rial <= high_allowed_price:
         raise ValueError("PRICE_OUTSIDE_CURRENT_BROKER_LIMITS")
     if min_quantity <= 0 or max_quantity < min_quantity:
         raise ValueError("BROKER_BUY_QUANTITY_LIMITS_UNAVAILABLE")
-    if not min_quantity <= quantity <= max_quantity:
-        raise ValueError("QUANTITY_OUTSIDE_CURRENT_BROKER_LIMITS")
     if price_tick_size is not None:
         if price_tick_size <= 0 or price_rial % price_tick_size:
             raise ValueError("PRICE_NOT_ON_BROKER_TICK_SIZE")
+
+    budget_rial = int(budget_toman) * 10
+    quantity = min(max_quantity, int(math.floor(budget_rial / (price_rial * 1.01))))
+    while quantity > 0 and math.ceil(quantity * price_rial * 1.01) > budget_rial:
+        quantity -= 1
+    if quantity < min_quantity:
+        raise ValueError("BUDGET_BELOW_BROKER_MINIMUM_ORDER")
     notional = quantity * price_rial
     required_with_fee_buffer = math.ceil(notional * 1.01)
+    if required_with_fee_buffer > budget_rial:
+        raise ValueError("ORDER_BUDGET_CAP_EXCEEDED")
     if buying_power_rial < required_with_fee_buffer:
         raise ValueError("INSUFFICIENT_AVAILABLE_BUYING_POWER")
-    return notional, required_with_fee_buffer
+    return notional, required_with_fee_buffer, quantity
 
 
 def _broker_headers(token: str) -> dict[str, str]:
@@ -391,8 +397,10 @@ def submit_manual_offline_once(
         raise RuntimeError("MANUAL_ORDER_CONFIRMATION_REQUIRED")
     if baseline_verified is not True:
         raise RuntimeError("OFFLINE_ORDER_BASELINE_NOT_VERIFIED")
-    if decision.allowed is not True or decision.quantity != EXPECTED_QUANTITY:
+    if decision.allowed is not True or decision.quantity <= 0:
         raise RuntimeError("MANUAL_ORDER_DECISION_INVALID")
+    if decision.notional_rial is None or math.ceil(int(decision.notional_rial) * 1.01) > MAX_BUDGET_TOMAN * 10:
+        raise RuntimeError("MANUAL_ORDER_BUDGET_CAP_EXCEEDED")
     if draft.side != "BUY" or not ISIN_PATTERN.fullmatch(str(draft.isin or "").upper()):
         raise RuntimeError("MANUAL_ORDER_IDENTITY_MISMATCH")
     before_ids = validate_offline_baseline(before_rows, draft.isin)
@@ -470,7 +478,9 @@ def main() -> int:
         return emit("MOFID_ENVIRONMENT_SECRETS_MISSING", 5)
 
     try:
-        quantity = int(os.environ.get("MOFID_OFFLINE_ORDER_QUANTITY", "4"))
+        budget_toman = int(os.environ.get("MOFID_OFFLINE_ORDER_BUDGET_TOMAN", str(MAX_BUDGET_TOMAN)))
+        if budget_toman <= 0 or budget_toman > MAX_BUDGET_TOMAN:
+            return emit("BUDGET_OVER_CAP_OR_INVALID", 6)
         raw_price = os.environ.get("MOFID_OFFLINE_ORDER_PRICE_RIAL", "AUTO").strip()
         price_override = None if raw_price.upper() == "AUTO" else int(raw_price)
         if price_override is not None and price_override <= 0:
@@ -498,8 +508,8 @@ def main() -> int:
                 money = _read_money(context, token)
                 buying_power = available_buying_power_rial(money)
                 tick = quote["price_tick_size"] or None
-                notional, _required = validate_manual_intent(
-                    quantity=quantity,
+                notional, _required, quantity = validate_manual_intent(
+                    budget_toman=budget_toman,
                     price_rial=price_rial,
                     buying_power_rial=buying_power,
                     low_allowed_price=quote["low_allowed_price"],
@@ -546,8 +556,8 @@ def main() -> int:
                     latest_money = _read_money(context, token)
                     latest_cash = available_buying_power_rial(latest_money)
                     latest_quote = _read_ayar_quote(context, token, isin)
-                    latest_notional, _ = validate_manual_intent(
-                        quantity=quantity,
+                    latest_notional, _latest_required, latest_quantity = validate_manual_intent(
+                        budget_toman=budget_toman,
                         price_rial=price_rial,
                         buying_power_rial=latest_cash,
                         low_allowed_price=latest_quote["low_allowed_price"],
@@ -566,7 +576,7 @@ def main() -> int:
                         for row in latest_rows
                     ):
                         return False
-                    return latest_notional == notional
+                    return latest_notional == notional and latest_quantity == quantity
 
                 draft_id = submit_manual_offline_once(
                     page,
