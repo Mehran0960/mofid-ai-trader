@@ -16,6 +16,8 @@ class SessionSupervisorWorkflowTests(unittest.TestCase):
         self.assertIn("python -m mofid.session_supervisor", workflow)
         self.assertIn("timeout-minutes: 360", workflow)
         self.assertIn("runner_window(now)", workflow)
+        self.assertIn("verify_ingest_oidc_without_write()", workflow)
+        self.assertIn("MARKET_FEED_DATABASE_WRITE=false", workflow)
 
     def test_supervisor_requires_credentials_and_oidc_but_never_enables_orders(self):
         workflow = (ROOT / ".github/workflows/mofid-session-supervisor.yml").read_text(encoding="utf-8")

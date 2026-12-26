@@ -74,6 +74,20 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Verify market-feed OIDC authorization without writing quotes
+        if: steps.window.outputs.allowed == 'true'
+        run: |
+          python - <<'PY'
+          from mofid.broker_market_feed import verify_ingest_oidc_without_write
+
+          result = verify_ingest_oidc_without_write()
+          if result.get("status") != "AUTHORIZED_NO_WRITE" or result.get("database_write") is not False:
+              raise SystemExit("MARKET_FEED_OIDC_NO_WRITE_PREFLIGHT_FAILED")
+          print("MARKET_FEED_OIDC_PREFLIGHT=AUTHORIZED")
+          print("MARKET_FEED_DATABASE_WRITE=false")
+          print("MARKET_FEED_QUOTE_ROWS_SENT=0")
+          PY
+
       - name: Install Chrome for the read-only browser supervisor
         if: steps.window.outputs.allowed == 'true'
         run: python -m playwright install --with-deps chrome

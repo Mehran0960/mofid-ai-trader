@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/short-horizon-paper-scalper
+      - feat/mofid-ingest-oidc-preflight
   pull_request:
     paths:
       - "mofid/**"
