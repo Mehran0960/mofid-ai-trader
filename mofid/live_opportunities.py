@@ -9,7 +9,10 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 from math import isfinite, log10
 import time
+from datetime import datetime
 from typing import Mapping, Sequence
+
+from .market_sessions import TEHRAN
 
 
 @dataclass(frozen=True)
@@ -130,9 +133,23 @@ class LiveOpportunityEngine:
             if quote_age < 0 or quote_age > self.max_quote_age_seconds:
                 continue
 
-            one_hour = self._reference_sample(history, current, 60 * 60)
-            two_hour = self._reference_sample(history, current, 2 * 60 * 60)
-            four_hour = self._reference_sample(history, current, 4 * 60 * 60)
+            # Keep all intraday horizons inside the same Tehran trading date.
+            # Equities have a 3.5-hour regular session, so a four-hour intraday
+            # comparison is impossible and is deliberately omitted.
+            latest_session_day = datetime.fromtimestamp(
+                latest.timestamp, TEHRAN
+            ).date()
+            session_history = [
+                item for item in history
+                if datetime.fromtimestamp(item[2].timestamp, TEHRAN).date()
+                == latest_session_day
+            ]
+            one_hour = self._reference_sample(session_history, current, 60 * 60)
+            two_hour = self._reference_sample(session_history, current, 2 * 60 * 60)
+            four_hour = (
+                None if market_class == "equity"
+                else self._reference_sample(session_history, current, 4 * 60 * 60)
+            )
             day_change = (latest.price / latest.previous_close - 1.0) * 100.0
             one_hour_change = (
                 (latest.price / one_hour.price - 1.0) * 100.0
@@ -165,7 +182,11 @@ class LiveOpportunityEngine:
                     20.0 * _clip(four_hour_change / 5.0, 0.0, 1.0)
                     if four_hour_change is not None else 0.0
                 )
-                day_points = 15.0 * _clip(day_change / 7.5, 0.0, 1.0)
+                # Equity has no four-hour continuous session. Reallocate that
+                # unavailable factor to the completed-day move instead of
+                # silently lowering equity scores or fabricating a 4h return.
+                day_weight = 35.0 if market_class == "equity" else 15.0
+                day_points = day_weight * _clip(day_change / 7.5, 0.0, 1.0)
                 activity_points = 0.0
                 if turnover_change is not None and turnover_change > 0:
                     activity_points = 10.0 * _clip(

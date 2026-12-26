@@ -134,6 +134,7 @@ class BrokerMarketFeedTests(unittest.TestCase):
         self.assertEqual(result, {"status":"STORED","stored_quotes":1})
         self.assertEqual([item.get_method() for item in calls], ["GET","POST"])
         self.assertTrue(calls[1].get_header("Authorization").startswith("Bearer "))
+        self.assertEqual(calls[1].get_header("User-agent"), "mofid-market-feed-ingest/1.0")
 
 
 

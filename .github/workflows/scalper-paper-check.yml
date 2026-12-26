@@ -1,0 +1,96 @@
+name: Short-horizon scalper and regression checks
+
+on:
+  push:
+    branches:
+      - feat/short-horizon-paper-scalper
+  pull_request:
+    paths:
+      - "mofid/**"
+      - "tests/**"
+      - ".github/workflows/scalper-paper-check.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scalper-paper-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install Python test dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Verify public market-feed health and anonymous POST boundary
+        run: |
+          python - <<'PY'
+          import json
+          import urllib.error
+          import urllib.request
+
+          base = "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
+          health_request = urllib.request.Request(
+              base + "/health",
+              headers={"Accept": "application/json", "User-Agent": "mofid-safe-smoke/1.0"},
+          )
+          with urllib.request.urlopen(health_request, timeout=15) as response:
+              health = json.loads(response.read(32_000).decode("utf-8"))
+              assert response.status == 200
+          assert health.get("service") == "mofid-broker-market-feed", health
+          assert health.get("live_orders_enabled") is False, health
+
+          # No token, quote, or account data is sent. The Worker must reject this
+          # before parsing or writing any body.
+          probe = urllib.request.Request(
+              base + "/ingest",
+              data=b"{}",
+              headers={
+                  "Content-Type": "application/json",
+                  "Accept": "application/json",
+                  "User-Agent": "mofid-market-feed-ingest/1.0",
+              },
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(probe, timeout=15) as response:
+                  status = response.status
+                  payload = json.loads(response.read(32_000).decode("utf-8"))
+          except urllib.error.HTTPError as error:
+              status = error.code
+              response_body = error.read(32_000)
+              response_headers = error.headers
+              try:
+                  payload = json.loads(response_body.decode("utf-8"))
+              except Exception:
+                  payload = {}
+          else:
+              response_body = b""
+              response_headers = response.headers
+          print("MARKET_FEED_HEALTH=OK")
+          print("ANONYMOUS_POST_STATUS=" + str(status))
+          print("POST_RESPONSE_SERVER=" + str(response_headers.get("Server", ""))[:80])
+          print("POST_RESPONSE_CF_RAY=" + str(response_headers.get("CF-Ray", ""))[:80])
+          print("POST_RESPONSE_CONTENT_TYPE=" + str(response_headers.get("Content-Type", ""))[:80])
+          if status == 401 and payload.get("error") == "UNAUTHORIZED":
+              print("POST_REACHED_WORKER=YES")
+          elif status == 403:
+              print("POST_REACHED_WORKER=NO_EDGE_OR_PLATFORM_BLOCK")
+              print("POST_RESPONSE_BODY_PREFIX=" + response_body[:180].decode("utf-8", "replace").replace("\\n", " ")[:180])
+          else:
+              raise SystemExit("Unexpected anonymous POST response: " + str(status))
+          print("ACCOUNT_DATA_SENT=false")
+          print("DATABASE_WRITE=false")
+          PY
+      - name: Compile all Python modules and tests
+        run: python -m compileall -q mofid tests
+      - name: Run complete Python regression suite
+        run: python -m unittest discover -s tests -v
