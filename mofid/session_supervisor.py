@@ -50,6 +50,7 @@ from .market_routing import (
 )
 from .account_snapshot import collect_portfolio_structure
 from .broker_portfolio_probe import verify_portfolio_asset_crosscheck
+from .portfolio_watch import build_portfolio_watch_universe
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 APP_URL = "https://d.easytrader.ir/"
@@ -256,8 +257,10 @@ def fetch_easytrader_quote_batch(
     context,
     bearer_token: str,
     symbols: list[dict],
+    *,
+    include_zero_turnover: bool = False,
 ) -> dict:
-    """Read one rotating quote batch; never calls money, portfolio or order APIs."""
+    """Read a quote batch; never calls money, portfolio or order APIs."""
     if not symbols:
         return {"status": "NO_SYMBOLS", "quote_rows": 0, "top_movers": [], "observations": []}
     try:
@@ -309,13 +312,15 @@ def fetch_easytrader_quote_batch(
                 or 0
             )
             if traded_value <= 0 or traded_shares <= 0:
-                continue
-            movers.append({
-                "symbol": symbol_name,
-                "market_class": market_class,
-                "change_pct": round(change_pct, 2),
-                "traded_value_rial": int(traded_value),
-            })
+                if not include_zero_turnover:
+                    continue
+            else:
+                movers.append({
+                    "symbol": symbol_name,
+                    "market_class": market_class,
+                    "change_pct": round(change_pct, 2),
+                    "traded_value_rial": int(traded_value),
+                })
             observations.append({
                 "isin": isin,
                 "symbol": symbol_name,
@@ -556,6 +561,8 @@ def main() -> int:
     opportunity_engine = LiveOpportunityEngine(max_quote_age_seconds=240)
     # This engine consumes Mofid quotes independently of TSETMC identity.
     native_quote_engine = LiveOpportunityEngine(max_quote_age_seconds=240)
+    portfolio_watch_symbols: list[dict] = []
+    portfolio_watch_status = "BLOCKED_ACCOUNT_NOT_READY"
     smart_money_tracker = SmartMoneyTracker(history_size=3, min_confirmations=2)
     capital_rotation_tracker = CapitalRotationTracker(history_size=3, min_confirmations=2)
     last_smart_money_status = "NOT_STARTED"
@@ -706,6 +713,20 @@ MARKET_CLASSES_JSON=json.dumps({
                     portfolio_quantity_crosscheck = verify_portfolio_asset_crosscheck(
                         private_account_state.get("performance_rows"),
                         portfolio_structure,
+                    )
+                    portfolio_watch_result = build_portfolio_watch_universe(
+                        private_account_state.get("performance_rows"),
+                        api_symbol_universe,
+                        crosscheck_status=str(portfolio_quantity_crosscheck.get("status") or ""),
+                    )
+                    portfolio_watch_symbols = portfolio_watch_result.get("symbols", [])
+                    portfolio_watch_status = str(portfolio_watch_result.get("status") or "UNKNOWN")
+                    emit(
+                        "PORTFOLIO_WATCH_UNIVERSE",
+                        STATUS=portfolio_watch_status,
+                        HOLDINGS=len(portfolio_watch_symbols),
+                        IDENTITIES_EXACT="true" if portfolio_watch_status == "PORTFOLIO_WATCH_READY" else "false",
+                        PRIVATE_VALUES_LOGGED="false",
                     )
                     emit(
                         "BROKER_PRIVATE_READONLY_PREFLIGHT",
@@ -1175,6 +1196,35 @@ MARKET_CLASSES_JSON=json.dumps({
                                 observation["market_watch_age_seconds"] = None
                                 native_quote_count += 1
                             fresh_observations.append(observation)
+                        # Give every exact, cross-checked holding a dedicated quote
+                        # each minute. Symbols already sampled in the rotating batch
+                        # are skipped to avoid duplicate observations at one timestamp.
+                        portfolio_isins = {str(item.get("isin") or "") for item in portfolio_watch_symbols}
+                        sampled_isins = {str(item.get("isin") or "") for item in fresh_observations}
+                        missing_portfolio_symbols = [
+                            item for item in portfolio_watch_symbols
+                            if str(item.get("isin") or "") not in sampled_isins
+                        ]
+                        portfolio_probe_status = "NOT_CONFIGURED"
+                        if portfolio_watch_symbols:
+                            portfolio_probe_status = "OK"
+                            if missing_portfolio_symbols:
+                                portfolio_quote_summary = fetch_easytrader_quote_batch(
+                                    context,
+                                    market_auth_state["bearer_token"],
+                                    missing_portfolio_symbols,
+                                    include_zero_turnover=True,
+                                )
+                                portfolio_probe_status = portfolio_quote_summary.get("status", "UNKNOWN")
+                                for observation in portfolio_quote_summary.get("observations", []):
+                                    observation = dict(observation)
+                                    observation["tsetmc_ins_code"] = None
+                                    observation["tsetmc_event_date"] = None
+                                    observation["tsetmc_event_time"] = None
+                                    observation["market_watch_age_seconds"] = None
+                                    if observation.get("isin") not in sampled_isins:
+                                        fresh_observations.append(observation)
+                                        sampled_isins.add(observation.get("isin"))
                         if signal_observations:
                             opportunity_engine.observe(signal_observations, observed_at=sampled_at)
                         # Native Mofid quote history remains usable when TSETMC
@@ -1204,6 +1254,24 @@ MARKET_CLASSES_JSON=json.dumps({
                             stored_quotes = 0
                         top_opportunities = opportunity_engine.rank(now=sampled_at, limit=10)
                         native_ranked = native_quote_engine.rank(now=sampled_at, limit=300)
+                        portfolio_ranked = [
+                            item for item in native_ranked
+                            if str(item.get("isin") or "") in portfolio_isins
+                        ]
+                        portfolio_short_term_watch = sum(
+                            1 for item in portfolio_ranked
+                            if item.get("watch_state") == "SHORT_TERM_WATCH"
+                        )
+                        portfolio_declining_1h = sum(
+                            1 for item in portfolio_ranked
+                            if item.get("change_1h_pct") is not None
+                            and float(item.get("change_1h_pct")) < 0
+                        )
+                        portfolio_native_evidence_count = len(portfolio_ranked)
+                        portfolio_quote_rows = sum(
+                            1 for item in fresh_observations
+                            if str(item.get("isin") or "") in portfolio_isins
+                        )
                         native_diagnostics = {}
                         native_candidates = []
                         for asset_class, policy in DEFAULT_NATIVE_POLICIES.items():
@@ -1258,8 +1326,16 @@ MARKET_CLASSES_JSON=json.dumps({
                             MARKET_WINDOW=window_name,
                             MARKET_STATES_JSON=json.dumps({
                                 key: market_state(key, local_now)
-                                for key in ("equity", "fixed_income", "gold_silver", "agriculture")
+                                for key in ("equity", "fixed_income", "extended_fund", "gold_silver", "agriculture", "energy_instruments", "energy_physical")
                             }, ensure_ascii=False, separators=(",", ":")),
+                            PORTFOLIO_WATCH_STATUS=portfolio_watch_status,
+                            PORTFOLIO_QUOTE_STATUS=portfolio_probe_status,
+                            PORTFOLIO_HOLDINGS= len(portfolio_watch_symbols),
+                            PORTFOLIO_QUOTED=portfolio_quote_rows,
+                            PORTFOLIO_TREND_EVIDENCE=portfolio_native_evidence_count,
+                            PORTFOLIO_SHORT_TERM_WATCH=portfolio_short_term_watch,
+                            PORTFOLIO_DECLINING_1H=portfolio_declining_1h,
+                            PORTFOLIO_VALUES_LOGGED="false",
                             TOP_MOVERS_JSON=json.dumps(quote_summary.get("top_movers", []), ensure_ascii=False, separators=(",", ":")),
                             SHORT_TERM_WATCH_COUNT=short_term_setups,
                             TOP_OPPORTUNITIES_JSON=json.dumps(top_opportunities, ensure_ascii=False, separators=(",", ":")),
