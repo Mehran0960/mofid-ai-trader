@@ -1,5 +1,7 @@
+import io
 import json
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 from mofid.broker_market_feed import (
@@ -8,6 +10,7 @@ from mofid.broker_market_feed import (
     fetch_broker_universe,
     ingest_quote_batch,
     request_github_oidc_token,
+    verify_ingest_oidc_without_write,
 )
 
 
@@ -137,6 +140,71 @@ class BrokerMarketFeedTests(unittest.TestCase):
         self.assertEqual(calls[1].get_header("User-agent"), "mofid-market-feed-ingest/1.0")
 
 
+
+    def test_oidc_probe_confirms_worker_authorization_without_database_write(self):
+        calls = []
+        def opener(request, timeout):
+            calls.append(request)
+            if request.get_method() == "GET":
+                return Response({"value": "x" * 200})
+            body = json.loads(request.data.decode("utf-8"))
+            self.assertEqual(body["quotes"], [])
+            self.assertTrue(request.get_header("Authorization").startswith("Bearer "))
+            self.assertEqual(request.get_header("User-agent"), "mofid-market-feed-ingest/1.0")
+            raise urllib.error.HTTPError(
+                request.full_url, 400, "Bad Request", {},
+                io.BytesIO(b'{"error":"QUOTE_BATCH_SIZE_INVALID"}')
+            )
+        result = verify_ingest_oidc_without_write(
+            environ={
+                "ACTIONS_ID_TOKEN_REQUEST_URL": "https://token.actions.test/",
+                "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "actions-secret",
+            },
+            opener=opener,
+            captured_at_ms=1790000000000,
+            trade_date=20261207,
+        )
+        self.assertEqual(result, {"status": "AUTHORIZED_NO_WRITE", "database_write": False})
+        self.assertEqual([request.get_method() for request in calls], ["GET", "POST"])
+
+    def test_oidc_probe_surfaces_edge_403_as_a_safe_code(self):
+        def opener(request, timeout):
+            if request.get_method() == "GET":
+                return Response({"value": "x" * 200})
+            raise urllib.error.HTTPError(
+                request.full_url, 403, "Forbidden", {}, io.BytesIO(b"")
+            )
+        with self.assertRaisesRegex(BrokerMarketFeedError, "BROKER_FEED_EDGE_BLOCKED_403"):
+            verify_ingest_oidc_without_write(
+                environ={
+                    "ACTIONS_ID_TOKEN_REQUEST_URL": "https://token.actions.test/",
+                    "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "actions-secret",
+                },
+                opener=opener,
+                captured_at_ms=1790000000000,
+                trade_date=20261207,
+            )
+
+    def test_oidc_probe_rejects_worker_oidc_policy_failure(self):
+        def opener(request, timeout):
+            if request.get_method() == "GET":
+                return Response({"value": "x" * 200})
+            raise urllib.error.HTTPError(
+                request.full_url, 401, "Unauthorized", {},
+                io.BytesIO(b'{"error":"OIDC_REJECTED","code":"OIDC_WORKFLOW_REJECTED"}')
+            )
+        with self.assertRaisesRegex(
+            BrokerMarketFeedError, "BROKER_FEED_OIDC_REJECTED_OIDC_WORKFLOW_REJECTED"
+        ):
+            verify_ingest_oidc_without_write(
+                environ={
+                    "ACTIONS_ID_TOKEN_REQUEST_URL": "https://token.actions.test/",
+                    "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "actions-secret",
+                },
+                opener=opener,
+                captured_at_ms=1790000000000,
+                trade_date=20261207,
+            )
 
     def test_ingest_rejection_exposes_safe_server_error_code(self):
         def opener(request, timeout):
