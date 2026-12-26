@@ -243,6 +243,89 @@ def verify_ingest_oidc_without_write(
     raise BrokerMarketFeedError("BROKER_FEED_OIDC_PROBE_UNEXPECTED_STATUS_" + str(status))
 
 
+
+def verify_ingest_schema_without_write(
+    *,
+    ingest_url: str = INGEST_URL,
+    environ: Mapping[str, str] | None = None,
+    opener: Callable = urllib.request.urlopen,
+    captured_at_ms: int | None = None,
+    trade_date: int | None = None,
+) -> dict:
+    """Probe the real quote-body path using one deliberately invalid synthetic row.
+
+    The Worker must reject last_price=0 during row sanitization, before writing
+    either the replay JTI or any quote to D1. No live market or account data is sent.
+    """
+    from zoneinfo import ZoneInfo
+    import time
+
+    token = request_github_oidc_token(environ=environ, opener=opener)
+    now_ms = int(time.time() * 1000) if captured_at_ms is None else int(captured_at_ms)
+    session_date = (
+        int(datetime.now(ZoneInfo("Asia/Tehran")).strftime("%Y%m%d"))
+        if trade_date is None else int(trade_date)
+    )
+    if now_ms <= 0 or not re.fullmatch(r"[0-9]{8}", str(session_date)):
+        raise ValueError("invalid no-write schema probe timestamp")
+
+    payload = {
+        "schema_version": 1,
+        "captured_at_ms": now_ms,
+        "trade_date": session_date,
+        "quotes": [{
+            "isin": "DIAGNOSTIC-NO-WRITE",
+            "symbol": "OIDC_SCHEMA_PROBE",
+            "market_class": "instrument_specific",
+            "last_price": 0,
+            "close_price": 1,
+            "traded_value_rial": 0,
+            "traded_shares": 0,
+        }],
+    }
+    request = urllib.request.Request(
+        ingest_url,
+        data=json.dumps(payload, separators=(",", ":")).encode("utf-8"),
+        headers={
+            "Authorization": "Bearer " + token,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "mofid-market-feed-ingest/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with opener(request, timeout=15) as response:
+            status = int(getattr(response, "status", 200))
+            body = response.read(4096)
+    except urllib.error.HTTPError as exc:
+        status = int(exc.code)
+        try:
+            body = exc.read(4096)
+        except OSError:
+            body = b""
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise BrokerMarketFeedError("BROKER_FEED_SCHEMA_PROBE_RESPONSE_UNCERTAIN") from None
+
+    try:
+        response_data = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        response_data = {}
+
+    if status == 400 and isinstance(response_data, dict) and response_data.get("error") == "QUOTE_SCHEMA_INVALID":
+        return {"status": "SCHEMA_REJECTED_NO_WRITE", "database_write": False}
+    if status == 401:
+        code = _safe_server_code(
+            response_data.get("code") or response_data.get("error")
+        ) if isinstance(response_data, dict) else ""
+        raise BrokerMarketFeedError(
+            "BROKER_FEED_SCHEMA_PROBE_OIDC_REJECTED" + ("_" + code if code else "")
+        )
+    if status == 403:
+        raise BrokerMarketFeedError("BROKER_FEED_SCHEMA_PROBE_EDGE_BLOCKED_403")
+    raise BrokerMarketFeedError("BROKER_FEED_SCHEMA_PROBE_UNEXPECTED_STATUS_" + str(status))
+
+
 def ingest_quote_batch(
     quotes: Sequence[Mapping[str, object]],
     *,
