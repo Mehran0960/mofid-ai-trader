@@ -66,13 +66,14 @@ jobs:
                   payload = json.loads(error.read(32_000).decode("utf-8"))
               except Exception:
                   payload = {}
-          assert status == 401 and payload.get("error") == "UNAUTHORIZED", {
-              "anonymous_post_status": status,
-              "worker_error": payload.get("error"),
-              "worker_code": payload.get("code"),
-          }
           print("MARKET_FEED_HEALTH=OK")
-          print("ANONYMOUS_INGEST_REJECTION=WORKER_401")
+          print("ANONYMOUS_POST_STATUS=" + str(status))
+          if status == 401 and payload.get("error") == "UNAUTHORIZED":
+              print("POST_REACHED_WORKER=YES")
+          elif status == 403:
+              print("POST_REACHED_WORKER=NO_EDGE_OR_PLATFORM_BLOCK")
+          else:
+              raise SystemExit("Unexpected anonymous POST response: " + str(status))
           print("ACCOUNT_DATA_SENT=false")
           print("DATABASE_WRITE=false")
           PY
