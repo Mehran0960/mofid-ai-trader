@@ -1,48 +1,88 @@
 import unittest
+
 from mofid.short_horizon_scalper import Quote, evaluate_scalper
 
+
 class ShortHorizonScalperTests(unittest.TestCase):
-    def series(self, prices, start=1_000_000):
-        return [Quote(start+i*900, p, 0.2) for i,p in enumerate(prices)]
+    SESSION = "2026-12-26"
+
+    def series(self, prices, *, start=1_000_000, session_id=SESSION):
+        return [
+            Quote(start + i * 900, price, 0.2, session_id)
+            for i, price in enumerate(prices)
+        ]
+
+    def evaluate(self, quotes, **kwargs):
+        defaults = dict(
+            now=quotes[-1].timestamp,
+            market_class="equity",
+            cash_rial=10_000_000,
+            quantity=0,
+            average_cost=0,
+            completed_sessions_trend_pct=1.0,
+        )
+        defaults.update(kwargs)
+        return evaluate_scalper(quotes, **defaults)
 
     def test_rejects_stale_quotes(self):
-        q=self.series([100]*17)
-        result=evaluate_scalper(q, now=q[-1].timestamp+2000, market_class="equity",
-                                cash_rial=10_000_000, quantity=0, average_cost=0)
-        self.assertEqual(result.reason,"STALE_OR_FUTURE_QUOTE")
+        q = self.series([100] * 5)
+        result = self.evaluate(q, now=q[-1].timestamp + 2000)
+        self.assertEqual(result.reason, "STALE_OR_FUTURE_QUOTE")
 
     def test_excludes_fixed_income(self):
-        q=self.series([100]*17)
-        result=evaluate_scalper(q, now=q[-1].timestamp, market_class="fixed_income",
-                                cash_rial=10_000_000, quantity=0, average_cost=0)
-        self.assertEqual(result.reason,"ASSET_CLASS_NOT_ENABLED")
+        q = self.series([100] * 5)
+        result = self.evaluate(q, market_class="fixed_income")
+        self.assertEqual(result.reason, "ASSET_CLASS_NOT_ENABLED")
 
-    def test_waits_for_baseline(self):
-        q=self.series([100,99])
-        result=evaluate_scalper(q, now=q[-1].timestamp, market_class="equity",
-                                cash_rial=10_000_000, quantity=0, average_cost=0)
-        self.assertEqual(result.reason,"INSUFFICIENT_INTRADAY_BASELINE")
+    def test_waits_for_current_session_baseline(self):
+        q = self.series([100, 99])
+        result = self.evaluate(q)
+        self.assertEqual(result.reason, "INSUFFICIENT_CURRENT_SESSION_HISTORY")
 
-    def test_partial_profit_is_cost_aware(self):
-        q=self.series([100]*16+[102.1])
-        result=evaluate_scalper(q, now=q[-1].timestamp, market_class="equity",
-                                cash_rial=0, quantity=90, average_cost=100)
-        self.assertEqual(result.action,"SELL")
-        self.assertEqual(result.quantity,30)
+    def test_does_not_mix_two_market_sessions(self):
+        previous = self.series([100] * 17, session_id="2026-12-25")
+        current = self.series([101, 100.9], start=2_000_000, session_id="2026-12-26")
+        result = self.evaluate(previous + current)
+        self.assertEqual(result.reason, "INSUFFICIENT_CURRENT_SESSION_HISTORY")
 
-    def test_buy_requires_pullback_recovery_in_positive_four_hour_trend(self):
-        prices=[100,100.5,101,101.5,102,102.5,103,103.5,104,104.5,105,104.8,104.5,104.2,103.9,103.6,103.7]
-        q=self.series(prices)
-        result=evaluate_scalper(q, now=q[-1].timestamp, market_class="equity",
-                                cash_rial=10_000_000, quantity=0, average_cost=0)
-        self.assertEqual(result.action,"BUY")
-        self.assertEqual(result.reason,"TREND_PULLBACK_RECOVERY")
+    def test_requires_completed_session_trend_for_new_entry(self):
+        prices = [100, 101, 103, 104, 104, 103.0, 103.0, 103.1, 103.2]
+        q = self.series(prices)
+        result = self.evaluate(q, completed_sessions_trend_pct=None)
+        self.assertEqual(result.reason, "COMPLETED_SESSION_TREND_UNAVAILABLE")
+
+    def test_buy_requires_one_hour_pullback_and_recovery(self):
+        prices = [100, 101, 103, 104, 104, 103.0, 103.0, 103.1, 103.2]
+        q = self.series(prices)
+        result = self.evaluate(q)
+        self.assertEqual(result.action, "BUY")
+        self.assertEqual(result.reason, "CURRENT_SESSION_PULLBACK_WITH_COMPLETED_SESSION_TREND")
+        self.assertLessEqual(result.value_rial, 2_000_000)
+
+    def test_refuses_buy_when_completed_session_trend_is_negative(self):
+        prices = [100, 101, 103, 104, 104, 103.0, 103.0, 103.1, 103.2]
+        q = self.series(prices)
+        result = self.evaluate(q, completed_sessions_trend_pct=-0.5)
+        self.assertEqual(result.reason, "MULTISESSION_TREND_NOT_POSITIVE")
+
+    def test_partial_profit_does_not_require_four_hour_data(self):
+        q = self.series([102.1])
+        result = self.evaluate(q, quantity=90, average_cost=100)
+        self.assertEqual(result.action, "SELL")
+        self.assertEqual(result.quantity, 30)
+
+    def test_stop_loss_closes_paper_position(self):
+        q = self.series([97.0])
+        result = self.evaluate(q, quantity=90, average_cost=100)
+        self.assertEqual(result.action, "SELL")
+        self.assertEqual(result.reason, "PAPER_STOP_LOSS")
+        self.assertEqual(result.quantity, 90)
 
     def test_never_returns_live_authorization(self):
-        q=self.series([100]*17)
-        result=evaluate_scalper(q, now=q[-1].timestamp, market_class="equity",
-                                cash_rial=10_000_000, quantity=0, average_cost=0)
-        self.assertNotIn(result.action, {"SUBMIT","LIVE_ORDER"})
+        q = self.series([100] * 5)
+        result = self.evaluate(q)
+        self.assertNotIn(result.action, {"SUBMIT", "LIVE_ORDER"})
+
 
 if __name__ == "__main__":
     unittest.main()
