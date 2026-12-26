@@ -1,0 +1,96 @@
+name: Mofid daily historical data availability probe
+
+on:
+  push:
+    branches:
+      - feat/mofid-daily-history-probe
+    paths:
+      - ".github/workflows/mofid-daily-history-probe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofid-daily-history-probe
+  cancel-in-progress: true
+
+jobs:
+  public-history-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch cached or upstream daily OHLC history for known instruments
+        run: |
+          python - <<'PY'
+          import concurrent.futures
+          import json
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          BASE = "https://mofid-market-monitor.m-hoseyni-6966.workers.dev"
+          INSTRUMENTS = [
+              ("فملي", "35425587644337450"),
+              ("کگل", "35700344742885862"),
+              ("شپنا", "7745894403636165"),
+              ("وبملت", "778253364357513"),
+              ("خساپا", "44891482026867833"),
+          ]
+
+          def fetch(item):
+              symbol, code = item
+              request = urllib.request.Request(
+                  BASE + "/daily-history?" + urllib.parse.urlencode({"ins_code": code}),
+                  headers={
+                      "Accept": "application/json",
+                      "User-Agent": "mofid-history-probe/1.0",
+                  },
+                  method="GET",
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=35) as response:
+                      payload = json.loads(response.read(5_000_000).decode("utf-8-sig"))
+                      rows = payload.get("rows") if isinstance(payload, dict) else None
+                      dates = []
+                      for row in rows if isinstance(rows, list) else []:
+                          value = row.get("dEven") if isinstance(row, dict) else None
+                          if str(value or "").isdigit() and len(str(value)) == 8:
+                              dates.append(str(value))
+                      return {
+                          "symbol": symbol,
+                          "http": response.status,
+                          "status": payload.get("status"),
+                          "source": payload.get("source"),
+                          "cached": payload.get("cached"),
+                          "rows": len(rows) if isinstance(rows, list) else 0,
+                          "oldest": min(dates) if dates else None,
+                          "latest": max(dates) if dates else None,
+                      }
+              except urllib.error.HTTPError as error:
+                  try:
+                      payload = json.loads(error.read(4096).decode("utf-8"))
+                  except Exception:
+                      payload = {}
+                  return {
+                      "symbol": symbol,
+                      "http": error.code,
+                      "error": payload.get("error"),
+                      "detail": payload.get("detail"),
+                      "market_date": payload.get("market_date"),
+                  }
+              except Exception as error:
+                  return {"symbol": symbol, "http": 0, "error_type": type(error).__name__}
+
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              results = list(pool.map(fetch, INSTRUMENTS))
+
+          successes = sum(1 for row in results if row.get("status") == "DAILY_HISTORY_READY" and row.get("rows", 0) > 0)
+          print("DAILY_HISTORY_PROBE=" + json.dumps(results, ensure_ascii=False, sort_keys=True))
+          print("SUCCESSFUL_INSTRUMENTS=" + str(successes))
+          print("RAW_PRICE_VALUES_LOGGED=false")
+          print("BROKER_CREDENTIALS_USED=false")
+          print("BROKER_ORDERS_ENABLED=false")
+          if successes == 0:
+              raise SystemExit("No usable daily history was returned for the probe instruments.")
+          PY
