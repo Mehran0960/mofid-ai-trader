@@ -11,6 +11,7 @@ from mofid.broker_market_feed import (
     ingest_quote_batch,
     request_github_oidc_token,
     verify_ingest_oidc_without_write,
+    verify_ingest_schema_without_write,
 )
 
 
@@ -166,6 +167,54 @@ class BrokerMarketFeedTests(unittest.TestCase):
         )
         self.assertEqual(result, {"status": "AUTHORIZED_NO_WRITE", "database_write": False})
         self.assertEqual([request.get_method() for request in calls], ["GET", "POST"])
+
+
+    def test_oidc_schema_probe_rejects_synthetic_bad_quote_before_database_write(self):
+        calls = []
+        def opener(request, timeout):
+            calls.append(request)
+            if request.get_method() == "GET":
+                return Response({"value": "x" * 200})
+            body = json.loads(request.data.decode("utf-8"))
+            self.assertEqual(len(body["quotes"]), 1)
+            self.assertEqual(body["quotes"][0]["isin"], "DIAGNOSTIC-NO-WRITE")
+            self.assertEqual(body["quotes"][0]["last_price"], 0)
+            self.assertTrue(request.get_header("Authorization").startswith("Bearer "))
+            raise urllib.error.HTTPError(
+                request.full_url, 400, "Bad Request", {},
+                io.BytesIO(b'{"error":"QUOTE_SCHEMA_INVALID","valid_quotes":0}')
+            )
+        result = verify_ingest_schema_without_write(
+            environ={
+                "ACTIONS_ID_TOKEN_REQUEST_URL": "https://token.actions.test/",
+                "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "actions-secret",
+            },
+            opener=opener,
+            captured_at_ms=1790000000000,
+            trade_date=20261207,
+        )
+        self.assertEqual(result, {"status": "SCHEMA_REJECTED_NO_WRITE", "database_write": False})
+        self.assertEqual([request.get_method() for request in calls], ["GET", "POST"])
+
+    def test_oidc_schema_probe_surfaces_edge_403_as_a_safe_code(self):
+        def opener(request, timeout):
+            if request.get_method() == "GET":
+                return Response({"value": "x" * 200})
+            raise urllib.error.HTTPError(
+                request.full_url, 403, "Forbidden", {}, io.BytesIO(b"")
+            )
+        with self.assertRaisesRegex(
+            BrokerMarketFeedError, "BROKER_FEED_SCHEMA_PROBE_EDGE_BLOCKED_403"
+        ):
+            verify_ingest_schema_without_write(
+                environ={
+                    "ACTIONS_ID_TOKEN_REQUEST_URL": "https://token.actions.test/",
+                    "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "actions-secret",
+                },
+                opener=opener,
+                captured_at_ms=1790000000000,
+                trade_date=20261207,
+            )
 
     def test_oidc_probe_surfaces_edge_403_as_a_safe_code(self):
         def opener(request, timeout):
