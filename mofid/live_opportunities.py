@@ -182,7 +182,11 @@ class LiveOpportunityEngine:
                     20.0 * _clip(four_hour_change / 5.0, 0.0, 1.0)
                     if four_hour_change is not None else 0.0
                 )
-                day_points = 15.0 * _clip(day_change / 7.5, 0.0, 1.0)
+                # Equity has no four-hour continuous session. Reallocate that
+                # unavailable factor to the completed-day move instead of
+                # silently lowering equity scores or fabricating a 4h return.
+                day_weight = 35.0 if market_class == "equity" else 15.0
+                day_points = day_weight * _clip(day_change / 7.5, 0.0, 1.0)
                 activity_points = 0.0
                 if turnover_change is not None and turnover_change > 0:
                     activity_points = 10.0 * _clip(
