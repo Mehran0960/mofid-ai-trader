@@ -19,7 +19,7 @@ from typing import Any, Callable, Mapping
 
 from playwright.sync_api import sync_playwright
 
-from .ayar_offline_draft import MAX_BUDGET_TOMAN, size_ayar_draft
+from .ayar_offline_draft import MAX_BUDGET_TOMAN, _read_ayar_order_constraints, size_ayar_draft
 from .manual_offline_order import (
     API_BASE,
     _broker_headers,
@@ -52,46 +52,6 @@ class AyarOfflineSubmissionResult:
     quantity: int
     notional_rial: int
     required_cash_rial: int
-
-
-def _read_ayar_order_constraints(context, token: str, isin: str) -> dict[str, int | None]:
-    """Read broker limits only; intentionally ignore all bid/last/close price fields."""
-    response = context.request.post(
-        API_BASE + "/symbols/api/marketdata/v2",
-        data=json.dumps([isin]),
-        headers={**_broker_headers(token), "Content-Type": "application/json"},
-        timeout=15_000,
-    )
-    if int(response.status) != 200:
-        raise RuntimeError("BROKER_ORDER_LIMITS_HTTP_" + str(response.status))
-    payload = response.json()
-    rows = payload if isinstance(payload, list) else (
-        payload.get("marketData") if isinstance(payload, Mapping) else None
-    )
-    if not isinstance(rows, list):
-        raise RuntimeError("BROKER_ORDER_LIMITS_SCHEMA_INVALID")
-    matches = [
-        row for row in rows
-        if isinstance(row, Mapping)
-        and str(row.get("symbolIsin") or "").strip().upper() == isin.upper()
-    ]
-    if len(matches) != 1:
-        raise RuntimeError("AYAR_ORDER_LIMITS_NOT_UNIQUE")
-    row = matches[0]
-    low = _positive_number(row.get("lowAllowedPrice"))
-    high = _positive_number(row.get("highAllowedPrice"))
-    minimum = _positive_number(row.get("minValidBuyVolume"))
-    maximum = _positive_number(row.get("maxValidBuyVolume"))
-    if None in (low, high, minimum, maximum):
-        raise RuntimeError("BROKER_ORDER_LIMIT_FIELDS_UNAVAILABLE")
-    tick = _positive_number(row.get("priceTickSize"))
-    return {
-        "low_allowed_price": int(low),
-        "high_allowed_price": int(high),
-        "min_quantity": int(minimum),
-        "max_quantity": int(maximum),
-        "price_tick_size": int(tick) if tick else None,
-    }
 
 
 def _has_active_ayar_buy(rows: object, isin: str) -> bool:
