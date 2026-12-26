@@ -9,7 +9,13 @@ on:
       - "mofid/native_quote_signals.py"
       - "tests/test_market_sessions.py"
       - "tests/test_portfolio_watch.py"
+      - "mofid/ayar_offline_draft.py"
+      - "tests/test_ayar_offline_draft.py"
+      - ".github/workflows/mofid-ayar-offline-draft.yml"
       - "tests/test_session_supervisor_quotes.py"
+      - "mofid/ayar_offline_draft.py"
+      - "tests/test_ayar_offline_draft.py"
+      - ".github/workflows/mofid-ayar-offline-draft.yml"
       - ".github/workflows/manual-offline-order-tests.yml"
   push:
     branches:
@@ -66,7 +72,7 @@ jobs:
 
       - name: Compile order, account and daily-history modules
         run: |
-          python -m py_compile mofid/manual_offline_order.py mofid/order_execution.py mofid/ui_order_submission.py mofid/account_snapshot.py mofid/broker_portfolio_probe.py mofid/daily_history.py tests/test_manual_offline_order.py tests/test_order_execution.py tests/test_ui_order_submission.py tests/test_broker_portfolio_probe.py tests/test_daily_signal_scan.py tests/test_daily_history.py mofid/session_supervisor.py mofid/market_sessions.py mofid/portfolio_watch.py tests/test_session_supervisor_quotes.py tests/test_market_sessions.py tests/test_portfolio_watch.py
+          python -m py_compile mofid/manual_offline_order.py mofid/order_execution.py mofid/ui_order_submission.py mofid/account_snapshot.py mofid/broker_portfolio_probe.py mofid/daily_history.py tests/test_manual_offline_order.py tests/test_order_execution.py tests/test_ui_order_submission.py tests/test_broker_portfolio_probe.py tests/test_daily_signal_scan.py tests/test_daily_history.py mofid/session_supervisor.py mofid/market_sessions.py mofid/portfolio_watch.py tests/test_session_supervisor_quotes.py tests/test_market_sessions.py tests/test_portfolio_watch.py mofid/ayar_offline_draft.py tests/test_ayar_offline_draft.py
           node --input-type=module --check < cloudflare/mofid-market-monitor/index.js
           node --check cloudflare/mofid-market-monitor/daily-history-proxy.mjs
 
@@ -87,6 +93,8 @@ jobs:
       - name: Run daily scan and dated failure-report tests
         run: python -m unittest discover -s tests -p "test_daily_signal_scan.py" -v
 
+      - name: Run non-transactional AYAR offline-draft sizing tests
+        run: python -m unittest discover -s tests -p "test_ayar_offline_draft.py" -v
       - name: Run market-session calendar and portfolio-watch tests
         run: |
           python -m unittest discover -s tests -p "test_market_sessions.py" -v
