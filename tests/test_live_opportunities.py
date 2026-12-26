@@ -38,6 +38,17 @@ class LiveOpportunityTests(unittest.TestCase):
         self.assertGreater(result[0]["priority_score"], 0)
         self.assertEqual(result[0]["evidence"], "BROKER_MARKET_FEED_QUOTES_NOT_BACKTEST_VALIDATED")
 
+    def test_equities_do_not_claim_a_four_hour_intraday_change(self):
+        engine = LiveOpportunityEngine()
+        for index in range(15):  # 3.5 hours from first to last sample
+            engine.observe(
+                [quote(100 + index * 0.1)],
+                observed_at=10_000 + index * 900,
+            )
+        result = engine.rank(now=10_000 + 14 * 900 + 10)
+        self.assertEqual(len(result), 1)
+        self.assertIsNone(result[0]["change_4h_pct"])
+
     def test_stale_latest_quote_is_excluded(self):
         engine = LiveOpportunityEngine(max_quote_age_seconds=300)
         engine.observe([quote(100)], observed_at=10_000)
