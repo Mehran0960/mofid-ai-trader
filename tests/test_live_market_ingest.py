@@ -214,11 +214,14 @@ class LiveMarketIngestTests(unittest.TestCase):
 
     def test_commodity_instruments_require_a_known_market_calendar(self):
         gold = market_row(yVal=308, flow=7, lva="صندوق طلا")
-        agriculture = market_row(yVal=308, flow=7, lva="گواهی زعفران")
+        agriculture = market_row(yVal=308, flow=7, lva="گواهی سپرده گندم")
+        saffron = market_row(yVal=308, flow=7, lva="گواهی زعفران")
         unknown = market_row(yVal=308, flow=7, lva="گواهی کالای ناشناخته")
         gold_session = datetime(2026, 12, 9, 12, 1, 30, tzinfo=TEHRAN)
+        agriculture_session = datetime(2026, 12, 9, 12, 1, 30, tzinfo=TEHRAN)
         self.assertEqual(market_class_is_open(gold, gold_session), "gold_silver")
-        self.assertEqual(market_class_is_open(agriculture, self.now), "agriculture")
+        self.assertEqual(market_class_is_open(agriculture, agriculture_session), "agriculture")
+        self.assertIsNone(market_class_is_open(saffron, self.now))
         self.assertIsNone(market_class_is_open(unknown, self.now))
 
     def test_fixed_income_and_gold_funds_use_opportunity_engine_classes(self):

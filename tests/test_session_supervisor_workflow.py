@@ -7,10 +7,12 @@ ROOT = Path(__file__).resolve().parents[1]
 class SessionSupervisorWorkflowTests(unittest.TestCase):
     def test_long_running_supervisor_is_scheduled_only_in_market_windows(self):
         workflow = (ROOT / ".github/workflows/mofid-session-supervisor.yml").read_text(encoding="utf-8")
-        # Current read-only supervisor starts at 08:55 Tehran (05:25 UTC),
-        # Saturday through Wednesday, and internally gates all session work.
+        # Read-only supervisors warm up before the session, restart for
+        # extended hours, and have a dedicated Thursday commodity window.
         self.assertIn("# Explicit UTC cron times (Tehran is UTC+03:30)", workflow)
-        self.assertIn('cron: "25 5 * * 6,0,1,2,3"', workflow)
+        self.assertIn('cron: "50 4 * * 6,0,1,2,3"', workflow)
+        self.assertIn('cron: "45 9 * * 6,0,1,2,3"', workflow)
+        self.assertIn('cron: "10 8 * * 4"', workflow)
         self.assertNotIn('timezone: "Asia/Tehran"', workflow)
         self.assertIn("workflow_dispatch", workflow)
         self.assertIn("python -m mofid.session_supervisor", workflow)

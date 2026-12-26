@@ -166,7 +166,11 @@ def market_class_is_open(row: Mapping[str, object], now: datetime) -> str | None
     elif asset_class == "commodity":
         name = " ".join(str(row.get(key) or "") for key in ("lva", "lvc"))
         lowered = name.replace("ي", "ی").replace("ك", "ک").casefold()
-        if any(word in lowered for word in ("زعفران", "پسته", "گندم", "جو", "ذرت", "کشمش")):
+        if "زعفران" in lowered:
+            # Saffron has a separate session/notice and is not included in the
+            # generic non-saffron warehouse-receipt Thursday schedule.
+            return None
+        elif any(word in lowered for word in ("پسته", "گندم", "جو", "ذرت", "کشمش")):
             schedule, canonical_class = "agriculture", "agriculture"
         elif any(word in lowered for word in ("طلا", "سکه", "شمش", "نقره", "زر", "عیار", "مثقال", "گوهر", "کهربا", "زرفام", "gold", "silver")):
             schedule, canonical_class = "gold_silver", "gold_silver"

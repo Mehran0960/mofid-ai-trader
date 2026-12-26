@@ -29,8 +29,11 @@ class NativeSignalPolicy:
 DEFAULT_NATIVE_POLICIES: dict[str, NativeSignalPolicy] = {
     "equity": NativeSignalPolicy(min_universe=20),
     "fixed_income": NativeSignalPolicy(min_universe=12),
+    "extended_fund": NativeSignalPolicy(min_universe=8),
     "gold_silver": NativeSignalPolicy(min_universe=8),
     "agriculture": NativeSignalPolicy(min_universe=6),
+    "energy_instruments": NativeSignalPolicy(min_universe=6),
+    "energy_physical": NativeSignalPolicy(min_universe=6),
 }
 
 

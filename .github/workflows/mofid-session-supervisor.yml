@@ -6,6 +6,7 @@ on:
   schedule:
     - cron: "50 4 * * 6,0,1,2,3" # 08:20 Tehran: warm up before the cash-equity open
     - cron: "45 9 * * 6,0,1,2,3" # 13:15 Tehran: extended-hours session
+    - cron: "10 8 * * 4" # 11:40 Tehran: Thursday commodity session
   workflow_dispatch:
 permissions:
   contents: read
