@@ -147,10 +147,11 @@ def market_state(
     close_time = schedule.close
     preopen_start = schedule.preopen_start
 
-    if current.weekday() == THURSDAY and schedule.thursday_open_start is not None:
-        open_start = schedule.thursday_open_start
+    if current.weekday() == THURSDAY:
         close_time = schedule.thursday_close or schedule.close
-        preopen_start = schedule.thursday_preopen_start
+        if schedule.thursday_open_start is not None:
+            open_start = schedule.thursday_open_start
+            preopen_start = schedule.thursday_preopen_start
 
     if instrument_class == "equity" and current.date() >= EQUITY_EXTENDED_FROM:
         close_time = time(13, 0)
