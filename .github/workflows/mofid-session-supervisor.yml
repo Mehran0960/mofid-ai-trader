@@ -58,14 +58,15 @@ jobs:
                   print("MARKET_FEED_" + label + "_PREFLIGHT=FAILED")
                   print("MARKET_FEED_" + label + "_ERROR_CODE=" + (code or type(exc).__name__.upper()))
                   print("MARKET_FEED_DATABASE_WRITE=false")
-                  print("MARKET_FEED_QUOTE_ROWS_SENT=0")
+                  print("MARKET_FEED_REAL_QUOTES_SENT=0")
                   raise SystemExit(1)
 
               if result.get("status") != expected_status or result.get("database_write") is not False:
                   raise SystemExit("MARKET_FEED_" + label + "_PREFLIGHT_UNEXPECTED_RESULT")
               print("MARKET_FEED_" + label + "_PREFLIGHT=PASSED")
           print("MARKET_FEED_DATABASE_WRITE=false")
-          print("MARKET_FEED_QUOTE_ROWS_SENT=0")
+          print("MARKET_FEED_REAL_QUOTES_SENT=0")
+          print("MARKET_FEED_SYNTHETIC_QUOTES_SENT=100")
           PY
 
   read-only-market-supervisor:
@@ -136,6 +137,7 @@ jobs:
               verify_ingest_schema_without_write,
           )
 
+          synthetic_rows = 0
           for label, probe, expected_status in (
               ("OIDC", verify_ingest_oidc_without_write, "AUTHORIZED_NO_WRITE"),
               ("QUOTE_SCHEMA", verify_ingest_schema_without_write, "SCHEMA_REJECTED_NO_WRITE"),
@@ -143,9 +145,11 @@ jobs:
               result = probe()
               if result.get("status") != expected_status or result.get("database_write") is not False:
                   raise SystemExit("MARKET_FEED_" + label + "_NO_WRITE_PREFLIGHT_FAILED")
+              synthetic_rows += int(result.get("synthetic_rows") or 0)
               print("MARKET_FEED_" + label + "_PREFLIGHT=PASSED")
           print("MARKET_FEED_DATABASE_WRITE=false")
-          print("MARKET_FEED_QUOTE_ROWS_SENT=0")
+          print("MARKET_FEED_REAL_QUOTES_SENT=0")
+          print("MARKET_FEED_SYNTHETIC_QUOTES_SENT=" + str(synthetic_rows))
           PY
 
       - name: Install Chrome for the read-only browser supervisor

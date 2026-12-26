@@ -12,6 +12,7 @@ from mofid.broker_market_feed import (
     request_github_oidc_token,
     verify_ingest_oidc_without_write,
     verify_ingest_schema_without_write,
+    NO_WRITE_SCHEMA_PROBE_ROWS,
 )
 
 
@@ -176,9 +177,9 @@ class BrokerMarketFeedTests(unittest.TestCase):
             if request.get_method() == "GET":
                 return Response({"value": "x" * 200})
             body = json.loads(request.data.decode("utf-8"))
-            self.assertEqual(len(body["quotes"]), 1)
-            self.assertEqual(body["quotes"][0]["isin"], "DIAGNOSTIC-NO-WRITE")
-            self.assertEqual(body["quotes"][0]["last_price"], 0)
+            self.assertEqual(len(body["quotes"]), NO_WRITE_SCHEMA_PROBE_ROWS)
+            self.assertTrue(all(row["isin"].startswith("IRO1DIAGNOSTIC") for row in body["quotes"]))
+            self.assertTrue(all(row["last_price"] == 0 for row in body["quotes"]))
             self.assertTrue(request.get_header("Authorization").startswith("Bearer "))
             raise urllib.error.HTTPError(
                 request.full_url, 400, "Bad Request", {},
@@ -193,7 +194,7 @@ class BrokerMarketFeedTests(unittest.TestCase):
             captured_at_ms=1790000000000,
             trade_date=20261207,
         )
-        self.assertEqual(result, {"status": "SCHEMA_REJECTED_NO_WRITE", "database_write": False})
+        self.assertEqual(result, {"status": "SCHEMA_REJECTED_NO_WRITE", "database_write": False, "synthetic_rows": NO_WRITE_SCHEMA_PROBE_ROWS})
         self.assertEqual([request.get_method() for request in calls], ["GET", "POST"])
 
     def test_oidc_schema_probe_surfaces_edge_403_as_a_safe_code(self):
@@ -274,6 +275,39 @@ class BrokerMarketFeedTests(unittest.TestCase):
         message = str(raised.exception)
         self.assertIn("OIDC_WORKFLOW_REJECTED", message)
         self.assertNotIn("must-not-leak", message)
+        self.assertNotIn("actions-secret", message)
+
+
+    def test_ingest_403_exposes_only_safe_cloudflare_response_metadata(self):
+        def opener(request, timeout):
+            if request.get_method() == "GET":
+                return Response({"value": "x" * 200})
+            raise urllib.error.HTTPError(
+                request.full_url, 403, "Forbidden",
+                {
+                    "CF-Ray": "a702fbbae831e762-IAD",
+                    "Server": "cloudflare",
+                    "Content-Type": "text/html; charset=UTF-8",
+                },
+                io.BytesIO(b"<html>private challenge content</html>")
+            )
+        with self.assertRaises(BrokerMarketFeedError) as raised:
+            ingest_quote_batch(
+                [quote()],
+                captured_at_ms=1790000000000,
+                trade_date=20261207,
+                environ={
+                    "ACTIONS_ID_TOKEN_REQUEST_URL": "https://token.actions.test/",
+                    "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "actions-secret",
+                },
+                opener=opener,
+            )
+        message = str(raised.exception)
+        self.assertIn("BROKER_FEED_HTTP_403", message)
+        self.assertIn("CF_RAY_A702FBBAE831E762_IAD", message)
+        self.assertIn("SERVER_CLOUDFLARE", message)
+        self.assertIn("CONTENT_TYPE_TEXT_HTML", message)
+        self.assertNotIn("challenge content", message)
         self.assertNotIn("actions-secret", message)
 
     def test_fetch_broker_universe_returns_exact_session_instrument_ids(self):
