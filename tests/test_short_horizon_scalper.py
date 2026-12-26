@@ -6,13 +6,13 @@ class ShortHorizonScalperTests(unittest.TestCase):
         return [Quote(start+i*900, p, 0.2) for i,p in enumerate(prices)]
 
     def test_rejects_stale_quotes(self):
-        q=self.series([100,100,100,100,100])
+        q=self.series([100]*17)
         result=evaluate_scalper(q, now=q[-1].timestamp+2000, market_class="equity",
                                 cash_rial=10_000_000, quantity=0, average_cost=0)
         self.assertEqual(result.reason,"STALE_OR_FUTURE_QUOTE")
 
     def test_excludes_fixed_income(self):
-        q=self.series([100,100,100,100,100])
+        q=self.series([100]*17)
         result=evaluate_scalper(q, now=q[-1].timestamp, market_class="fixed_income",
                                 cash_rial=10_000_000, quantity=0, average_cost=0)
         self.assertEqual(result.reason,"ASSET_CLASS_NOT_ENABLED")
@@ -24,14 +24,14 @@ class ShortHorizonScalperTests(unittest.TestCase):
         self.assertEqual(result.reason,"INSUFFICIENT_INTRADAY_BASELINE")
 
     def test_partial_profit_is_cost_aware(self):
-        q=self.series([100,100,100,100,102])
+        q=self.series([100]*16+[102])
         result=evaluate_scalper(q, now=q[-1].timestamp, market_class="equity",
                                 cash_rial=0, quantity=90, average_cost=100)
         self.assertEqual(result.action,"SELL")
         self.assertEqual(result.quantity,30)
 
     def test_never_returns_live_authorization(self):
-        q=self.series([100,100,100,100,100])
+        q=self.series([100]*17)
         result=evaluate_scalper(q, now=q[-1].timestamp, market_class="equity",
                                 cash_rial=10_000_000, quantity=0, average_cost=0)
         self.assertNotIn(result.action, {"SUBMIT","LIVE_ORDER"})
