@@ -1,6 +1,7 @@
 import unittest
 
 from mofid.manual_offline_order import (
+    MAX_BUDGET_TOMAN,
     available_buying_power_rial,
     offline_access_flags,
     select_ayar_symbol,
@@ -72,9 +73,9 @@ class ManualOfflineOrderTests(unittest.TestCase):
         self.assertIs(feature, False)
         self.assertEqual(offline_access_flags({"unknown": []}), (None, None))
 
-    def test_allows_exact_four_unit_order_with_current_broker_limits(self):
-        notional, required = validate_manual_intent(
-            quantity=4,
+    def test_sizes_ayar_order_under_200k_toman_including_fee_buffer(self):
+        notional, required, quantity = validate_manual_intent(
+            budget_toman=200_000,
             price_rial=653_500,
             buying_power_rial=3_000_000,
             low_allowed_price=600_000,
@@ -83,34 +84,81 @@ class ManualOfflineOrderTests(unittest.TestCase):
             max_quantity=10_000,
             price_tick_size=100,
         )
-        self.assertEqual(notional, 2_614_000)
-        self.assertEqual(required, 2_640_140)
+        self.assertEqual(quantity, 3)
+        self.assertEqual(notional, 1_960_500)
+        self.assertEqual(required, 1_980_105)
+        self.assertLessEqual(required, 200_000 * 10)
 
-    def test_rejects_quantity_price_cash_and_tick_mismatches(self):
-        common = dict(
-            price_rial=653_500, buying_power_rial=3_000_000,
-            low_allowed_price=600_000, high_allowed_price=700_000,
-            min_quantity=1, max_quantity=10_000, price_tick_size=100,
+    def test_caps_quantity_at_broker_maximum_and_rejects_minimum_above_budget(self):
+        _, required, quantity = validate_manual_intent(
+            budget_toman=200_000,
+            price_rial=10_000,
+            buying_power_rial=3_000_000,
+            low_allowed_price=9_000,
+            high_allowed_price=11_000,
+            min_quantity=1,
+            max_quantity=5,
+            price_tick_size=100,
         )
-        with self.assertRaisesRegex(ValueError, "FOUR_UNIT"):
-            validate_manual_intent(quantity=5, **common)
+        self.assertEqual(quantity, 5)
+        self.assertEqual(required, 50_500)
+
+        with self.assertRaisesRegex(ValueError, "MINIMUM_ORDER"):
+            validate_manual_intent(
+                budget_toman=200_000,
+                price_rial=653_500,
+                buying_power_rial=3_000_000,
+                low_allowed_price=600_000,
+                high_allowed_price=700_000,
+                min_quantity=4,
+                max_quantity=10_000,
+                price_tick_size=100,
+            )
+
+    def test_rejects_budget_over_cap_price_quantity_cash_and_tick_mismatches(self):
+        common = dict(
+            price_rial=653_500,
+            buying_power_rial=3_000_000,
+            low_allowed_price=600_000,
+            high_allowed_price=700_000,
+            min_quantity=1,
+            max_quantity=10_000,
+            price_tick_size=100,
+        )
+        with self.assertRaisesRegex(ValueError, "BUDGET_OVER_CAP"):
+            validate_manual_intent(budget_toman=MAX_BUDGET_TOMAN + 1, **common)
         with self.assertRaisesRegex(ValueError, "CURRENT_BROKER_LIMITS"):
-            validate_manual_intent(quantity=4, **dict(common, price_rial=750_000))
+            validate_manual_intent(
+                budget_toman=200_000,
+                **dict(common, price_rial=750_000),
+            )
         with self.assertRaisesRegex(ValueError, "TICK_SIZE"):
-            validate_manual_intent(quantity=4, **dict(common, price_rial=653_550))
+            validate_manual_intent(
+                budget_toman=200_000,
+                **dict(common, price_rial=653_550),
+            )
         with self.assertRaisesRegex(ValueError, "INSUFFICIENT"):
-            validate_manual_intent(quantity=4, **dict(common, buying_power_rial=2_600_000))
+            validate_manual_intent(
+                budget_toman=200_000,
+                **dict(common, buying_power_rial=1_900_000),
+            )
 
     def test_offline_order_baseline_requires_unique_complete_ids(self):
         self.assertEqual(validate_offline_baseline([], "IRTKMOFD0001"), set())
-        rows = [{"draft_id":"draft-1","symbol_isin":"IRTKMOFD0001","side":"0"}]
-        self.assertEqual(validate_offline_baseline(rows, "IRTKMOFD0001"), {"draft-1"})
+        rows = [{"draft_id": "draft-1", "symbol_isin": "IRTKMOFD0001", "side": "0"}]
+        self.assertEqual(
+            validate_offline_baseline(rows, "IRTKMOFD0001"),
+            {"draft-1"},
+        )
         with self.assertRaisesRegex(RuntimeError, "INCOMPLETE"):
-            validate_offline_baseline([{"symbol_isin":"IRTKMOFD0001","side":"0"}], "IRTKMOFD0001")
+            validate_offline_baseline(
+                [{"symbol_isin": "IRTKMOFD0001", "side": "0"}],
+                "IRTKMOFD0001",
+            )
         with self.assertRaisesRegex(RuntimeError, "INCOMPLETE"):
             validate_offline_baseline([
-                {"draft_id":"draft-1","symbol_isin":"IRTKMOFD0001","side":"0"},
-                {"draft_id":"draft-1","symbol_isin":"IRTKMOFD0001","side":"0"},
+                {"draft_id": "draft-1", "symbol_isin": "IRTKMOFD0001", "side": "0"},
+                {"draft_id": "draft-1", "symbol_isin": "IRTKMOFD0001", "side": "0"},
             ], "IRTKMOFD0001")
 
 
