@@ -15,6 +15,8 @@ Allowed in principle:
 - A private Cloudflare relay/database for minimized account snapshots and sanitized execution audit records, authenticated with GitHub OIDC and strict repository/workflow/ref/event/audience/expiry/JTI checks.
 - Broker order submission through the tested visible EasyTrader UI adapter; do not use undocumented private HTTP order-write endpoints as a production API.
 
+Credential boundary: Never add Mofid username, password, OTP seeds, session cookies or API keys to Git, issues, pull requests, public artifacts or logs. Untrusted public workflows must not receive broker secrets. Public workflows must not perform broker order submission or cancellation.
+
 Not allowed:
 - Committing usernames, passwords, OTP seeds, cookies, bearer tokens, API keys, account identifiers, raw account snapshots or order payloads into Git, issues, pull requests, public artifacts or logs.
 - Making broker credentials available to `push`, `pull_request`, `pull_request_target`, fork, issue-comment, discussion, release, tag, or scheduled workflows.
