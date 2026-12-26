@@ -1,4 +1,4 @@
-name: Short-horizon scalper paper tests
+name: Short-horizon scalper and regression checks
 
 on:
   push:
@@ -6,8 +6,8 @@ on:
       - feat/short-horizon-paper-scalper
   pull_request:
     paths:
-      - "mofid/short_horizon_scalper.py"
-      - "tests/test_short_horizon_scalper.py"
+      - "mofid/**"
+      - "tests/**"
       - ".github/workflows/scalper-paper-check.yml"
 
 permissions:
@@ -18,9 +18,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  paper-only-tests:
+  regression-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -28,9 +28,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Compile scalper module and tests
-        run: python -m py_compile mofid/short_horizon_scalper.py tests/test_short_horizon_scalper.py
-      - name: Run session-aware opportunity ranking tests
-        run: python -m unittest discover -s tests -p "test_live_opportunities.py" -v
-      - name: Run isolated paper-only scalper tests
-        run: python -m unittest discover -s tests -p "test_short_horizon_scalper.py" -v
+      - name: Compile all Python modules and tests
+        run: python -m compileall -q mofid tests
+      - name: Run complete Python regression suite
+        run: python -m unittest discover -s tests -v
