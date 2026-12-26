@@ -1,0 +1,59 @@
+name: Mofid broker market-feed OIDC safe preflight
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/mofid-broker-market-feed-oidc-preflight.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: mofid-broker-market-feed-oidc-preflight
+  cancel-in-progress: false
+
+jobs:
+  no-write-oidc-preflight:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.actor == 'Mehran0960'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout trusted repository code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Verify OIDC access without inserting data
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python -m py_compile mofid/broker_market_feed.py
+          python - <<'PY'
+          import re
+          from mofid.broker_market_feed import verify_ingest_oidc_without_write
+
+          try:
+              result = verify_ingest_oidc_without_write()
+          except Exception as exc:
+              code = re.sub(r"[^A-Z0-9_]+", "_", str(exc).upper()).strip("_")[:100]
+              print("MARKET_FEED_OIDC_PREFLIGHT=FAILED")
+              print("MARKET_FEED_OIDC_ERROR_CODE=" + (code or type(exc).__name__.upper()))
+              print("MARKET_FEED_DATABASE_WRITE=false")
+              print("MARKET_FEED_QUOTE_ROWS_SENT=0")
+              raise SystemExit(1)
+
+          if result.get("status") != "AUTHORIZED_NO_WRITE" or result.get("database_write") is not False:
+              raise SystemExit("MARKET_FEED_OIDC_PREFLIGHT_UNEXPECTED_RESULT")
+          print("MARKET_FEED_OIDC_PREFLIGHT=AUTHORIZED")
+          print("MARKET_FEED_DATABASE_WRITE=false")
+          print("MARKET_FEED_QUOTE_ROWS_SENT=0")
+          PY
