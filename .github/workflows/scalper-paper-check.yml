@@ -66,16 +66,25 @@ jobs:
                   payload = json.loads(response.read(32_000).decode("utf-8"))
           except urllib.error.HTTPError as error:
               status = error.code
+              response_body = error.read(32_000)
+              response_headers = error.headers
               try:
-                  payload = json.loads(error.read(32_000).decode("utf-8"))
+                  payload = json.loads(response_body.decode("utf-8"))
               except Exception:
                   payload = {}
+          else:
+              response_body = b""
+              response_headers = response.headers
           print("MARKET_FEED_HEALTH=OK")
           print("ANONYMOUS_POST_STATUS=" + str(status))
+          print("POST_RESPONSE_SERVER=" + str(response_headers.get("Server", ""))[:80])
+          print("POST_RESPONSE_CF_RAY=" + str(response_headers.get("CF-Ray", ""))[:80])
+          print("POST_RESPONSE_CONTENT_TYPE=" + str(response_headers.get("Content-Type", ""))[:80])
           if status == 401 and payload.get("error") == "UNAUTHORIZED":
               print("POST_REACHED_WORKER=YES")
           elif status == 403:
               print("POST_REACHED_WORKER=NO_EDGE_OR_PLATFORM_BLOCK")
+              print("POST_RESPONSE_BODY_PREFIX=" + response_body[:180].decode("utf-8", "replace").replace("\\n", " ")[:180])
           else:
               raise SystemExit("Unexpected anonymous POST response: " + str(status))
           print("ACCOUNT_DATA_SENT=false")
