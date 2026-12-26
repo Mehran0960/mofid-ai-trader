@@ -30,6 +30,52 @@ jobs:
           python-version: "3.12"
       - name: Install Python test dependencies
         run: python -m pip install -r requirements.txt
+      - name: Verify public market-feed health and anonymous POST boundary
+        run: |
+          python - <<'PY'
+          import json
+          import urllib.error
+          import urllib.request
+
+          base = "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
+          health_request = urllib.request.Request(
+              base + "/health",
+              headers={"Accept": "application/json", "User-Agent": "mofid-safe-smoke/1.0"},
+          )
+          with urllib.request.urlopen(health_request, timeout=15) as response:
+              health = json.loads(response.read(32_000).decode("utf-8"))
+              assert response.status == 200
+          assert health.get("service") == "mofid-broker-market-feed", health
+          assert health.get("live_orders_enabled") is False, health
+
+          # No token, quote, or account data is sent. The Worker must reject this
+          # before parsing or writing any body.
+          probe = urllib.request.Request(
+              base + "/ingest",
+              data=b"{}",
+              headers={"Content-Type": "application/json", "Accept": "application/json"},
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(probe, timeout=15) as response:
+                  status = response.status
+                  payload = json.loads(response.read(32_000).decode("utf-8"))
+          except urllib.error.HTTPError as error:
+              status = error.code
+              try:
+                  payload = json.loads(error.read(32_000).decode("utf-8"))
+              except Exception:
+                  payload = {}
+          assert status == 401 and payload.get("error") == "UNAUTHORIZED", {
+              "anonymous_post_status": status,
+              "worker_error": payload.get("error"),
+              "worker_code": payload.get("code"),
+          }
+          print("MARKET_FEED_HEALTH=OK")
+          print("ANONYMOUS_INGEST_REJECTION=WORKER_401")
+          print("ACCOUNT_DATA_SENT=false")
+          print("DATABASE_WRITE=false")
+          PY
       - name: Compile all Python modules and tests
         run: python -m compileall -q mofid tests
       - name: Run complete Python regression suite
