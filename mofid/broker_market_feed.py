@@ -328,12 +328,15 @@ def verify_ingest_schema_without_write(
         },
         method="POST",
     )
+    response_headers = None
     try:
         with opener(request, timeout=15) as response:
             status = int(getattr(response, "status", 200))
+            response_headers = getattr(response, "headers", None)
             body = response.read(4096)
     except urllib.error.HTTPError as exc:
         status = int(exc.code)
+        response_headers = getattr(exc, "headers", None)
         try:
             body = exc.read(4096)
         except OSError:
@@ -362,7 +365,7 @@ def verify_ingest_schema_without_write(
     if status == 403:
         raise BrokerMarketFeedError(
             "BROKER_FEED_SCHEMA_PROBE_EDGE_BLOCKED_403_"
-            + _safe_response_metadata(getattr(request, "_response_headers", None))
+            + _safe_response_metadata(response_headers)
         )
     raise BrokerMarketFeedError("BROKER_FEED_SCHEMA_PROBE_UNEXPECTED_STATUS_" + str(status))
 
