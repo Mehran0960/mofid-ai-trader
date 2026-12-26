@@ -22,7 +22,7 @@ class ScalperConfig:
     interval_seconds: int = 15 * 60
     max_quote_age_seconds: int = 20 * 60
     cooldown_seconds: int = 45 * 60
-    min_samples: int = 5
+    min_samples: int = 17
     pullback_1h_pct: float = 0.60
     min_trend_4h_pct: float = 0.10
     max_trend_drawdown_4h_pct: float = -1.50
@@ -79,12 +79,12 @@ def evaluate_scalper(
             unique[-1] = q
         else:
             unique.append(q)
-    if len(unique) < config.min_samples or unique[-1].timestamp - unique[0].timestamp < 60 * 60:
+    if len(unique) < config.min_samples or unique[-1].timestamp - unique[0].timestamp < 4 * 60 * 60:
         return ScalperIntent("WAIT", "INSUFFICIENT_INTRADAY_BASELINE")
     one_hour_ref = min(unique, key=lambda q: abs((latest.timestamp-q.timestamp)-3600))
     four_hour_ref = min(unique, key=lambda q: abs((latest.timestamp-q.timestamp)-14400))
     if latest.timestamp - four_hour_ref.timestamp < 3 * 3600:
-        four_hour_ref = unique[0]
+        return ScalperIntent("WAIT", "INSUFFICIENT_4H_TREND_HISTORY")
     h1 = _pct(latest.price, one_hour_ref.price)
     h4 = _pct(latest.price, four_hour_ref.price)
     if h1 is None or h4 is None:
