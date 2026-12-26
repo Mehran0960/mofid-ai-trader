@@ -1,0 +1,70 @@
+name: Mofid AYAR one-shot offline test order
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_order_phrase:
+        description: "Type REGISTER_ONE_AYAR_OFFLINE_TEST_ORDER to authorize one real offline broker order. It may execute in a later session if not cancelled."
+        required: true
+        type: string
+      budget_toman:
+        description: "Maximum gross budget in toman, including a 1% cash buffer (hard cap 200000)"
+        required: true
+        default: "200000"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofid-ayar-offline-one-shot
+  cancel-in-progress: false
+
+jobs:
+  register-one-order:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'Mehran0960'
+    environment: mofid-live
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout trusted main branch
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Validate explicit order authorization and live credentials
+        env:
+          CONFIRMATION_PHRASE: \${{ inputs.confirm_order_phrase }}
+          BUDGET_TOMAN: \${{ inputs.budget_toman }}
+          MOFID_USERNAME: \${{ secrets.MOFID_USERNAME }}
+          MOFID_PASSWORD: \${{ secrets.MOFID_PASSWORD }}
+        run: |
+          test "$CONFIRMATION_PHRASE" = "REGISTER_ONE_AYAR_OFFLINE_TEST_ORDER" || { echo "::error::Exact one-order confirmation phrase is required"; exit 1; }
+          case "$BUDGET_TOMAN" in *[!0-9]*|"") echo "::error::Budget must be a positive whole number of toman"; exit 1 ;; esac
+          test "$BUDGET_TOMAN" -gt 0 && test "$BUDGET_TOMAN" -le 200000 || { echo "::error::Budget exceeds the hard 200000-toman cap"; exit 1; }
+          test -n "$MOFID_USERNAME" || { echo "::error::MOFID_USERNAME is missing from mofid-live"; exit 1; }
+          test -n "$MOFID_PASSWORD" || { echo "::error::MOFID_PASSWORD is missing from mofid-live"; exit 1; }
+          echo "ONE_SHOT_ORDER_AUTHORIZED=true"
+          echo "HARD_BUDGET_CAP_TOMAN=200000"
+          echo "ORDER_PRICE_SOURCE=MOFID_VISIBLE_PREFILLED_OFFLINE_FORM"
+          echo "FINAL_SUBMIT_CLICKS_MAX=1"
+          echo "AUTOMATIC_CANCEL=false"
+          echo "PRIVATE_VALUES_LOGGED=false"
+
+      - name: Install browser dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chrome
+
+      - name: Run AYAR offline registration safety tests
+        run: python -m unittest discover -s tests -p "test_ayar_offline_submit.py" -v
+
+      - name: Register one AYAR offline order and reconcile broker draft ID
+        env:
+          MOFID_USERNAME: \${{ secrets.MOFID_USERNAME }}
+          MOFID_PASSWORD: \${{ secrets.MOFID_PASSWORD }}
+          MOFID_ORDER_CONFIRMATION_PHRASE: \${{ inputs.confirm_order_phrase }}
+          MOFID_AYAR_OFFLINE_BUDGET_TOMAN: \${{ inputs.budget_toman }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m mofid.ayar_offline_submit
