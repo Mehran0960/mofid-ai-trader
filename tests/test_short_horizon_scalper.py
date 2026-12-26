@@ -24,11 +24,19 @@ class ShortHorizonScalperTests(unittest.TestCase):
         self.assertEqual(result.reason,"INSUFFICIENT_INTRADAY_BASELINE")
 
     def test_partial_profit_is_cost_aware(self):
-        q=self.series([100]*16+[102])
+        q=self.series([100]*16+[102.1])
         result=evaluate_scalper(q, now=q[-1].timestamp, market_class="equity",
                                 cash_rial=0, quantity=90, average_cost=100)
         self.assertEqual(result.action,"SELL")
         self.assertEqual(result.quantity,30)
+
+    def test_buy_requires_pullback_recovery_in_positive_four_hour_trend(self):
+        prices=[100,100.5,101,101.5,102,102.5,103,103.5,104,104.5,105,104.8,104.5,104.2,103.9,103.6,103.7]
+        q=self.series(prices)
+        result=evaluate_scalper(q, now=q[-1].timestamp, market_class="equity",
+                                cash_rial=10_000_000, quantity=0, average_cost=0)
+        self.assertEqual(result.action,"BUY")
+        self.assertEqual(result.reason,"TREND_PULLBACK_RECOVERY")
 
     def test_never_returns_live_authorization(self):
         q=self.series([100]*17)
