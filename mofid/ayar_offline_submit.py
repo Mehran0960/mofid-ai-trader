@@ -9,8 +9,6 @@ an uncertain submission and deliberately does not cancel the order.
 """
 from __future__ import annotations
 
-import json
-import math
 import os
 import re
 import sys
@@ -21,11 +19,8 @@ from playwright.sync_api import sync_playwright
 
 from .ayar_offline_draft import MAX_BUDGET_TOMAN, _read_ayar_order_constraints, size_ayar_draft
 from .manual_offline_order import (
-    API_BASE,
-    _broker_headers,
     _is_buy_side,
     _login_and_capture_token,
-    _positive_number,
     _read_money,
     _read_symbol_catalogue,
     available_buying_power_rial,
@@ -35,13 +30,11 @@ from .offline_order_probe import read_active_offline_order_rows
 from .order_execution import OrderSubmissionUncertain
 from .order_form_probe import PRICE_INPUT, QUANTITY_INPUT
 from .ui_offline_order_submission import (
-    OfflineOrderPreparationError,
     _parse_ui_positive_integer,
     fill_offline_quantity_without_price_change,
     open_offline_order_form_with_prefilled_price,
 )
 
-APP_HOST = "d.easytrader.ir"
 EXPECTED_CONFIRMATION = "REGISTER_ONE_AYAR_OFFLINE_TEST_ORDER"
 
 
