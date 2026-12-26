@@ -186,6 +186,7 @@ def ingest_quote_batch(
             "Authorization": "Bearer " + token,
             "Content-Type": "application/json",
             "Accept": "application/json",
+            "User-Agent": "mofid-market-feed-ingest/1.0",
         },
         method="POST",
     )
