@@ -7,6 +7,7 @@ final submit control and therefore never creates an order.
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
@@ -16,15 +17,20 @@ from typing import Any, Mapping
 from playwright.sync_api import sync_playwright
 
 from .manual_offline_order import (
+    API_BASE,
+    _broker_headers,
     _login_and_capture_token,
-    _read_ayar_quote,
+    _positive_number,
     _read_money,
     _read_symbol_catalogue,
     available_buying_power_rial,
 )
 from .offline_order_probe import read_active_offline_order_rows
-from .order_execution import OrderDecision, OrderDraft
-from .ui_offline_order_submission import _prepare_offline_order_form
+from .ui_offline_order_submission import (
+    OfflineOrderPreparationError,
+    fill_offline_quantity_without_price_change,
+    open_offline_order_form_with_prefilled_price,
+)
 
 MAX_BUDGET_TOMAN = 200_000
 APP_HOST = "d.easytrader.ir"
@@ -71,6 +77,46 @@ def size_ayar_draft(
     if buying_power_rial < required:
         raise ValueError("INSUFFICIENT_AVAILABLE_BUYING_POWER")
     return quantity, notional, required
+
+
+def _read_ayar_order_constraints(context, token: str, isin: str) -> dict[str, int | None]:
+    """Read broker order limits only; never use separate market price fields."""
+    response = context.request.post(
+        API_BASE + "/symbols/api/marketdata/v2",
+        data=json.dumps([isin]),
+        headers={**_broker_headers(token), "Content-Type": "application/json"},
+        timeout=15_000,
+    )
+    if int(response.status) != 200:
+        raise RuntimeError("BROKER_ORDER_LIMITS_HTTP_" + str(response.status))
+    payload = response.json()
+    rows = payload if isinstance(payload, list) else (
+        payload.get("marketData") if isinstance(payload, Mapping) else None
+    )
+    if not isinstance(rows, list):
+        raise RuntimeError("BROKER_ORDER_LIMITS_SCHEMA_INVALID")
+    matches = [
+        row for row in rows
+        if isinstance(row, Mapping)
+        and str(row.get("symbolIsin") or "").strip().upper() == isin.upper()
+    ]
+    if len(matches) != 1:
+        raise RuntimeError("AYAR_ORDER_LIMITS_NOT_UNIQUE")
+    row = matches[0]
+    low = _positive_number(row.get("lowAllowedPrice"))
+    high = _positive_number(row.get("highAllowedPrice"))
+    minimum = _positive_number(row.get("minValidBuyVolume"))
+    maximum = _positive_number(row.get("maxValidBuyVolume"))
+    if None in (low, high, minimum, maximum):
+        raise RuntimeError("BROKER_ORDER_LIMIT_FIELDS_UNAVAILABLE")
+    tick = _positive_number(row.get("priceTickSize"))
+    return {
+        "low_allowed_price": int(low),
+        "high_allowed_price": int(high),
+        "min_quantity": int(minimum),
+        "max_quantity": int(maximum),
+        "price_tick_size": int(tick) if tick else None,
+    }
 
 
 def _is_buy_side(value: object) -> bool:
@@ -126,20 +172,8 @@ def main() -> int:
                 token, _offline_access = _login_and_capture_token(page, username, password)
                 symbol = _read_symbol_catalogue(context, token)
                 isin = str(symbol["broker_symbol_isin"]).strip().upper()
-                quote = _read_ayar_quote(context, token, isin)
-                price_rial = int(quote["preferred_price_rial"])
+                constraints = _read_ayar_order_constraints(context, token, isin)
                 buying_power = available_buying_power_rial(_read_money(context, token))
-                tick = int(quote["price_tick_size"] or 0) or None
-                quantity, notional, _required = size_ayar_draft(
-                    budget_toman=budget_toman,
-                    price_rial=price_rial,
-                    buying_power_rial=buying_power,
-                    low_allowed_price=int(quote["low_allowed_price"]),
-                    high_allowed_price=int(quote["high_allowed_price"]),
-                    min_quantity=int(quote["min_valid_buy_volume"]),
-                    max_quantity=int(quote["max_valid_buy_volume"]),
-                    price_tick_size=tick,
-                )
 
                 active_rows = read_active_offline_order_rows(context.request, token)
                 if not isinstance(active_rows, list):
@@ -153,29 +187,38 @@ def main() -> int:
                     ):
                         return emit("ACTIVE_AYAR_BUY_ORDER_ALREADY_EXISTS", 8)
 
-                draft = OrderDraft(
+                submit_selector, price_rial = open_offline_order_form_with_prefilled_price(
+                    page,
                     side="BUY",
-                    isin=isin,
-                    symbol_name=str(symbol["broker_symbol_name"]),
-                    asset_class="gold_fund",
-                    price=price_rial,
-                    stop_price=None,
-                    commission_rate=None,
-                    low_allowed_price=int(quote["low_allowed_price"]),
-                    high_allowed_price=int(quote["high_allowed_price"]),
-                    min_quantity=int(quote["min_valid_buy_volume"]),
-                    max_quantity=int(quote["max_valid_buy_volume"]),
-                    requested_quantity=quantity,
-                    is_active=True,
+                    symbol_name=str(symbol["broker_symbol_name"]).strip(),
+                    timeout_ms=10_000,
                 )
-                decision = OrderDecision(
-                    allowed=True,
-                    reason="USER_CONFIRMED_NON_TRANSACTIONAL_DRAFT_REHEARSAL",
-                    quantity=quantity,
-                    notional_rial=notional,
+                quantity, _notional, _required = size_ayar_draft(
+                    budget_toman=budget_toman,
+                    price_rial=price_rial,
+                    buying_power_rial=buying_power,
+                    low_allowed_price=int(constraints["low_allowed_price"]),
+                    high_allowed_price=int(constraints["high_allowed_price"]),
+                    min_quantity=int(constraints["min_quantity"]),
+                    max_quantity=int(constraints["max_quantity"]),
+                    price_tick_size=(
+                        int(constraints["price_tick_size"])
+                        if constraints.get("price_tick_size") is not None else None
+                    ),
                 )
-                submit_selector = _prepare_offline_order_form(
-                    page, draft, decision, timeout_ms=10_000
+                submit_selector = fill_offline_quantity_without_price_change(
+                    page,
+                    price_rial=price_rial,
+                    quantity_value=quantity,
+                    low_allowed_price=int(constraints["low_allowed_price"]),
+                    high_allowed_price=int(constraints["high_allowed_price"]),
+                    min_quantity=int(constraints["min_quantity"]),
+                    max_quantity=int(constraints["max_quantity"]),
+                    price_tick_size=(
+                        int(constraints["price_tick_size"])
+                        if constraints.get("price_tick_size") is not None else None
+                    ),
+                    timeout_ms=10_000,
                 )
                 submit = page.locator(submit_selector)
                 if (

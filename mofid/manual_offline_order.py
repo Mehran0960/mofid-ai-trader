@@ -453,6 +453,13 @@ def submit_manual_offline_once(
 
 
 def main() -> int:
+    """Compatibility entrypoint used by the existing protected GitHub workflow.
+
+    The legacy workflow's confirmation checkbox and fixed input guards remain
+    mandatory, but order price/quantity are no longer used as order parameters.
+    The actual order price is read from Mofid's prefilled offline UI ticket and
+    quantity is budget-sized in ayar_offline_submit.
+    """
     if os.environ.get("MOFID_CONFIRM_ORDER", "").strip().lower() != "true":
         return emit("CONFIRM_ORDER_CHECKBOX_NOT_SELECTED", 2)
     if os.environ.get("GITHUB_ACTIONS", "").strip().lower() != "true":
@@ -464,138 +471,25 @@ def main() -> int:
     if os.environ.get("GITHUB_REF", "") != "refs/heads/main":
         return emit("UNTRUSTED_BRANCH_BLOCKED", 6)
 
-    username = os.environ.get("MOFID_USERNAME", "")
-    password = os.environ.get("MOFID_PASSWORD", "")
-    if not username or not password:
-        return emit("MOFID_ENVIRONMENT_SECRETS_MISSING", 5)
-
     try:
-        quantity = int(os.environ.get("MOFID_OFFLINE_ORDER_QUANTITY", "4"))
-        raw_price = os.environ.get("MOFID_OFFLINE_ORDER_PRICE_RIAL", "AUTO").strip()
-        price_override = None if raw_price.upper() == "AUTO" else int(raw_price)
-        if price_override is not None and price_override <= 0:
-            return emit("INVALID_ORDER_INPUTS", 6)
+        # The existing workflow exposes these legacy fields. Keep its explicit
+        # validation gate, but never use either value to size or price the order.
+        quantity = int(os.environ.get("MOFID_OFFLINE_ORDER_QUANTITY", "0"))
+        entered_price = int(os.environ.get("MOFID_OFFLINE_ORDER_PRICE_RIAL", "0"))
+        if quantity != EXPECTED_QUANTITY:
+            return emit("LEGACY_CONFIRMATION_QUANTITY_GATE_FAILED", 6)
+        if not 500_000 <= entered_price <= 800_000:
+            return emit("LEGACY_CONFIRMATION_PRICE_GATE_FAILED", 6)
     except (TypeError, ValueError):
-        return emit("INVALID_ORDER_INPUTS", 6)
+        return emit("LEGACY_CONFIRMATION_INPUTS_INVALID", 6)
 
-    try:
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(channel="chrome", headless=True)
-            try:
-                context = browser.new_context(
-                    locale="fa-IR",
-                    timezone_id="Asia/Tehran",
-                    viewport={"width": 1600, "height": 1000},
-                )
-                page = context.new_page()
-                page.set_default_timeout(15_000)
+    # Convert the already-validated legacy workflow confirmation into the
+    # dedicated one-shot path. The typed-in legacy price is explicitly ignored.
+    os.environ["MOFID_ORDER_CONFIRMATION_PHRASE"] = "REGISTER_ONE_AYAR_OFFLINE_TEST_ORDER"
+    os.environ["MOFID_AYAR_OFFLINE_BUDGET_TOMAN"] = str(200_000)
+    from .ayar_offline_submit import main as submit_prefilled_price_order
 
-                token, _offline_access = _login_and_capture_token(page, username, password)
-                symbol = _read_symbol_catalogue(context, token)
-                isin = str(symbol["broker_symbol_isin"])
-                quote = _read_ayar_quote(context, token, isin)
-                price_rial = price_override or quote["preferred_price_rial"]
-                money = _read_money(context, token)
-                buying_power = available_buying_power_rial(money)
-                tick = quote["price_tick_size"] or None
-                notional, _required = validate_manual_intent(
-                    quantity=quantity,
-                    price_rial=price_rial,
-                    buying_power_rial=buying_power,
-                    low_allowed_price=quote["low_allowed_price"],
-                    high_allowed_price=quote["high_allowed_price"],
-                    min_quantity=quote["min_valid_buy_volume"],
-                    max_quantity=quote["max_valid_buy_volume"],
-                    price_tick_size=tick,
-                )
-
-                # Empty active-offline list is a valid baseline. Non-empty rows
-                # must have complete unique broker IDs before duplicate checks.
-                before_rows = read_active_offline_order_rows(context.request, token)
-                before_ids = validate_offline_baseline(before_rows, isin)
-                if any(
-                    str(row.get("symbol_isin") or "").strip().upper() == isin
-                    and _is_buy_side(row.get("side"))
-                    for row in before_rows
-                ):
-                    raise RuntimeError("AN_ACTIVE_AYAR_BUY_ORDER_ALREADY_EXISTS")
-
-                draft = OrderDraft(
-                    side="BUY",
-                    isin=isin,
-                    symbol_name=str(symbol["broker_symbol_name"]),
-                    asset_class="gold_fund",
-                    price=price_rial,
-                    stop_price=None,
-                    commission_rate=None,
-                    low_allowed_price=quote["low_allowed_price"],
-                    high_allowed_price=quote["high_allowed_price"],
-                    min_quantity=quote["min_valid_buy_volume"],
-                    max_quantity=quote["max_valid_buy_volume"],
-                    requested_quantity=quantity,
-                    is_active=True,
-                )
-                decision = OrderDecision(
-                    allowed=True,
-                    reason="EXPLICIT_USER_DIRECTED_OFFLINE_ORDER",
-                    quantity=quantity,
-                    notional_rial=notional,
-                )
-
-                def pre_submit_validate() -> bool:
-                    latest_money = _read_money(context, token)
-                    latest_cash = available_buying_power_rial(latest_money)
-                    latest_quote = _read_ayar_quote(context, token, isin)
-                    latest_notional, _ = validate_manual_intent(
-                        quantity=quantity,
-                        price_rial=price_rial,
-                        buying_power_rial=latest_cash,
-                        low_allowed_price=latest_quote["low_allowed_price"],
-                        high_allowed_price=latest_quote["high_allowed_price"],
-                        min_quantity=latest_quote["min_valid_buy_volume"],
-                        max_quantity=latest_quote["max_valid_buy_volume"],
-                        price_tick_size=latest_quote["price_tick_size"] or None,
-                    )
-                    latest_rows = read_active_offline_order_rows(context.request, token)
-                    latest_ids = validate_offline_baseline(latest_rows, isin)
-                    if latest_ids != before_ids:
-                        return False
-                    if any(
-                        str(row.get("symbol_isin") or "").strip().upper() == isin
-                        and _is_buy_side(row.get("side"))
-                        for row in latest_rows
-                    ):
-                        return False
-                    return latest_notional == notional
-
-                draft_id = submit_manual_offline_once(
-                    page,
-                    draft,
-                    decision,
-                    before_rows=before_rows,
-                    baseline_verified=True,
-                    reconcile=lambda: read_active_offline_order_rows(context.request, token),
-                    pre_submit_validate=pre_submit_validate,
-                    manual_confirmation=True,
-                )
-                # Do not publish broker identifiers, balance, credentials or tokens.
-                return emit("BROKER_OFFLINE_ORDER_VERIFIED")
-            finally:
-                try:
-                    browser.close()
-                except Exception:
-                    pass
-    except OrderSubmissionUncertain:
-        return emit("SUBMISSION_OUTCOME_UNCERTAIN_DO_NOT_RERUN_CHECK_MOFID", 9)
-    except Exception as exc:
-        # Only fixed machine codes/class names are logged; never raw private details.
-        raw_code = str(exc)
-        safe = (
-            raw_code
-            if re.fullmatch(r"[A-Z0-9_]{1,100}", raw_code.upper())
-            else type(exc).__name__.upper()
-        )
-        return emit(safe or "MANUAL_OFFLINE_ORDER_FAILED", 10)
+    return submit_prefilled_price_order()
 
 
 if __name__ == "__main__":
