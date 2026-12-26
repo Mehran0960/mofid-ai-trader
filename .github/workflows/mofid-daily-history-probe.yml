@@ -18,7 +18,7 @@ concurrency:
 jobs:
   public-history-probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
       - name: Fetch cached or upstream daily OHLC history for known instruments
         run: |
@@ -49,7 +49,7 @@ jobs:
                   method="GET",
               )
               try:
-                  with urllib.request.urlopen(request, timeout=35) as response:
+                  with urllib.request.urlopen(request, timeout=65) as response:
                       payload = json.loads(response.read(5_000_000).decode("utf-8-sig"))
                       rows = payload.get("rows") if isinstance(payload, dict) else None
                       dates = []
