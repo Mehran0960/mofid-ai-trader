@@ -1,0 +1,34 @@
+name: Short-horizon scalper paper tests
+
+on:
+  push:
+    branches:
+      - feat/short-horizon-paper-scalper
+  pull_request:
+    paths:
+      - "mofid/short_horizon_scalper.py"
+      - "tests/test_short_horizon_scalper.py"
+      - ".github/workflows/scalper-paper-check.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scalper-paper-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  paper-only-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Compile scalper module and tests
+        run: python -m py_compile mofid/short_horizon_scalper.py tests/test_short_horizon_scalper.py
+      - name: Run isolated paper-only scalper tests
+        run: python -m unittest discover -s tests -p "test_short_horizon_scalper.py" -v
