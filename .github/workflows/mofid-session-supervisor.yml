@@ -8,6 +8,8 @@ on:
       - main
     paths:
       - ".github/workflows/mofid-session-supervisor.yml"
+      - "mofid/broker_market_feed.py"
+      - "tests/test_broker_market_feed.py"
   schedule:
     - cron: "50 4 * * 6,0,1,2,3" # 08:20 Tehran: warm up before the cash-equity open
     - cron: "45 9 * * 6,0,1,2,3" # 13:15 Tehran: extended-hours session
@@ -40,9 +42,11 @@ jobs:
       - name: Verify OIDC access without inserting data
         run: |
           python -m py_compile mofid/broker_market_feed.py
+          python -m unittest discover -s tests -p "test_broker_market_feed.py" -v
           python - <<'PY'
           import re
           from mofid.broker_market_feed import (
+              NO_WRITE_SCHEMA_PROBE_ROWS,
               verify_ingest_oidc_without_write,
               verify_ingest_schema_without_write,
           )
@@ -66,7 +70,9 @@ jobs:
               print("MARKET_FEED_" + label + "_PREFLIGHT=PASSED")
           print("MARKET_FEED_DATABASE_WRITE=false")
           print("MARKET_FEED_REAL_QUOTES_SENT=0")
-          print("MARKET_FEED_SYNTHETIC_QUOTES_SENT=100")
+          print("MARKET_FEED_SYNTHETIC_QUOTES_SENT=" + str(NO_WRITE_SCHEMA_PROBE_ROWS))
+          print("MARKET_FEED_ONE_INVALID_SENTINEL=true")
+          print("MARKET_FEED_D1_WRITES=false")
           PY
 
   read-only-market-supervisor:

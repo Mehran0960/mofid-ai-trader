@@ -19,7 +19,7 @@ INGEST_URL = "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev/ingest
 BROKER_FEED_BASE_URL = "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
 OIDC_AUDIENCE = "mofid-broker-market-feed"
 MAX_QUOTES_PER_BATCH = 500
-NO_WRITE_SCHEMA_PROBE_ROWS = 100
+NO_WRITE_SCHEMA_PROBE_ROWS = 31
 
 
 class BrokerMarketFeedError(RuntimeError):
@@ -276,11 +276,13 @@ def verify_ingest_schema_without_write(
     captured_at_ms: int | None = None,
     trade_date: int | None = None,
 ) -> dict:
-    """Probe a production-sized quote batch using only synthetic invalid rows.
+    """Probe a realistic quote batch while guaranteeing rejection before any D1 write.
 
-    Each row has complete public-market schema but last_price=0, forcing the
-    Worker to reject the whole batch during sanitization, before either replay
-    JTI or quote data can be written to D1.
+    Thirty rows have a complete, valid synthetic public-market schema and one
+    sentinel row has last_price=0. The Worker must reject the entire batch with
+    QUOTE_SCHEMA_INVALID before consuming the OIDC replay JTI or writing quotes.
+    This exercises the same payload shape and approximate row count as a live
+    Mofid batch without sending real quotes or changing the database.
     """
     from zoneinfo import ZoneInfo
     import time
@@ -296,6 +298,7 @@ def verify_ingest_schema_without_write(
 
     quotes = []
     for index in range(NO_WRITE_SCHEMA_PROBE_ROWS):
+        price = 10_000 + index * 10
         quotes.append({
             "isin": f"IRO1DIAGNOSTIC{index:04d}",
             "symbol": f"نمونه آزمایشی {index:03d}",
@@ -304,12 +307,14 @@ def verify_ingest_schema_without_write(
             "tsetmc_event_date": session_date,
             "tsetmc_event_time": 90000 + index,
             "market_watch_age_seconds": 30,
-            "last_price": 0,
-            "close_price": 1,
-            "traded_value_rial": 0,
-            "traded_shares": 0,
-            "best_buy_price": 0,
-            "best_sell_price": 0,
+            # Exactly one invalid sentinel makes the Worker reject the whole
+            # batch before the replay-JTI insert and before any quote write.
+            "last_price": 0 if index == 0 else price,
+            "close_price": price,
+            "traded_value_rial": 100_000_000 + index,
+            "traded_shares": 10_000 + index,
+            "best_buy_price": price - 10,
+            "best_sell_price": price + 10,
         })
     payload = {
         "schema_version": 1,

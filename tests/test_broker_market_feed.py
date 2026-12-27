@@ -179,11 +179,14 @@ class BrokerMarketFeedTests(unittest.TestCase):
             body = json.loads(request.data.decode("utf-8"))
             self.assertEqual(len(body["quotes"]), NO_WRITE_SCHEMA_PROBE_ROWS)
             self.assertTrue(all(row["isin"].startswith("IRO1DIAGNOSTIC") for row in body["quotes"]))
-            self.assertTrue(all(row["last_price"] == 0 for row in body["quotes"]))
+            self.assertEqual(sum(row["last_price"] == 0 for row in body["quotes"]), 1)
+            self.assertTrue(all(row["close_price"] > 0 for row in body["quotes"]))
+            self.assertTrue(all(row["traded_value_rial"] > 0 for row in body["quotes"]))
+            self.assertTrue(all(row["traded_shares"] > 0 for row in body["quotes"]))
             self.assertTrue(request.get_header("Authorization").startswith("Bearer "))
             raise urllib.error.HTTPError(
                 request.full_url, 400, "Bad Request", {},
-                io.BytesIO(b'{"error":"QUOTE_SCHEMA_INVALID","valid_quotes":0}')
+                io.BytesIO(b'{"error":"QUOTE_SCHEMA_INVALID","valid_quotes":30}')
             )
         result = verify_ingest_schema_without_write(
             environ={
