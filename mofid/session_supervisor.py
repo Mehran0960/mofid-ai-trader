@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
-from .order_form_probe import get_catalogue_probe_symbol, get_top_market_symbol, probe_order_forms
+from .order_form_probe import get_catalogue_probe_symbol_for_class, probe_order_forms
 from .ui_order_reconciliation import OrderBookInspectionError, inspect_visible_order_book
 from .broker_market_feed import (
     BrokerMarketFeedError,
@@ -578,7 +578,6 @@ def main() -> int:
     last_smart_money_status = "NOT_STARTED"
     api_token_warning_emitted = False
     order_form_probe_done = False
-    order_form_probe_attempts = 0
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel="chrome", headless=True)
@@ -1411,46 +1410,51 @@ MARKET_CLASSES_JSON=json.dumps({
                     # Prefer an active Mofid-catalogue symbol; use the public monitor
                     # only as a fallback. The probe never clicks the final submit control.
                     if not order_form_probe_done:
-                        order_form_probe_attempts += 1
-                        symbol = get_catalogue_probe_symbol(
-                            api_symbol_universe,
-                            order_form_probe_attempts - 1,
-                        )
-                        symbol_source = "MOFID_ACTIVE_SYMBOL_CATALOGUE" if symbol else "PUBLIC_MARKET_MONITOR"
-                        if not symbol:
-                            symbol = get_top_market_symbol(order_form_probe_attempts - 1)
-                        if symbol:
-                            probe = probe_order_forms(page, symbol)
-                            if probe.symbol_selected or order_form_probe_attempts >= 3:
-                                order_form_probe_done = True
-                                emit(
-                                    "ORDER_FORM_PROBE",
-                                    SYMBOL_SOURCE=symbol_source,
-                                    BUY_FORM_READY=str(probe.buy_form_ready).lower(),
-                                    SELL_FORM_READY=str(probe.sell_form_ready).lower(),
-                                    OFFLINE_MODE_DETECTED=str(probe.offline_mode_detected).lower(),
-                                    OFFLINE_RELATED_CONTROLS_JSON=json.dumps(
-                                        list(probe.offline_related_controls)[:30],
-                                        ensure_ascii=False,
-                                        separators=(",", ":"),
-                                    )[:6000],
-                                    VISIBLE_TICKET_CONTROLS_JSON=json.dumps(
-                                        list(probe.visible_ticket_controls)[:50],
-                                        ensure_ascii=False,
-                                        separators=(",", ":"),
-                                    )[:10000],
-                                    ATTEMPTS=order_form_probe_attempts,
-                                    FINAL_SUBMIT_CLICKED="false",
-                                    FIELD_VALUES_CAPTURED="false",
-                                )
-                        elif order_form_probe_attempts >= 3:
-                            order_form_probe_done = True
-                            emit(
-                                "ORDER_FORM_PROBE_UNAVAILABLE",
-                                STATUS="NO_ACTIVE_BROKER_SYMBOL_OR_PUBLIC_FALLBACK",
-                                ATTEMPTS=order_form_probe_attempts,
-                                FINAL_SUBMIT_CLICKED="false",
+                        # Verify online ticket availability independently for
+                        # each supported cash instrument class. These probes
+                        # only open/inspect tickets; final submit is never clicked.
+                        for market_class in (
+                            "fixed_income",
+                            "extended_fund",
+                            "gold_silver",
+                            "equity",
+                        ):
+                            symbol = get_catalogue_probe_symbol_for_class(
+                                api_symbol_universe,
+                                market_class,
                             )
+                            if not symbol:
+                                emit(
+                                    "ORDER_FORM_CLASS_PROBE",
+                                    MARKET_CLASS=market_class,
+                                    STATUS="NO_ACTIVE_CATALOGUE_SYMBOL",
+                                    BUY_FORM_READY="false",
+                                    SELL_FORM_READY="false",
+                                    ONLINE_MODE_CONFIRMED="false",
+                                    FINAL_SUBMIT_CLICKED="false",
+                                )
+                                continue
+                            probe = probe_order_forms(page, symbol)
+                            emit(
+                                "ORDER_FORM_CLASS_PROBE",
+                                MARKET_CLASS=market_class,
+                                SYMBOL=symbol,
+                                SYMBOL_SELECTED=str(probe.symbol_selected).lower(),
+                                BUY_FORM_READY=str(probe.buy_form_ready).lower(),
+                                SELL_FORM_READY=str(probe.sell_form_ready).lower(),
+                                ONLINE_BUY_MODE_CONFIRMED=str(
+                                    probe.online_buy_mode_confirmed
+                                ).lower(),
+                                ONLINE_SELL_MODE_CONFIRMED=str(
+                                    probe.online_sell_mode_confirmed
+                                ).lower(),
+                                OFFLINE_MODE_DETECTED=str(
+                                    probe.offline_mode_detected
+                                ).lower(),
+                                FINAL_SUBMIT_CLICKED="false",
+                                FIELD_VALUES_CAPTURED="false",
+                            )
+                        order_form_probe_done = True
                     emit(
                         "SESSION_POLL",
                         POLL=polls,
