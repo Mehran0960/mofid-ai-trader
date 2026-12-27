@@ -30,6 +30,7 @@ TEHRAN_TZ = timezone(timedelta(hours=3, minutes=30))
 # separate verification and are intentionally excluded here.
 SCHEDULE_BY_ASSET = {
     "equity": "equity",
+    "extended_fund": "extended_fund",
     "gold_fund": "gold_silver",
     "fixed_income": "fixed_income",
     "fixed_income_fund": "fixed_income",
