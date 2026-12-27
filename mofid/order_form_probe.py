@@ -37,6 +37,8 @@ class OrderFormProbeResult:
     offline_related_controls: tuple[dict[str, str], ...] = ()
     visible_ticket_controls: tuple[dict[str, str], ...] = ()
     offline_toggle_diagnostics: tuple[dict[str, str], ...] = ()
+    online_buy_mode_confirmed: bool = False
+    online_sell_mode_confirmed: bool = False
 
 
 OFFLINE_CONTROL_PATTERN = re.compile(
@@ -162,6 +164,53 @@ def get_catalogue_probe_symbol(
                 eligible.append(name)
     unique = list(dict.fromkeys(eligible))
     return unique[rank] if rank < len(unique) else None
+
+
+def get_catalogue_probe_symbol_for_class(
+    symbols: list[dict],
+    market_class: str,
+    rank: int = 0,
+) -> str | None:
+    """Choose one active broker-listed symbol from an exact, preclassified asset class."""
+    if rank < 0 or not isinstance(market_class, str) or not market_class.strip():
+        return None
+    eligible = []
+    seen = set()
+    for item in symbols:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if (
+            item.get("is_active") is True
+            and item.get("market_class") == market_class
+            and name
+            and name not in seen
+        ):
+            seen.add(name)
+            eligible.append(name)
+    return eligible[rank] if rank < len(eligible) else None
+
+
+def _active_order_mode_confirmed(
+    controls: list[dict[str, str]],
+    *,
+    side: str,
+    label: str,
+) -> bool:
+    """Require one unambiguous active order-mode tab for the requested side."""
+    if side not in {"BUY", "SELL"} or label not in {"عادی", "آفلاین", "هوشمند"}:
+        return False
+    tab_class = f"order-form-{side.lower()}-tab"
+    matches = [
+        item for item in controls
+        if item.get("button_text", "").strip() == label
+        and tab_class in item.get("class_name", "")
+    ]
+    return (
+        len(matches) == 1
+        and "active" in matches[0].get("class_name", "").split()
+        and matches[0].get("disabled") == "false"
+    )
 
 
 def get_top_market_symbol(rank: int = 0) -> str | None:
@@ -413,6 +462,12 @@ def probe_order_forms(page, symbol: str | None = None) -> OrderFormProbeResult:
             offline_related_controls=offline_controls,
             visible_ticket_controls=tuple(visible_controls[:80]),
             offline_toggle_diagnostics=tuple(offline_diagnostics[:4]),
+            online_buy_mode_confirmed=_active_order_mode_confirmed(
+                visible_controls, side="BUY", label="عادی"
+            ),
+            online_sell_mode_confirmed=_active_order_mode_confirmed(
+                visible_controls, side="SELL", label="عادی"
+            ),
         )
     except Exception:
         return OrderFormProbeResult(True, False, False, False)
