@@ -177,7 +177,9 @@ def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: dateti
     context["live_orders_enabled"]=False
     return {
         "schema_version":1,"observed_at_tehran":current.isoformat(timespec="seconds"),
-        "source":"BROKER_MARKET_FEED_PERSISTED_HISTORY","status":status,
+        "source":"BROKER_MARKET_FEED_PERSISTED_HISTORY",
+        "private_account_data_used":False,
+        "status":status,
         "lookback_hours":LOOKBACK_HOURS,"symbol_limit":SYMBOL_LIMIT,
         "samples_per_symbol_limit":SAMPLES_PER_SYMBOL,"rows_received":len(rows),
         "rows_accepted":sum(len(v) for v in grouped.values()),"rows_rejected":rejected,
