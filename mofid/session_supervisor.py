@@ -25,7 +25,11 @@ from playwright.sync_api import sync_playwright
 
 from .order_form_probe import get_catalogue_probe_symbol, get_top_market_symbol, probe_order_forms
 from .ui_order_reconciliation import OrderBookInspectionError, inspect_visible_order_book
-from .broker_market_feed import (\n    BrokerMarketFeedError,\n    ingest_quote_batch,\n    verify_quote_batch_without_write,\n)
+from .broker_market_feed import (
+    BrokerMarketFeedError,
+    ingest_quote_batch,
+    verify_quote_batch_without_write,
+)
 from .schema_diagnostics import summarise_field_names
 from .market_sessions import classify_instrument, in_runner_window, market_state, runner_window
 from .live_opportunities import LiveOpportunityEngine
