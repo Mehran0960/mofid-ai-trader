@@ -3,6 +3,8 @@ import unittest
 from mofid.order_form_probe import (
     find_offline_related_controls,
     get_catalogue_probe_symbol,
+    get_catalogue_probe_symbol_for_class,
+    _active_order_mode_confirmed,
     sanitise_visible_ticket_control,
 )
 
@@ -62,6 +64,47 @@ class OrderFormProbeMetadataTests(unittest.TestCase):
         self.assertIsNone(sanitise_visible_ticket_control(None, side="BUY"))
         self.assertIsNone(sanitise_visible_ticket_control({"tag": "input"}, side="UNKNOWN"))
 
+
+    def test_probe_symbol_can_select_an_exact_extended_market_class(self):
+        symbols = [
+            {"name": "صندوق سهامی", "market_class": "equity", "is_active": True},
+            {"name": "صندوق درآمد ثابت", "market_class": "fixed_income", "is_active": True},
+            {"name": "صندوق املاک", "market_class": "extended_fund", "is_active": True},
+            {"name": "صندوق غیرفعال", "market_class": "extended_fund", "is_active": False},
+        ]
+        self.assertEqual(
+            get_catalogue_probe_symbol_for_class(symbols, "extended_fund"),
+            "صندوق املاک",
+        )
+        self.assertEqual(
+            get_catalogue_probe_symbol_for_class(symbols, "fixed_income"),
+            "صندوق درآمد ثابت",
+        )
+        self.assertIsNone(get_catalogue_probe_symbol_for_class(symbols, "gold_silver"))
+        self.assertIsNone(get_catalogue_probe_symbol_for_class(symbols, "extended_fund", -1))
+
+    def test_online_mode_probe_requires_one_active_ordinary_tab_per_side(self):
+        controls = [
+            {
+                "button_text": "عادی",
+                "class_name": "order-form-buy-tab tab-button active",
+                "disabled": "false",
+            },
+            {
+                "button_text": "آفلاین",
+                "class_name": "order-form-buy-tab tab-button",
+                "disabled": "false",
+            },
+            {
+                "button_text": "عادی",
+                "class_name": "order-form-sell-tab tab-button active",
+                "disabled": "false",
+            },
+        ]
+        self.assertTrue(_active_order_mode_confirmed(controls, side="BUY", label="عادی"))
+        self.assertTrue(_active_order_mode_confirmed(controls, side="SELL", label="عادی"))
+        self.assertFalse(_active_order_mode_confirmed(controls, side="BUY", label="آفلاین"))
+        self.assertFalse(_active_order_mode_confirmed(controls + [controls[0]], side="BUY", label="عادی"))
 
     def test_probe_symbol_rejects_negative_rank(self):
         self.assertIsNone(get_catalogue_probe_symbol([], -1))
