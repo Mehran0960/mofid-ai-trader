@@ -138,7 +138,9 @@ def offline_access_flags(payload: object) -> tuple[bool | None, bool | None]:
             if isinstance(contracts, list) and all(
                 isinstance(item, (str, int)) for item in contracts
             ):
-                claim = "OfflineOrder_1.0" in {str(item).strip() for item in contracts}
+                claim = claim is True or (
+                    "OfflineOrder_1.0" in {str(item).strip() for item in contracts}
+                )
 
             name = next(
                 (
@@ -150,14 +152,14 @@ def offline_access_flags(payload: object) -> tuple[bool | None, bool | None]:
             )
             enabled = current.get("enabled")
             if is_offline_feature(name) and isinstance(enabled, bool):
-                feature = enabled
+                feature = feature is True or enabled
 
             for key, value in current.items():
                 if is_offline_feature(key):
                     if isinstance(value, bool):
-                        feature = value
+                        feature = feature is True or value
                     elif isinstance(value, Mapping) and isinstance(value.get("enabled"), bool):
-                        feature = value["enabled"]
+                        feature = feature is True or value["enabled"]
                 if isinstance(value, (Mapping, list)):
                     stack.append((value, depth + 1))
         elif isinstance(current, list):
