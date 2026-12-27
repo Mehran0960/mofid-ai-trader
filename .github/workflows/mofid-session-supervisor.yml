@@ -10,6 +10,8 @@ on:
       - ".github/workflows/mofid-session-supervisor.yml"
       - "mofid/broker_market_feed.py"
       - "mofid/session_supervisor.py"
+      - "mofid/market_sessions.py"
+      - "mofid/market_routing.py"
       - "mofid/order_form_probe.py"
       - "tests/test_broker_market_feed.py"
       - "tests/test_order_form_probe.py"
@@ -100,8 +102,9 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
         run: |
-          python -m py_compile mofid/session_supervisor.py
+          python -m py_compile mofid/session_supervisor.py mofid/market_sessions.py mofid/market_routing.py
           python -m unittest discover -s tests -p "test_market_sessions.py" -v
+          python -m unittest discover -s tests -p "test_market_routing.py" -v
           python - <<'PY' >> "$GITHUB_OUTPUT"
           from datetime import datetime
           from zoneinfo import ZoneInfo
