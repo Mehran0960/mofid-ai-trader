@@ -100,7 +100,14 @@ class MarketSessionTests(unittest.TestCase):
         self.assertEqual(classify_instrument("گواهی سپرده زعفران"), "instrument_specific")
         self.assertEqual(classify_instrument("گواهی سپرده گندم"), "agriculture")
         self.assertEqual(classify_instrument("صندوق سهامی"), "equity")
+        self.assertEqual(classify_instrument("ضفنقره11031", "نقره"), "option")
+        self.assertEqual(classify_instrument("طبان10001"), "option")
+        self.assertEqual(classify_instrument("قرارداد اختیار خرید فولاد"), "option")
         self.assertEqual(classify_instrument("نماد ناشناخته"), "instrument_specific")
+        self.assertEqual(
+            market_state("option", self.tehran(2026, 12, 27, 10, 0)),
+            "INSTRUMENT_SPECIFIC",
+        )
         self.assertEqual(
             market_state("instrument_specific", self.tehran(2026, 12, 27, 10, 0)),
             "INSTRUMENT_SPECIFIC",
