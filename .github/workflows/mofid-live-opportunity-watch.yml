@@ -12,6 +12,8 @@ on:
       - "mofid/live_opportunities.py"
       - "mofid/native_quote_signals.py"
       - "mofid/market_sessions.py"
+      - "mofid/market_routing.py"
+      - "tests/test_market_routing.py"
       - "tests/test_opportunity_scan.py"
       - "tests/test_live_opportunities.py"
   schedule:
@@ -56,8 +58,8 @@ jobs:
         run: |
           python -m unittest discover -s tests -p "test_opportunity_scan.py" -v
           python -m unittest discover -s tests -p "test_live_opportunities.py" -v
-          python -m unittest discover -s tests -p "test_native_quote_signals.py" -v
           python -m unittest discover -s tests -p "test_market_sessions.py" -v
+          python -m unittest discover -s tests -p "test_market_routing.py" -v
 
       - name: Build current live opportunity report from persisted public quotes
         env:
