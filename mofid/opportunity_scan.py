@@ -113,6 +113,10 @@ def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: dateti
             rejected+=1; continue
         isin=str(source.get("isin") or "").strip()
         symbol=str(source.get("symbol") or "").strip()
+        # Historic rows can carry a stale/misclassified asset_class. Exclude
+        # ض/ط-prefixed numeric option contracts from every cash-market signal.
+        if symbol.startswith(("ض","ط")) and any(char.isdigit() for char in symbol):
+            rejected+=1; continue
         if (timestamp<=0 or timestamp>now_epoch+60 or now_epoch-timestamp>LOOKBACK_HOURS*3600 or not isin or not symbol):
             rejected+=1; continue
         row=dict(source)
