@@ -259,6 +259,55 @@ class BrokerMarketFeedTests(unittest.TestCase):
                 trade_date=20261207,
             )
 
+    def test_real_quote_batch_probe_rejects_before_any_database_write(self):
+        calls = []
+        rows = [
+            quote(),
+            quote(
+                isin="IRO1TEST0002",
+                symbol="نمونه دوم",
+                tsetmc_ins_code="123457",
+                last_price=10600,
+                close_price=10100,
+            ),
+        ]
+
+        def opener(request, timeout):
+            calls.append(request)
+            if request.get_method() == "GET":
+                return Response({"value": "x" * 200})
+            body = json.loads(request.data.decode("utf-8"))
+            self.assertEqual(len(body["quotes"]), 2)
+            self.assertEqual(body["quotes"][0]["last_price"], 0)
+            self.assertGreater(body["quotes"][1]["last_price"], 0)
+            self.assertNotIn("ignored_private_field", request.data.decode("utf-8"))
+            self.assertTrue(request.get_header("Authorization").startswith("Bearer "))
+            raise urllib.error.HTTPError(
+                request.full_url, 400, "Bad Request", {},
+                io.BytesIO(b'{"error":"QUOTE_SCHEMA_INVALID","valid_quotes":1}')
+            )
+
+        result = verify_quote_batch_without_write(
+            rows,
+            captured_at_ms=1790000000000,
+            trade_date=20261207,
+            environ={
+                "ACTIONS_ID_TOKEN_REQUEST_URL": "https://token.actions.test/",
+                "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "actions-secret",
+            },
+            opener=opener,
+        )
+        self.assertEqual(
+            result,
+            {
+                "status": "REAL_QUOTE_SCHEMA_REJECTED_NO_WRITE",
+                "database_write": False,
+                "quote_rows": 2,
+                "schema_valid_quotes": 1,
+            },
+        )
+        self.assertEqual([request.get_method() for request in calls], ["GET", "POST"])
+
     def test_ingest_rejection_exposes_safe_server_error_code(self):
         def opener(request, timeout):
             if request.get_method() == "GET":

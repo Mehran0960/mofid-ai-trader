@@ -76,7 +76,7 @@ jobs:
           PY
 
   read-only-market-supervisor:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.actor == 'Mehran0960'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.actor == 'Mehran0960') || (github.event_name == 'push' && github.actor == 'Mehran0960'))
     environment: mofid-readonly
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -169,6 +169,7 @@ jobs:
           MOFID_PASSWORD: ${{ secrets.MOFID_PASSWORD }}
           PYTHONUNBUFFERED: "1"
           CAPITAL_FLOW_REPORT_PATH: reports/capital-flow-session.jsonl
+          MOFID_SESSION_MAX_POLLS: ${{ github.event_name == 'push' && '1' || '0' }}
         run: python -m mofid.session_supervisor
 
       - name: Upload market-wide flow diagnostics only

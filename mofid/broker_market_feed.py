@@ -376,6 +376,94 @@ def verify_ingest_schema_without_write(
 
 
 
+
+def verify_quote_batch_without_write(
+    quotes: Sequence[Mapping[str, object]],
+    *,
+    captured_at_ms: int,
+    trade_date: int,
+    ingest_url: str = INGEST_URL,
+    environ: Mapping[str, str] | None = None,
+    opener: Callable = urllib.request.urlopen,
+) -> dict:
+    """Validate a real, sanitized Mofid quote batch without writing any row.
+
+    The same public quote identities and values are sent, but the first row's
+    last_price is deliberately set to zero. The Worker must reject the entire
+    batch with QUOTE_SCHEMA_INVALID before its replay-JTI insert and before
+    writing broker_market_snapshots. This isolates payload/edge acceptance from
+    the later D1 write path without logging or persisting any quote values.
+    """
+    payload = build_quote_payload(
+        quotes,
+        captured_at_ms=captured_at_ms,
+        trade_date=trade_date,
+    )
+    if not payload["quotes"]:
+        raise ValueError("quote batch is empty")
+    payload["quotes"][0]["last_price"] = 0
+
+    token = request_github_oidc_token(environ=environ, opener=opener)
+    request = urllib.request.Request(
+        ingest_url,
+        data=json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+        headers={
+            "Authorization": "Bearer " + token,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "mofid-market-feed-ingest/1.0",
+        },
+        method="POST",
+    )
+    response_headers = None
+    try:
+        with opener(request, timeout=15) as response:
+            status = int(getattr(response, "status", 200))
+            response_headers = getattr(response, "headers", None)
+            body = response.read(4096)
+    except urllib.error.HTTPError as exc:
+        status = int(exc.code)
+        response_headers = getattr(exc, "headers", None)
+        try:
+            body = exc.read(4096)
+        except OSError:
+            body = b""
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise BrokerMarketFeedError("BROKER_FEED_REAL_QUOTE_PROBE_RESPONSE_UNCERTAIN") from None
+
+    try:
+        response_data = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        response_data = {}
+
+    if status == 400 and isinstance(response_data, dict) and response_data.get("error") == "QUOTE_SCHEMA_INVALID":
+        valid_quotes = response_data.get("valid_quotes")
+        try:
+            valid_quotes = int(valid_quotes)
+        except (TypeError, ValueError):
+            valid_quotes = -1
+        if valid_quotes == len(payload["quotes"]) - 1:
+            return {
+                "status": "REAL_QUOTE_SCHEMA_REJECTED_NO_WRITE",
+                "database_write": False,
+                "quote_rows": len(payload["quotes"]),
+                "schema_valid_quotes": valid_quotes,
+            }
+        raise BrokerMarketFeedError("BROKER_FEED_REAL_QUOTE_PROBE_SCHEMA_COUNT_MISMATCH")
+    if status == 401:
+        code = _safe_server_code(
+            response_data.get("code") or response_data.get("error")
+        ) if isinstance(response_data, dict) else ""
+        raise BrokerMarketFeedError(
+            "BROKER_FEED_REAL_QUOTE_PROBE_OIDC_REJECTED" + ("_" + code if code else "")
+        )
+    if status == 403:
+        raise BrokerMarketFeedError(
+            "BROKER_FEED_REAL_QUOTE_PROBE_EDGE_BLOCKED_403_"
+            + _safe_response_metadata(response_headers)
+        )
+    raise BrokerMarketFeedError("BROKER_FEED_REAL_QUOTE_PROBE_UNEXPECTED_STATUS_" + str(status))
+
 def ingest_quote_batch(
     quotes: Sequence[Mapping[str, object]],
     *,

@@ -25,7 +25,7 @@ from playwright.sync_api import sync_playwright
 
 from .order_form_probe import get_catalogue_probe_symbol, get_top_market_symbol, probe_order_forms
 from .ui_order_reconciliation import OrderBookInspectionError, inspect_visible_order_book
-from .broker_market_feed import BrokerMarketFeedError, ingest_quote_batch
+from .broker_market_feed import (\n    BrokerMarketFeedError,\n    ingest_quote_batch,\n    verify_quote_batch_without_write,\n)
 from .schema_diagnostics import summarise_field_names
 from .market_sessions import classify_instrument, in_runner_window, market_state, runner_window
 from .live_opportunities import LiveOpportunityEngine
@@ -550,6 +550,11 @@ def main() -> int:
         return 2
 
     polls = 0
+    try:
+        max_polls = max(0, int(os.environ.get("MOFID_SESSION_MAX_POLLS", "0") or "0"))
+    except (TypeError, ValueError):
+        emit("INVALID_SESSION_MAX_POLLS")
+        return 2
     last_monitor_status = "NOT_STARTED"
     market_auth_state: dict = {}
     api_symbol_universe: list[dict] = []
@@ -558,6 +563,7 @@ def main() -> int:
     broker_quote_universe_updated_at = 0.0
     broker_quote_universe_source = "NONE"
     broker_quote_schema_logged = False
+    broker_feed_diagnostic_completed = False
     opportunity_engine = LiveOpportunityEngine(max_quote_age_seconds=240)
     # This engine consumes Mofid quotes independently of TSETMC identity.
     native_quote_engine = LiveOpportunityEngine(max_quote_age_seconds=240)
@@ -1249,6 +1255,38 @@ MARKET_CLASSES_JSON=json.dumps({
                                 ).strip("_")[:80]
                                 ingest_status = "FAILED_" + (safe_code or type(exc).__name__.upper())
                                 stored_quotes = 0
+                                # On the first real 403, replay the same public quote
+                                # identities/values with one deliberately invalid price.
+                                # The Worker rejects this before its D1 write section.
+                                if (
+                                    not broker_feed_diagnostic_completed
+                                    and "BROKER_FEED_HTTP_403" in str(exc)
+                                    and fresh_observations
+                                ):
+                                    broker_feed_diagnostic_completed = True
+                                    try:
+                                        diagnostic = verify_quote_batch_without_write(
+                                            fresh_observations,
+                                            captured_at_ms=int(sampled_at * 1000),
+                                            trade_date=int(local_now.strftime("%Y%m%d")),
+                                        )
+                                        emit(
+                                            "BROKER_FEED_REAL_QUOTE_NO_WRITE_DIAGNOSTIC",
+                                            STATUS=diagnostic.get("status", "UNKNOWN"),
+                                            QUOTES=diagnostic.get("quote_rows", 0),
+                                            SCHEMA_VALID_QUOTES=diagnostic.get("schema_valid_quotes", 0),
+                                            DATABASE_WRITE="false",
+                                        )
+                                    except (BrokerMarketFeedError, ValueError) as diagnostic_exc:
+                                        diagnostic_code = re.sub(
+                                            r"[^A-Z0-9_]+", "_", str(diagnostic_exc).upper()
+                                        ).strip("_")[:100]
+                                        emit(
+                                            "BROKER_FEED_REAL_QUOTE_NO_WRITE_DIAGNOSTIC",
+                                            STATUS="FAILED",
+                                            ERROR_CODE=diagnostic_code or type(diagnostic_exc).__name__.upper(),
+                                            DATABASE_WRITE="false",
+                                        )
                         else:
                             ingest_status = "NO_FRESH_QUOTES"
                             stored_quotes = 0
@@ -1416,6 +1454,13 @@ MARKET_CLASSES_JSON=json.dumps({
                         MARKET_MONITOR_STATUS=last_monitor_status,
                         LIVE_ORDERS_ENABLED="false",
                     )
+                    if max_polls and polls >= max_polls:
+                        emit(
+                            "SESSION_DIAGNOSTIC_POLL_LIMIT_REACHED",
+                            POLL_LIMIT=max_polls,
+                            LIVE_ORDERS_ENABLED="false",
+                        )
+                        break
 
                     # The Cloudflare Cron owns data collection; this Runner
                     # only checks session health and never duplicates snapshots.
