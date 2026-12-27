@@ -8,7 +8,7 @@ TEHRAN=ZoneInfo("Asia/Tehran")
 NOW=datetime(2026,12,9,10,0,tzinfo=TEHRAN)
 
 
-def history_rows(*,symbols=20,samples=9,now=NOW,age_seconds=0):
+def history_rows(*,symbols=20,samples=9,now=NOW,age_seconds=0,market_class="equity"):
     rows=[]; base=now.timestamp()-4*3600
     for i in range(samples):
         timestamp=base+i*(4*3600/max(1,samples-1))
@@ -16,7 +16,7 @@ def history_rows(*,symbols=20,samples=9,now=NOW,age_seconds=0):
         price=100.0+i*0.8; value=1_000_000_000+i*1_000_000_000
         for j in range(symbols):
             rows.append({"captured_at_ms":int(timestamp*1000),"trade_date":20261209,
-                "isin":f"ISIN{j:03d}","symbol":f"SYMBOL{j:03d}","market_class":"equity",
+                "isin":f"ISIN{j:03d}","symbol":f"SYMBOL{j:03d}","market_class":market_class,
                 "last_price":price,"close_price":100.0,"traded_value_rial":value,
                 "traded_shares":100000,"best_bid":price*0.999,"best_ask":price*1.001,
                 "tsetmc_ins_code":f"{j+100000:06d}"})
@@ -49,6 +49,28 @@ class OpportunityScanTests(unittest.TestCase):
         closed=datetime(2026,12,9,20,0,tzinfo=TEHRAN)
         report=build_opportunity_report(history_rows(now=closed),now=closed)
         self.assertEqual(report["status"],"LOCAL_MARKETS_CLOSED"); self.assertEqual(report["top_opportunities"],[])
+
+    def test_extended_hour_funds_are_included_in_market_state_and_scan(self):
+        report=build_opportunity_report(
+            history_rows(symbols=8,market_class="extended_fund"),now=NOW
+        )
+        self.assertEqual(report["market_states"]["extended_fund"],"OPEN")
+        self.assertIn("extended_fund",report["class_diagnostics"])
+        self.assertEqual(report["class_diagnostics"]["extended_fund"]["universe_count"],8)
+
+    def test_option_contracts_are_rejected_even_when_history_mislabels_them(self):
+        rows=history_rows(symbols=8,market_class="extended_fund")
+        option_row=dict(rows[-1])
+        option_row.update({
+            "isin":"OPTION-ISIN",
+            "symbol":"ضفنقره11031",
+            "market_class":"extended_fund",
+        })
+        report=build_opportunity_report(rows+[option_row],now=NOW)
+        self.assertEqual(report["instruments_restored"],8)
+        self.assertEqual(report["rows_rejected"],1)
+        self.assertNotIn("ضفنقره11031",{item["symbol"] for item in report["watchlist"]})
+        self.assertNotIn("ضفنقره11031",{item["symbol"] for item in report["top_opportunities"]})
 
     def test_insufficient_breadth_does_not_pad_top_three(self):
         report=build_opportunity_report(history_rows(symbols=8),now=NOW)
