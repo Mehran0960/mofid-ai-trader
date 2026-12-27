@@ -9,6 +9,7 @@ on:
     paths:
       - ".github/workflows/mofid-session-supervisor.yml"
       - "mofid/broker_market_feed.py"
+      - "mofid/session_supervisor.py"
       - "tests/test_broker_market_feed.py"
   schedule:
     - cron: "50 4 * * 6,0,1,2,3" # 08:20 Tehran: warm up before the cash-equity open
