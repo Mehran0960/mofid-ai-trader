@@ -91,6 +91,30 @@ class MarketRoutingTests(unittest.TestCase):
         self.assertTrue(all(row["tsetmc_event_time"] is None for row in selected))
         self.assertNotIn("EQX", {row["isin"] for row in selected})
 
+    def test_native_quote_universe_excludes_active_option_contracts(self):
+        catalogue = [
+            {"name": "عیار", "isin": "GL1", "is_active": True, "market_class": "gold_silver"},
+            {"name": "ضفنقره11031", "isin": "OPT1", "is_active": True, "market_class": "option"},
+            {"name": "طبان10001", "isin": "OPT2", "is_active": True, "market_class": "option"},
+        ]
+        selected = select_broker_native_quote_universe(catalogue, limit=10)
+        self.assertEqual({row["isin"] for row in selected}, {"GL1"})
+        self.assertTrue(all(row["market_class"] != "option" for row in selected))
+
+    def test_tsetmc_crosswalk_excludes_active_option_contracts(self):
+        rows = [
+            {"symbol": "ضفولاد1401", "ins_code": "123456", "dEven": 20261207, "hEven": 95930, "traded_value": 900},
+        ]
+        catalogue = [
+            {"name": "ضفولاد1401", "isin": "OPT1", "isActive": True, "market_class": "option"},
+        ]
+        mapped = map_tsetmc_universe_to_broker(
+            rows, catalogue,
+            now=datetime(2026,12,7,10,0,0,tzinfo=ZoneInfo("Asia/Tehran")),
+            max_age_seconds=240,
+        )
+        self.assertEqual(mapped, [])
+
     def test_native_quote_universe_fills_empty_class_quotas(self):
         catalogue = [
             {"name": "فولاد", "isin": "EQ1", "is_active": True, "market_class": "equity"},
