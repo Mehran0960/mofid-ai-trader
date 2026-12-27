@@ -118,6 +118,31 @@ class OrderExecutionTests(unittest.TestCase):
             self.assertFalse(result.allowed)
             self.assertEqual(result.reason, "ASSET_CLASS_NOT_ENABLED_FOR_CASH_TRADING")
 
+    def test_extended_funds_can_be_ordered_through_18_and_not_after(self):
+        before_close = NOW.replace(hour=17, minute=59)
+        at_close = NOW.replace(hour=18, minute=0)
+        after_close = NOW.replace(hour=18, minute=1)
+
+        before = evaluate_order(
+            draft(asset_class="extended_fund"), portfolio(), now=before_close
+        )
+        at = evaluate_order(
+            draft(asset_class="extended_fund"), portfolio(), now=at_close
+        )
+        after = evaluate_order(
+            draft(asset_class="extended_fund"), portfolio(), now=after_close
+        )
+        equity_after_close = evaluate_order(
+            draft(asset_class="equity"), portfolio(), now=before_close
+        )
+
+        self.assertTrue(before.allowed)
+        self.assertTrue(at.allowed)
+        self.assertFalse(after.allowed)
+        self.assertEqual(after.reason, "MARKET_SESSION_CLOSED")
+        self.assertFalse(equity_after_close.allowed)
+        self.assertEqual(equity_after_close.reason, "MARKET_SESSION_CLOSED")
+
     def test_inactive_or_out_of_band_symbols_are_blocked(self):
         self.assertEqual(evaluate_order(draft(is_active=False), portfolio(), now=NOW).reason, "INACTIVE_SYMBOL")
         self.assertEqual(evaluate_order(draft(price=12_000), portfolio(), now=NOW).reason, "PRICE_OUTSIDE_DAILY_LIMIT")
