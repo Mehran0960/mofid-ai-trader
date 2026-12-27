@@ -89,6 +89,20 @@ class ManualOfflineOrderTests(unittest.TestCase):
             {"claim": None, "feature": False},
         )
 
+    def test_positive_account_contract_survives_unrelated_contract_list(self):
+        claim, _feature = offline_access_flags({
+            "unrelated": {"contracts": ["OTHER"]},
+            "userAccountInfo": {"contracts": ["OfflineOrder_1.0"]},
+        })
+        self.assertIs(claim, True)
+
+    def test_positive_feature_flag_survives_unrelated_disabled_feature(self):
+        _claim, feature = offline_access_flags({
+            "unrelated": {"name": "OfflineOrder", "enabled": False},
+            "features": [{"name": "OfflineOrder", "enabled": True}],
+        })
+        self.assertIs(feature, True)
+
     def test_missing_or_disabled_offline_access_is_not_authorised(self):
         claim, feature = offline_access_flags({
             "userAccountInfo": {"contracts": ["OTHER"]},
