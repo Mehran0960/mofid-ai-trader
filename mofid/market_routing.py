@@ -104,6 +104,9 @@ def select_broker_native_quote_universe(
         if not isin or not name or isin in seen_isins:
             continue
         market_class = str(source.get("market_class") or "instrument_specific").strip()[:40]
+        # Cash-market signal collection must never absorb derivatives/options.
+        if market_class == "option":
+            continue
         by_class[market_class].append({
             "isin": isin,
             "name": name,
@@ -255,6 +258,9 @@ def map_tsetmc_universe_to_broker(
         if len(matches) != 1 or len(active) != 1:
             continue
         item = active[0]
+        # A unique ISIN does not make an option eligible for cash-market routing.
+        if item.get("market_class") == "option":
+            continue
         isin = item["isin"]
         if isin in seen_isin or code in seen_codes:
             continue
