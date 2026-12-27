@@ -95,6 +95,26 @@ def select_ayar_symbol(payload: object) -> dict[str, Any]:
     return selected
 
 
+def merge_offline_access_state(
+    current: Mapping[str, bool | None],
+    observed: Mapping[str, bool | None],
+) -> dict[str, bool | None]:
+    """Merge entitlement observations without allowing a later negative or
+    unrelated response to erase positive evidence already observed.
+    """
+    merged: dict[str, bool | None] = {}
+    for key in ("claim", "feature"):
+        previous = current.get(key)
+        incoming = observed.get(key)
+        if previous is True or incoming is True:
+            merged[key] = True
+        elif previous is False or incoming is False:
+            merged[key] = False
+        else:
+            merged[key] = None
+    return merged
+
+
 def offline_access_flags(payload: object) -> tuple[bool | None, bool | None]:
     """Extract the exact offline-order entitlement and feature flag when present.
 
@@ -118,7 +138,9 @@ def offline_access_flags(payload: object) -> tuple[bool | None, bool | None]:
             if isinstance(contracts, list) and all(
                 isinstance(item, (str, int)) for item in contracts
             ):
-                claim = "OfflineOrder_1.0" in {str(item).strip() for item in contracts}
+                claim = claim is True or (
+                    "OfflineOrder_1.0" in {str(item).strip() for item in contracts}
+                )
 
             name = next(
                 (
@@ -130,14 +152,14 @@ def offline_access_flags(payload: object) -> tuple[bool | None, bool | None]:
             )
             enabled = current.get("enabled")
             if is_offline_feature(name) and isinstance(enabled, bool):
-                feature = enabled
+                feature = feature is True or enabled
 
             for key, value in current.items():
                 if is_offline_feature(key):
                     if isinstance(value, bool):
-                        feature = value
+                        feature = feature is True or value
                     elif isinstance(value, Mapping) and isinstance(value.get("enabled"), bool):
-                        feature = value["enabled"]
+                        feature = feature is True or value["enabled"]
                 if isinstance(value, (Mapping, list)):
                     stack.append((value, depth + 1))
         elif isinstance(current, list):
@@ -225,10 +247,12 @@ def _login_and_capture_token(
             if "json" not in str(response.headers.get("content-type", "")).lower():
                 return
             claim, feature = offline_access_flags(response.json())
-            if claim is not None:
-                access_state["claim"] = claim
-            if feature is not None:
-                access_state["feature"] = feature
+            access_state.update(
+                merge_offline_access_state(
+                    access_state,
+                    {"claim": claim, "feature": feature},
+                )
+            )
         except Exception:
             # Missing or unrecognised entitlement responses remain None and
             # block order submission; raw response data is never logged.
@@ -255,7 +279,10 @@ def _login_and_capture_token(
     page.locator(LOGIN_SUCCESS_SELECTOR).first.wait_for(state="visible", timeout=20_000)
     deadline = time.monotonic() + 15
     while (
-        ("value" not in token_holder or None in access_state.values())
+        (
+            "value" not in token_holder
+            or not all(value is True for value in access_state.values())
+        )
         and time.monotonic() < deadline
     ):
         page.wait_for_timeout(250)

@@ -3,6 +3,7 @@ import unittest
 from mofid.manual_offline_order import (
     available_buying_power_rial,
     offline_access_flags,
+    merge_offline_access_state,
     select_ayar_symbol,
     validate_manual_intent,
     validate_offline_baseline,
@@ -61,6 +62,45 @@ class ManualOfflineOrderTests(unittest.TestCase):
             "features": [{"name": "OfflineOrder", "enabled": True}],
         })
         self.assertIs(claim, True)
+        self.assertIs(feature, True)
+
+    def test_positive_entitlement_evidence_is_not_erased_by_later_responses(self):
+        self.assertEqual(
+            merge_offline_access_state(
+                {"claim": False, "feature": None},
+                {"claim": True, "feature": False},
+            ),
+            {"claim": True, "feature": False},
+        )
+        self.assertEqual(
+            merge_offline_access_state(
+                {"claim": True, "feature": True},
+                {"claim": False, "feature": False},
+            ),
+            {"claim": True, "feature": True},
+        )
+
+    def test_access_state_stays_unknown_until_evidence_is_observed(self):
+        self.assertEqual(
+            merge_offline_access_state(
+                {"claim": None, "feature": None},
+                {"claim": None, "feature": False},
+            ),
+            {"claim": None, "feature": False},
+        )
+
+    def test_positive_account_contract_survives_unrelated_contract_list(self):
+        claim, _feature = offline_access_flags({
+            "unrelated": {"contracts": ["OTHER"]},
+            "userAccountInfo": {"contracts": ["OfflineOrder_1.0"]},
+        })
+        self.assertIs(claim, True)
+
+    def test_positive_feature_flag_survives_unrelated_disabled_feature(self):
+        _claim, feature = offline_access_flags({
+            "unrelated": {"name": "OfflineOrder", "enabled": False},
+            "features": [{"name": "OfflineOrder", "enabled": True}],
+        })
         self.assertIs(feature, True)
 
     def test_missing_or_disabled_offline_access_is_not_authorised(self):
