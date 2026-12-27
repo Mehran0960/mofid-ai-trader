@@ -126,7 +126,7 @@ def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: dateti
     for timestamp in sorted(grouped):
         accepted+=engine.observe(grouped[timestamp],observed_at=timestamp)
     ranked=engine.rank(now=now_epoch,limit=SYMBOL_LIMIT)
-    classes=("equity","fixed_income","gold_silver","agriculture")
+    classes=("equity","fixed_income","extended_fund","gold_silver","agriculture")
     states={name:market_state(name,current) for name in classes}
     open_classes=[name for name,state in states.items() if state=="OPEN"]
     diagnostics={}
