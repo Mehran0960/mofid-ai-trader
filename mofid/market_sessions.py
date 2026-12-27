@@ -92,8 +92,16 @@ def in_runner_window(now: datetime | None = None) -> bool:
 
 def classify_instrument(name: str = "", metadata: str = "") -> str:
     """Classify only where public session rules are sufficiently specific."""
-    text = (str(name) + " " + str(metadata)).casefold()
-    if any(token in text for token in ("اختیار", "آپشن", "option", "future", "آتی")):
+    raw_name = str(name).strip()
+    text = (raw_name + " " + str(metadata)).casefold()
+    # Listed option contracts use the Persian ض (call) / ط (put) ticker
+    # prefixes and normally contain a numeric contract/underlying identifier.
+    # Keep them out of every regular cash-market asset class.
+    if raw_name.startswith(("ض", "ط")) and any(char.isdigit() for char in raw_name):
+        return "option"
+    if any(token in text for token in ("اختیار", "آپشن", "option")):
+        return "option"
+    if any(token in text for token in ("future", "آتی")):
         return "instrument_specific"
     if any(token in text for token in (
         "درآمد ثابت", "اخزا", "اراد", "مرابحه", "اوراق",
