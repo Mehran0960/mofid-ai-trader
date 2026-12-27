@@ -12,6 +12,7 @@ from mofid.broker_market_feed import (
     request_github_oidc_token,
     verify_ingest_oidc_without_write,
     verify_ingest_schema_without_write,
+    verify_quote_batch_without_write,
     NO_WRITE_SCHEMA_PROBE_ROWS,
 )
 
