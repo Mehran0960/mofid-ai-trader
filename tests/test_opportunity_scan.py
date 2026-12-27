@@ -27,6 +27,9 @@ class OpportunityScanTests(unittest.TestCase):
     def test_persistent_history_rebuilds_baseline_and_ranks_three(self):
         report=build_opportunity_report(history_rows(),now=NOW)
         self.assertEqual(report["status"],"QUALIFIED_WATCHLIST_READY")
+        self.assertIs(report["private_account_data_used"],False)
+        self.assertIs(report["execution_authorized"],False)
+        self.assertIs(report["live_orders_enabled"],False)
         self.assertGreaterEqual(report["samples_replayed"],20*6)
         self.assertEqual(len(report["top_opportunities"]),3)
         self.assertEqual(len(report["discovery_candidates"]),20)
