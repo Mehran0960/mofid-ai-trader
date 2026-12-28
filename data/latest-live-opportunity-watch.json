@@ -1,26 +1,55 @@
 {
   "schema_version": 1,
-  "observed_at_tehran": "2026-12-27T22:19:30+03:30",
+  "observed_at_tehran": "2026-12-28T17:32:15+03:30",
   "source": "BROKER_MARKET_FEED_PERSISTED_HISTORY",
   "private_account_data_used": false,
-  "status": "LOCAL_MARKETS_CLOSED",
+  "status": "INSUFFICIENT_HISTORY_OR_MARKET_BREADTH",
   "lookback_hours": 6,
   "symbol_limit": 300,
   "samples_per_symbol_limit": 40,
-  "rows_received": 1405,
-  "rows_accepted": 1213,
-  "rows_rejected": 192,
-  "instruments_restored": 62,
-  "samples_replayed": 1213,
-  "fresh_ranked_instruments": 0,
+  "rows_received": 150,
+  "rows_accepted": 150,
+  "rows_rejected": 0,
+  "instruments_restored": 64,
+  "samples_replayed": 150,
+  "fresh_ranked_instruments": 64,
   "market_states": {
     "equity": "CLOSED",
-    "fixed_income": "CLOSED",
-    "extended_fund": "CLOSED",
-    "gold_silver": "CLOSED",
-    "agriculture": "CLOSED"
+    "fixed_income": "OPEN",
+    "extended_fund": "OPEN",
+    "gold_silver": "OPEN",
+    "agriculture": "OPEN"
   },
-  "class_diagnostics": {},
+  "class_diagnostics": {
+    "fixed_income": {
+      "status": "BLOCKED_INSUFFICIENT_NATIVE_UNIVERSE",
+      "universe_count": 0,
+      "positive_count": 0,
+      "positive_breadth": 0.0,
+      "candidate_count": 0
+    },
+    "extended_fund": {
+      "status": "BLOCKED_INSUFFICIENT_NATIVE_UNIVERSE",
+      "universe_count": 0,
+      "positive_count": 0,
+      "positive_breadth": 0.0,
+      "candidate_count": 0
+    },
+    "gold_silver": {
+      "status": "BLOCKED_INSUFFICIENT_NATIVE_UNIVERSE",
+      "universe_count": 0,
+      "positive_count": 0,
+      "positive_breadth": 0.0,
+      "candidate_count": 0
+    },
+    "agriculture": {
+      "status": "BLOCKED_INSUFFICIENT_NATIVE_UNIVERSE",
+      "universe_count": 0,
+      "positive_count": 0,
+      "positive_breadth": 0.0,
+      "candidate_count": 0
+    }
+  },
   "watchlist": [],
   "discovery_candidates": [],
   "qualified_opportunities": [],
@@ -45,15 +74,15 @@
   "live_orders_enabled": false,
   "universe_selection": {
     "policy": "CLASS_STRATIFIED_ROTATING_TURNOVER",
-    "rotation_slot": 9991096,
+    "rotation_slot": 9991480,
     "selected_class_symbol_counts": {
-      "fixed_income": 36,
-      "agriculture": 8,
-      "equity": 9,
-      "gold_silver": 9,
-      "instrument_specific": 15
+      "fixed_income": 23,
+      "equity": 5,
+      "gold_silver": 5,
+      "agriculture": 6,
+      "instrument_specific": 25
     },
-    "selected_symbols": 77,
+    "selected_symbols": 64,
     "symbol_limit": 300
   }
 }
