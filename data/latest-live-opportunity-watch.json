@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "observed_at_tehran": "2026-12-30T00:26:17+03:30",
+  "observed_at_tehran": "2026-12-30T00:38:00+03:30",
   "source": "BROKER_MARKET_FEED_PERSISTED_HISTORY",
   "private_account_data_used": false,
   "status": "NO_HISTORY",
@@ -45,7 +45,7 @@
   "live_orders_enabled": false,
   "universe_selection": {
     "policy": "CLASS_STRATIFIED_ROTATING_TURNOVER",
-    "rotation_slot": 9992098,
+    "rotation_slot": 9992102,
     "selected_class_symbol_counts": {},
     "selected_symbols": 0,
     "symbol_limit": 300
