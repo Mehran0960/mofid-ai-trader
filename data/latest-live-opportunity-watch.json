@@ -1,55 +1,26 @@
 {
   "schema_version": 1,
-  "observed_at_tehran": "2026-12-29T16:56:26+03:30",
+  "observed_at_tehran": "2026-12-30T00:26:17+03:30",
   "source": "BROKER_MARKET_FEED_PERSISTED_HISTORY",
   "private_account_data_used": false,
-  "status": "INSUFFICIENT_HISTORY_OR_MARKET_BREADTH",
+  "status": "NO_HISTORY",
   "lookback_hours": 6,
   "symbol_limit": 300,
   "samples_per_symbol_limit": 40,
-  "rows_received": 170,
-  "rows_accepted": 170,
+  "rows_received": 0,
+  "rows_accepted": 0,
   "rows_rejected": 0,
-  "instruments_restored": 74,
-  "samples_replayed": 170,
-  "fresh_ranked_instruments": 74,
+  "instruments_restored": 0,
+  "samples_replayed": 0,
+  "fresh_ranked_instruments": 0,
   "market_states": {
     "equity": "CLOSED",
-    "fixed_income": "OPEN",
-    "extended_fund": "OPEN",
-    "gold_silver": "OPEN",
-    "agriculture": "OPEN"
+    "fixed_income": "CLOSED",
+    "extended_fund": "CLOSED",
+    "gold_silver": "CLOSED",
+    "agriculture": "CLOSED"
   },
-  "class_diagnostics": {
-    "fixed_income": {
-      "status": "BLOCKED_INSUFFICIENT_NATIVE_UNIVERSE",
-      "universe_count": 0,
-      "positive_count": 0,
-      "positive_breadth": 0.0,
-      "candidate_count": 0
-    },
-    "extended_fund": {
-      "status": "BLOCKED_INSUFFICIENT_NATIVE_UNIVERSE",
-      "universe_count": 0,
-      "positive_count": 0,
-      "positive_breadth": 0.0,
-      "candidate_count": 0
-    },
-    "gold_silver": {
-      "status": "BLOCKED_INSUFFICIENT_NATIVE_UNIVERSE",
-      "universe_count": 0,
-      "positive_count": 0,
-      "positive_breadth": 0.0,
-      "candidate_count": 0
-    },
-    "agriculture": {
-      "status": "BLOCKED_INSUFFICIENT_NATIVE_UNIVERSE",
-      "universe_count": 0,
-      "positive_count": 0,
-      "positive_breadth": 0.0,
-      "candidate_count": 0
-    }
-  },
+  "class_diagnostics": {},
   "watchlist": [],
   "discovery_candidates": [],
   "qualified_opportunities": [],
@@ -74,15 +45,9 @@
   "live_orders_enabled": false,
   "universe_selection": {
     "policy": "CLASS_STRATIFIED_ROTATING_TURNOVER",
-    "rotation_slot": 9991948,
-    "selected_class_symbol_counts": {
-      "fixed_income": 34,
-      "equity": 5,
-      "gold_silver": 5,
-      "agriculture": 5,
-      "instrument_specific": 25
-    },
-    "selected_symbols": 74,
+    "rotation_slot": 9992098,
+    "selected_class_symbol_counts": {},
+    "selected_symbols": 0,
     "symbol_limit": 300
   }
 }
