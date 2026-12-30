@@ -9,6 +9,7 @@ on:
       - "cloudflare/mofid-broker-market-feed/index.js"
       - "cloudflare/mofid-market-monitor/index.js"
       - "cloudflare/mofid-market-monitor/daily-history-proxy.mjs"
+      - "mofid/backfill_daily_history.py"
       - "mofid/broker_market_feed.py"
       - "mofid/daily_history.py"
       - "mofid/daily_signal_scan.py"
@@ -47,13 +48,15 @@ jobs:
 
       - name: Compile updated research pipeline
         run: |
-          python -m py_compile mofid/broker_market_feed.py mofid/daily_history.py mofid/daily_signal_scan.py mofid/historical_research.py
+          python -m py_compile mofid/backfill_daily_history.py mofid/broker_market_feed.py mofid/daily_history.py mofid/daily_signal_scan.py mofid/historical_research.py
 
       - name: Run full Python safety and research test suite
         run: python -m unittest discover -s tests -v
 
       - name: Test Cloudflare history normalisation and worker routes
         run: |
+          node --check cloudflare/mofid-market-monitor/index.js
+          node --check cloudflare/mofid-market-monitor/daily-history-proxy.mjs
           node tests/test_daily_history_proxy.mjs
           node tests/test_market_monitor_tsetmc_freshness.mjs
           node tests/test_broker_market_feed_worker.mjs
