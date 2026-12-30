@@ -5,7 +5,9 @@ on:
     branches:
       - main
     paths:
-      - ".github/workflows/enable-bourseview-probe-trigger"
+      - ".github/workflows/mofid-bourseview-readonly-probe.yml"
+      - "mofid/bourseview_readonly_probe.py"
+      - "tests/test_bourseview_readonly_probe.py"
   schedule:
     - cron: "40 10 * * 0-3,6" # 14:10 Tehran: verify public Mofid data and timestamp fields
   workflow_dispatch:
@@ -51,6 +53,11 @@ jobs:
               "sample_symbol_count": report.get("sample_symbol_count"),
               "latest_quote_row_count": report.get("latest_quote_row_count"),
               "detailed_quote_row_count": report.get("detailed_quote_row_count"),
+              "etf_count": report.get("etf_count"),
+              "etf_type_counts": report.get("etf_type_counts"),
+              "history_endpoint_status": report.get("history_endpoint_status"),
+              "history_count": report.get("history_count"),
+              "history_latest_date": report.get("history_latest_date"),
               "timestamp_fields": report.get("timestamp_fields"),
               "freshness_verified": report.get("freshness_verified"),
               "live_orders_enabled": report.get("live_orders_enabled"),
