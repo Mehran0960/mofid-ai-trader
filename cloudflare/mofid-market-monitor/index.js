@@ -658,6 +658,41 @@ export default {
     }
 
     if (request.method !== "GET") return response({error: "METHOD_NOT_ALLOWED"}, 405);
+
+    // Keep the cross-asset Worker private (workers.dev disabled). Only this
+    // validated, read-only context is exposed through the market monitor.
+    if (path === "/shared-trading-context") {
+      if (!env.SHARED_MACRO || typeof env.SHARED_MACRO.fetch !== "function") {
+        return response({error: "SHARED_CONTEXT_BINDING_UNAVAILABLE", live_orders_enabled: false}, 503);
+      }
+      try {
+        const upstream = await env.SHARED_MACRO.fetch(new Request(
+          "https://shared-internal/trading-context",
+          {method: "GET", headers: {accept: "application/json"}}
+        ));
+        if (!upstream.ok) {
+          return response({
+            error: "SHARED_CONTEXT_UPSTREAM_UNAVAILABLE",
+            upstream_status: upstream.status,
+            live_orders_enabled: false
+          }, 503);
+        }
+        const payload = await upstream.json();
+        if (
+          !payload ||
+          payload.schema_version !== 1 ||
+          payload.service !== "mofid-cross-asset-watch" ||
+          payload.live_orders_enabled !== false ||
+          payload.order_authorized !== false
+        ) {
+          return response({error: "SHARED_CONTEXT_SCHEMA_REJECTED", live_orders_enabled: false}, 502);
+        }
+        return response(payload, 200);
+      } catch {
+        return response({error: "SHARED_CONTEXT_PROXY_FAILED", live_orders_enabled: false}, 502);
+      }
+    }
+
     if (path === "/health") {
       const [run, snapshot, count] = await Promise.all([
         env.DB.prepare("SELECT started_at_ms,tehran_date,tehran_time,status,source_rows,selected_rows,max_event_time,max_event_date,freshness_seconds,note_code FROM monitor_runs ORDER BY started_at_ms DESC LIMIT 1").first(),
