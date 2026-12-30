@@ -13,6 +13,7 @@ from mofid.live_market_ingest import (
     market_event_age_diagnostic,
     market_event_age_seconds,
     valid_isin,
+    main,
 )
 
 
@@ -387,6 +388,43 @@ class LiveMarketIngestTests(unittest.TestCase):
         self.assertEqual(fetcher.call_count, 0)
         self.assertEqual(result["quotes"], [])
         self.assertEqual(result["selected_count"], 0)
+
+
+    @patch("mofid.live_market_ingest.build_live_quotes")
+    @patch("mofid.live_market_ingest.fetch_cached_identities", return_value={})
+    @patch("mofid.live_market_ingest.fetch_market_watch")
+    @patch("mofid.live_market_ingest.in_runner_window", return_value=True)
+    def test_main_fails_when_market_window_has_no_fresh_mapped_quotes(
+        self, in_window, fetch_market_watch, fetch_identities, build_quotes
+    ):
+        fetch_market_watch.return_value = {
+            "rows": [market_row()],
+            "source_host": "cdn.tsetmc.com",
+            "source_response_tehran_date": 20261209,
+            "source_date_age_seconds": 2,
+        }
+        build_quotes.return_value = {
+            "quotes": [],
+            "selected_count": 1,
+            "selection_diagnostics": {"eligible_open_market_rows": 1},
+            "identities_fetched": 1,
+            "unmapped_count": 1,
+            "invalid_quote_count": 0,
+        }
+
+        self.assertEqual(main(), 1)
+        fetch_market_watch.assert_called_once()
+        fetch_identities.assert_called_once()
+        build_quotes.assert_called_once()
+
+    @patch("mofid.live_market_ingest.fetch_market_watch")
+    @patch("mofid.live_market_ingest.in_runner_window", return_value=False)
+    def test_main_outside_market_window_exits_without_network_or_ingest(
+        self, in_window, fetch_market_watch
+    ):
+        self.assertEqual(main(), 0)
+        fetch_market_watch.assert_not_called()
+
 
 
 if __name__ == "__main__":
