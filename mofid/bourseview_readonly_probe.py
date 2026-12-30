@@ -12,6 +12,7 @@ import json
 import re
 import time
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -69,7 +70,7 @@ def extract_rows(payload: object) -> list[dict]:
     if not isinstance(payload, dict):
         return []
     preferred = (
-        "stockTickers", "symbolLatest", "stocksQuotes",
+        "stockTickers", "symbolLatest", "stocksQuotes", "marketEtf",
         "result", "data", "items", "rows",
     )
     for key in preferred:
@@ -101,6 +102,23 @@ def select_sample_isins(tickers: list[dict], limit: int = MAX_SAMPLE_SYMBOLS) ->
             continue
         if isin not in selected:
             selected.append(isin)
+        if len(selected) >= limit:
+            break
+    return selected
+
+
+def select_sample_etf_isins(etfs: list[dict], limit: int = 2) -> list[str]:
+    """Select a tiny bounded sample of public ETF ISINs without exposing identifiers."""
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 5:
+        raise ValueError("limit outside safe ETF probe bounds")
+    selected: list[str] = []
+    for row in etfs:
+        if not isinstance(row, dict):
+            continue
+        isin = str(row.get("isin") or row.get("i") or "").strip().upper()
+        if not ISIN_RE.fullmatch(isin) or isin in selected:
+            continue
+        selected.append(isin)
         if len(selected) >= limit:
             break
     return selected
@@ -171,6 +189,13 @@ def run_probe(*, now_ms: int | None = None) -> dict:
         "sample_symbol_count": 0,
         "latest_quote_row_count": 0,
         "detailed_quote_row_count": 0,
+        "etf_count": 0,
+        "etf_sample_count": 0,
+        "etf_type_counts": {},
+        "history_endpoint_status": "NOT_ATTEMPTED",
+        "history_count": 0,
+        "history_latest_date": None,
+        "history_time_encoding": None,
         "timestamp_fields": [],
         "freshness_verified": False,
         "freshness_reason": "SOURCE_TIMESTAMP_SEMANTICS_NOT_YET_VALIDATED",
@@ -248,6 +273,76 @@ def run_probe(*, now_ms: int | None = None) -> dict:
     except ProbeUnavailable as exc:
         report["endpoint_status"]["stocksQuotes"] = str(exc)
         report["errors"].append("DETAILED_QUOTE_UNAVAILABLE")
+
+
+    # ETF catalogue and daily candles are read-only research fallbacks. The
+    # diagnostic exposes counts/date only; prices and ISINs stay in memory.
+    try:
+        etf_payload, _ = _request_json("/marketEtf", epoch_ms=request_epoch)
+        etfs = extract_rows(etf_payload)
+        report["endpoint_status"]["marketEtf"] = "OK" if etfs else "EMPTY_OR_UNRECOGNIZED"
+        report["etf_count"] = len(etfs)
+        type_counts: dict[str, int] = {}
+        for row in etfs:
+            kind = str(row.get("type") or "unknown").strip().casefold()[:40]
+            type_counts[kind or "unknown"] = type_counts.get(kind or "unknown", 0) + 1
+        report["etf_type_counts"] = dict(sorted(type_counts.items())[:20])
+        sample_etfs = select_sample_etf_isins(etfs)
+        report["etf_sample_count"] = len(sample_etfs)
+        report["history_endpoint_status"] = "NO_VALID_SAMPLE_ETF"
+        if sample_etfs:
+            to_time = int(request_epoch // 1000)
+            from_time = max(0, to_time - 45 * 86400)
+            report["history_endpoint_status"] = "NO_VALID_CANDLES"
+            for etf_isin in sample_etfs:
+                try:
+                    history_payload, _ = _request_json(
+                        "/quotes/history",
+                        epoch_ms=request_epoch,
+                        params={
+                            "symbol": etf_isin,
+                            "resolution": "1D",
+                            "from_time": str(from_time),
+                            "to_time": str(to_time),
+                            "adjusted": "true",
+                        },
+                        timeout=15.0,
+                    )
+                except ProbeUnavailable as exc:
+                    report["history_endpoint_status"] = str(exc)
+                    continue
+                if not isinstance(history_payload, dict) or history_payload.get("s") != "ok":
+                    report["history_endpoint_status"] = "NO_DATA"
+                    continue
+                times = history_payload.get("t")
+                closes = history_payload.get("c")
+                if not isinstance(times, list) or not isinstance(closes, list):
+                    report["history_endpoint_status"] = "INVALID_CANDLE_SHAPE"
+                    continue
+                valid_times = []
+                for timestamp, close in zip(times, closes):
+                    try:
+                        timestamp_seconds = int(timestamp)
+                        close_value = float(close)
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if timestamp_seconds > 0 and close_value > 0:
+                        valid_times.append(timestamp_seconds)
+                if not valid_times:
+                    report["history_endpoint_status"] = "NO_VALID_CANDLES"
+                    continue
+                latest_time = max(valid_times)
+                report["history_endpoint_status"] = "OK"
+                report["history_count"] = len(valid_times)
+                report["history_latest_date"] = datetime.fromtimestamp(
+                    latest_time, ZoneInfo("Asia/Tehran")
+                ).strftime("%Y-%m-%d")
+                report["history_time_encoding"] = "UNIX_EPOCH_SECONDS"
+                break
+    except ProbeUnavailable as exc:
+        report["endpoint_status"]["marketEtf"] = str(exc)
+        report["history_endpoint_status"] = "NOT_ATTEMPTED"
+        report["errors"].append("ETF_LIST_UNAVAILABLE")
 
     # Presence alone is not freshness proof. Keep the primary pipeline closed
     # until the timestamp's calendar, timezone, and event semantics are validated.
