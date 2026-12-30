@@ -1,8 +1,6 @@
 name: Mofid daily opportunity scan (paper only)
 
 on:
-  schedule:
-    - cron: "30 14 * * 6,0,1,2,3"
   workflow_dispatch:
   workflow_run:
     workflows:
