@@ -530,16 +530,15 @@ def fetch_broker_universe(
     base_url: str = BROKER_FEED_BASE_URL,
     opener: Callable = urllib.request.urlopen,
 ) -> dict:
-    """Fetch same-session TSETMC-to-Mofid crosswalk rows for history discovery only.
+    """Fetch the latest persisted broker session for daily-history discovery only.
 
-    The returned quotes are not treated as fresh after-hours prices. This route
-    is strictly for discovering currently listed ISIN/TSETMC-code pairs and
-    selecting daily-history instruments from the same Tehran trading session.
+    TSETMC identifiers are preferred when present; valid broker ISINs are the
+    explicit fallback. The prices returned here are never treated as live
+    quotes, signal inputs or execution evidence.
     """
     if isinstance(trade_date, bool) or not re.fullmatch(r"[0-9]{8}", str(trade_date)):
         raise ValueError("trade_date must be YYYYMMDD")
-    url = base_url.rstrip("/") + "/universe?" + urllib.parse.urlencode({
-        "trade_date": int(trade_date),
+    url = base_url.rstrip("/") + "/session-universe?" + urllib.parse.urlencode({
         "limit": 1000,
     })
     request = urllib.request.Request(
@@ -558,37 +557,38 @@ def fetch_broker_universe(
     if not isinstance(payload, dict) or not isinstance(payload.get("rows"), list):
         raise BrokerMarketFeedError("BROKER_UNIVERSE_SCHEMA_INVALID")
 
+    try:
+        session_date = int(payload.get("trade_date") or 0)
+    except (TypeError, ValueError, OverflowError):
+        session_date = 0
+    if session_date < 20100101 or session_date > int(trade_date):
+        raise BrokerMarketFeedError("BROKER_UNIVERSE_TRADE_DATE_INVALID")
+
     rows = []
     seen = set()
     for source in payload["rows"]:
         if not isinstance(source, dict):
             continue
-        code = str(source.get("tsetmc_ins_code") or "").strip()
         symbol = str(source.get("symbol") or "").strip()
-        isin = str(source.get("isin") or "").strip()
+        isin = str(source.get("isin") or "").strip().upper()
+        code = str(source.get("tsetmc_ins_code") or "").strip()
+        identifier = code if re.fullmatch(r"[0-9]{5,24}", code) else isin
         try:
             value = float(source.get("traded_value_rial") or 0)
             volume = float(source.get("traded_shares") or 0)
             price = float(source.get("last_price") or 0)
-            day = int(source.get("trade_date") or trade_date)
+            day = int(source.get("trade_date") or session_date)
         except (TypeError, ValueError, OverflowError):
             continue
         if (
-            not re.fullmatch(r"[0-9]{5,24}", code)
-            or not symbol or not isin or isin in seen
-            or day != int(trade_date) or price <= 0 or value < 0 or volume < 0
+            not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{10}", isin)
+            or not re.fullmatch(r"(?:[0-9]{5,24}|[A-Z]{2}[A-Z0-9]{10})", identifier)
+            or not symbol or identifier in seen
+            or day != session_date or price <= 0 or value < 0 or volume < 0
         ):
             continue
-        try:
-            event_date = int(source.get("tsetmc_event_date"))
-            event_time = int(source.get("tsetmc_event_time"))
-            event_age = float(source.get("market_watch_age_seconds"))
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if event_date != int(trade_date) or not 1 <= event_time <= 235959 or not -60 <= event_age <= 240:
-            continue
         rows.append({
-            "ins_code": code,
+            "ins_code": identifier,
             "symbol": symbol,
             "traded_value": value,
             "traded_volume": volume,
@@ -596,14 +596,15 @@ def fetch_broker_universe(
             "trade_date": day,
             "broker_isin": isin,
             "market_class": str(source.get("market_class") or "instrument_specific")[:40],
-            "tsetmc_event_date": event_date,
-            "tsetmc_event_time": event_time,
-            "market_watch_age_seconds": event_age,
+            "tsetmc_event_date": source.get("tsetmc_event_date"),
+            "tsetmc_event_time": source.get("tsetmc_event_time"),
+            "market_watch_age_seconds": source.get("market_watch_age_seconds"),
         })
-        seen.add(isin)
+        seen.add(identifier)
     return {
         "rows": rows,
         "row_count": len(rows),
-        "source": "MOFID_BROKER_SESSION_QUOTES_TSETMC_EXACT_CROSSWALK",
+        "trade_date": session_date,
+        "source": "MOFID_BROKER_SESSION_QUOTES",
         "purpose": "HISTORICAL_UNIVERSE_DISCOVERY_ONLY",
     }
