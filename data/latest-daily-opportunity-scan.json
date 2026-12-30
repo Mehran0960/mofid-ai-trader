@@ -1,22 +1,280 @@
 {
-  "generated_at_tehran": "2026-12-30T08:19:09+03:30",
-  "generated_date_tehran": "2026-12-30",
-  "market_date": 20261216,
-  "market_date_source": "CONFIRMED",
-  "requested_market_date": 20261216,
-  "status": "INSUFFICIENT_CURRENT_DAILY_HISTORY",
-  "detail_code": "NO_SHARED_SESSION_WITH_MINIMUM_SYMBOL_COVERAGE",
-  "diagnostics": {
-    "requested_market_date": 20261216,
-    "symbols_selected": 50,
-    "symbols_queried_for_history": 50,
-    "symbols_with_any_history": 0,
-    "symbols_with_120_plus_bars": 0,
-    "symbols_with_short_history": 0,
-    "symbols_with_empty_history": 50,
-    "history_fetch_failures": 0
+  "generated_at_tehran": "2026-12-30T08:21:07+03:30",
+  "market_date": 20261229,
+  "requested_market_date": 20261229,
+  "market_date_source": "REQUESTED_MARKET_DATE_CONFIRMED",
+  "universe_source": "MOFID_BROKER_SESSION_QUOTES_ISIN_OR_TSETMC",
+  "universe_selection": {
+    "policy": "CLASS_BALANCED_ROTATING_TURNOVER",
+    "rotation_slot": 20817,
+    "class_limits": {
+      "equity": 20,
+      "fixed_income": 10,
+      "gold_silver": 10,
+      "agriculture": 5,
+      "instrument_specific": 5
+    },
+    "selected_class_counts": {
+      "agriculture": 5,
+      "equity": 5,
+      "fixed_income": 18,
+      "gold_silver": 5,
+      "instrument_specific": 17
+    }
   },
-  "candidates": [],
+  "selected_symbols": 50,
+  "symbols_queried_for_history": 50,
+  "symbols_with_any_history": 50,
+  "symbols_with_history": 29,
+  "symbols_with_short_history": 21,
+  "symbols_with_empty_history": 0,
+  "history_failures": 0,
+  "strategy_diagnostics": {
+    "trend_confluence": {
+      "evaluated_symbols": 29,
+      "candidates": 0,
+      "blocked_by_regime": false,
+      "rejections": {
+        "EMA_TREND": 5,
+        "EMA_MOMENTUM": 4,
+        "ABOVE_VWAP": 2,
+        "RSI_RANGE": 24,
+        "RELATIVE_VOLUME": 20
+      }
+    },
+    "breakout_20": {
+      "evaluated_symbols": 29,
+      "candidates": 0,
+      "blocked_by_regime": false,
+      "rejections": {
+        "PRIOR_20_BAR_BREAKOUT": 14,
+        "EMA_TREND": 3,
+        "EMA50_RISING": 5,
+        "RSI_RANGE": 19,
+        "RELATIVE_VOLUME": 17
+      }
+    },
+    "trend_pullback": {
+      "evaluated_symbols": 29,
+      "candidates": 0,
+      "blocked_by_regime": false,
+      "rejections": {
+        "LONG_TREND": 3,
+        "EMA50_RISING": 5,
+        "PULLBACK_RECOVERY": 23,
+        "RSI_RANGE": 22,
+        "RELATIVE_VOLUME": 11
+      }
+    },
+    "momentum_20": {
+      "evaluated_symbols": 29,
+      "candidates": 3,
+      "blocked_by_regime": false,
+      "rejections": {
+        "LONG_TREND": 3,
+        "POSITIVE_ROC20": 5,
+        "RSI_RANGE": 17,
+        "RELATIVE_VOLUME": 13
+      }
+    },
+    "mean_reversion": {
+      "evaluated_symbols": 29,
+      "candidates": 3,
+      "blocked_by_regime": false,
+      "rejections": {
+        "OVERSOLD_RECOVERY": 25,
+        "RELATIVE_VOLUME": 11
+      }
+    }
+  },
+  "paper_strategy": "breakout_20",
+  "paper_eligible_candidate_count": 0,
+  "paper_eligible_candidates": [],
+  "top_opportunities": [],
+  "market_regime": "NEUTRAL",
+  "market_regime_reason": "SINGLE_SOURCE_BULL_REDUCED_RISK",
+  "live_context_regime": "UNKNOWN",
+  "daily_history_regime": "BULL",
+  "daily_advance_ratio": 1.0,
+  "virtual_capital_rial": 100000000,
+  "status": "RESEARCH_CANDIDATES_ONLY",
+  "paper_state_source": "RESTORED_FROM_ACTIONS_CACHE",
+  "shared_macro_context": {
+    "status": "UNAVAILABLE",
+    "reason": "shared_context_http_404",
+    "captured_at": null,
+    "age_ms": null,
+    "global_regime": "UNCONFIRMED",
+    "analysis_status": "UNAVAILABLE",
+    "analysis_available": false,
+    "source_health": {
+      "fresh_primary": 0,
+      "fresh_aggregated": 0,
+      "successful": 0
+    },
+    "recent_headlines": [],
+    "upcoming_events": [],
+    "events": [],
+    "historical_event_study": null,
+    "local_market_references": {
+      "provider": "Arzbin",
+      "status": "UNAVAILABLE",
+      "indicative_only": true,
+      "affects_trade_direction": false,
+      "fiat": [],
+      "gold": [],
+      "crypto": []
+    },
+    "crypto_derivatives": {
+      "provider": "Gate.io API v4 public USDT perpetual futures",
+      "status": "UNAVAILABLE",
+      "captured_at_ms": null,
+      "age_ms": null,
+      "markets": [],
+      "research_only": true,
+      "affects_trade_direction": false,
+      "order_authorized": false,
+      "live_trading_enabled": false
+    },
+    "research_only": true,
+    "affects_trade_direction": false,
+    "order_authorized": false,
+    "live_trading_enabled": false
+  },
+  "paper_portfolio": {
+    "starting_cash_rial": 100000000.0,
+    "cash_rial": 100000000.0,
+    "equity_rial": 100000000.0,
+    "net_pnl_rial": 0.0,
+    "return_pct": 0.0,
+    "peak_equity_rial": 100000000.0,
+    "drawdown_pct": 0.0,
+    "open_positions": 0,
+    "pending_entries": 0,
+    "closed_trade_count": 0,
+    "daily_halted": false,
+    "halted": false,
+    "positions": [],
+    "pending": [],
+    "recent_trades": []
+  },
+  "paper_events": [],
   "live_orders_enabled": false,
-  "private_account_data_used": false
+  "private_account_data_used": false,
+  "candidates": [
+    {
+      "symbol": "جهش|IRT1JHSH0001",
+      "strategy": "momentum_20",
+      "signal_score": 78,
+      "last_close": 94320.0,
+      "entry_min": 92011.51761488916,
+      "entry_max": 96628.48238511084,
+      "stop_reference": 84162.67750551231,
+      "target_reference": 117404.82385110838,
+      "target_net_pct": 22.55363124684664,
+      "risk_multiplier": 0.5,
+      "market_regime": "NEUTRAL",
+      "history_bars": 420,
+      "trade_date": 20261229,
+      "signal_reason": "MOMENTUM_20",
+      "entry_policy": "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND",
+      "rank": 1,
+      "paper_eligible": false
+    },
+    {
+      "symbol": "حبندر|IRO7BNDP0001",
+      "strategy": "momentum_20",
+      "signal_score": 77,
+      "last_close": 18880.0,
+      "entry_min": 18573.347715572538,
+      "entry_max": 19186.652284427462,
+      "stop_reference": 17530.72994851917,
+      "target_reference": 21946.522844274612,
+      "target_net_pct": 14.447883635962523,
+      "risk_multiplier": 0.5,
+      "market_regime": "NEUTRAL",
+      "history_bars": 374,
+      "trade_date": 20261229,
+      "signal_reason": "MOMENTUM_20",
+      "entry_policy": "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND",
+      "rank": 2,
+      "paper_eligible": false
+    },
+    {
+      "symbol": "حکشتی|IRO1KSHJ0001",
+      "strategy": "momentum_20",
+      "signal_score": 76,
+      "last_close": 14130.0,
+      "entry_min": 13890.869481151234,
+      "entry_max": 14369.130518848766,
+      "stop_reference": 13077.825717065429,
+      "target_reference": 16521.30518848766,
+      "target_net_pct": 15.11879276519168,
+      "risk_multiplier": 0.5,
+      "market_regime": "NEUTRAL",
+      "history_bars": 384,
+      "trade_date": 20261229,
+      "signal_reason": "MOMENTUM_20",
+      "entry_policy": "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND",
+      "rank": 3,
+      "paper_eligible": false
+    },
+    {
+      "symbol": "طلا|IRTKLOTF0001",
+      "strategy": "mean_reversion",
+      "signal_score": 63,
+      "last_close": 176000.0,
+      "entry_min": 174066.566126185,
+      "entry_max": 177933.433873815,
+      "stop_reference": 170199.69837855498,
+      "target_reference": 185667.16936907504,
+      "target_net_pct": 3.8643441687886693,
+      "risk_multiplier": 0.5,
+      "market_regime": "NEUTRAL",
+      "history_bars": 460,
+      "trade_date": 20261229,
+      "signal_reason": "MEAN_REVERSION",
+      "entry_policy": "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND",
+      "rank": 4,
+      "paper_eligible": false
+    },
+    {
+      "symbol": "آتش|IRTKATSH0001",
+      "strategy": "mean_reversion",
+      "signal_score": 62,
+      "last_close": 43912.0,
+      "entry_min": 43376.36896365472,
+      "entry_max": 44447.63103634528,
+      "stop_reference": 42305.10689096416,
+      "target_reference": 46590.1551817264,
+      "target_net_pct": 4.461191194715086,
+      "risk_multiplier": 0.5,
+      "market_regime": "NEUTRAL",
+      "history_bars": 459,
+      "trade_date": 20261229,
+      "signal_reason": "MEAN_REVERSION",
+      "entry_policy": "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND",
+      "rank": 5,
+      "paper_eligible": false
+    },
+    {
+      "symbol": "عیار|IRTKMOFD0001",
+      "strategy": "mean_reversion",
+      "signal_score": 61,
+      "last_close": 678850.0,
+      "entry_min": 671976.0755145722,
+      "entry_max": 685723.9244854278,
+      "stop_reference": 658228.2265437165,
+      "target_reference": 713219.6224271391,
+      "target_net_pct": 3.4411870065613748,
+      "risk_multiplier": 0.5,
+      "market_regime": "NEUTRAL",
+      "history_bars": 461,
+      "trade_date": 20261229,
+      "signal_reason": "MEAN_REVERSION",
+      "entry_policy": "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND",
+      "rank": 6,
+      "paper_eligible": false
+    }
+  ]
 }
