@@ -378,7 +378,7 @@ class BrokerMarketFeedTests(unittest.TestCase):
                         "last_price":1200,"market_class":"equity"
                     },
                     {
-                        "isin":"IRO1OTHER0002","symbol":"صندوق بدون کد",
+                        "isin":"IRO1TEST0002","symbol":"صندوق بدون کد",
                         "tsetmc_ins_code":None,"trade_date":20261229,
                         "traded_value_rial":900,"traded_shares":40,
                         "last_price":1100,"market_class":"fixed_income"
@@ -389,8 +389,8 @@ class BrokerMarketFeedTests(unittest.TestCase):
         self.assertEqual(result["trade_date"], 20261229)
         self.assertEqual(result["row_count"], 2)
         self.assertEqual(result["rows"][0]["ins_code"], "123456")
-        self.assertEqual(result["rows"][1]["ins_code"], "IRO1OTHER0002")
-        self.assertEqual(result["rows"][1]["broker_isin"], "IRO1OTHER0002")
+        self.assertEqual(result["rows"][1]["ins_code"], "IRO1TEST0002")
+        self.assertEqual(result["rows"][1]["broker_isin"], "IRO1TEST0002")
         self.assertEqual(result["purpose"], "HISTORICAL_UNIVERSE_DISCOVERY_ONLY")
 
     def test_zero_turnover_or_volume_is_allowed_as_history_not_signal(self):
