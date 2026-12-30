@@ -610,25 +610,49 @@ async function cleanup(env) {
 
 export default {
   async scheduled(controller, env, ctx) {
-    const startedAt = Date.now();
-    const tehran = new Intl.DateTimeFormat("en-GB", {timeZone:"Asia/Tehran",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(startedAt));
-    const clock = Object.fromEntries(tehran.map(part => [part.type, part.value]));
-    const hour = Number(clock.hour);
-    const minute = Number(clock.minute);
+    const startedAt = Number(controller?.scheduledTime) || Date.now();
+    const clock = tehranClock(new Date(startedAt));
+    const hour = Number(clock.time.slice(0, 2));
+    const minute = Number(clock.time.slice(3, 5));
+
+    // Reuse this existing five-minute trigger to drive the private cross-asset
+    // worker. It performs full context collection every 15 minutes and only
+    // lightweight headline refreshes on the intervening five-minute ticks.
+    if (env.SHARED_MACRO && typeof env.SHARED_MACRO.fetch === "function") {
+      ctx.waitUntil((async () => {
+        try {
+          const upstream = await env.SHARED_MACRO.fetch(new Request(
+            "https://shared-internal/internal-schedule",
+            {
+              method: "POST",
+              headers: {"x-scheduled-time": String(startedAt)}
+            }
+          ));
+          if (!upstream.ok) {
+            console.warn("SHARED_MACRO_DISPATCH_UNAVAILABLE", upstream.status);
+          }
+        } catch (error) {
+          console.warn("SHARED_MACRO_DISPATCH_FAILED",
+            String(error?.name || "NETWORK_ERROR").replace(/[^A-Z0-9_]/gi, "").slice(0, 24));
+        }
+      })());
+    }
+
     // One small read-only Mofid session attempt per Tehran trading day.
-    // The target Worker enforces a unique daily idempotency key and does not launch a browser without its own Cloudflare Secrets.
-    if (env.READONLY_BROKER && hour === 12 && minute >= 5 && minute < 21) {
+    // The target Worker enforces a unique daily idempotency key.
+    if (env.READONLY_BROKER && clock.dayAllowed && hour === 12 && minute >= 5 && minute < 21) {
       ctx.waitUntil((async () => {
         try {
           await env.READONLY_BROKER.fetch(new Request("https://internal/scheduled-readonly", {method:"POST"}));
         } catch { /* fail closed; market-data collection must continue */ }
       })());
     }
-    if (controller.cron === "0 10 * * sat") {
-      ctx.waitUntil(cleanup(env));
-      return;
+
+    // The five-minute cron now runs all day for global context, but Iran-market
+    // polling remains restricted to its own Tehran session and trading days.
+    if (clock.dayAllowed && clock.sessionAllowed) {
+      ctx.waitUntil(collectMarketWatch(env, startedAt));
     }
-    ctx.waitUntil(collectMarketWatch(env, startedAt));
   },
 
   async fetch(request, env) {
