@@ -121,7 +121,7 @@ function mockEnv(){const calls=[];return {calls,DB:{prepare(sql){return {bind(..
  assert.equal(body.live_orders_enabled,false);
  assert.equal(calls.length,2);
  assert.match(calls[0].sql,/MAX\(trade_date\)/);
- assert.match(calls[1].sql,/PARTITION/);
+ assert.match(calls[1].sql,/GROUP BY isin/);
 }
 
 console.log("BROKER_MARKET_FEED_WORKER_TESTS_OK");
