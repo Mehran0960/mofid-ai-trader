@@ -1,5 +1,5 @@
 {
-  "generated_at_tehran": "2026-12-30T08:21:07+03:30",
+  "generated_at_tehran": "2026-12-30T08:22:29+03:30",
   "market_date": 20261229,
   "requested_market_date": 20261229,
   "market_date_source": "REQUESTED_MARKET_DATE_CONFIRMED",
@@ -158,7 +158,12 @@
     "pending": [],
     "recent_trades": []
   },
-  "paper_events": [],
+  "paper_events": [
+    {
+      "event": "SAME_SESSION_SIGNAL_REFRESH",
+      "market_date": 20261229
+    }
+  ],
   "live_orders_enabled": false,
   "private_account_data_used": false,
   "candidates": [
