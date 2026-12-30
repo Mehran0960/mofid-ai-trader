@@ -575,7 +575,10 @@ def main() -> int:
             "invalid_rows": built["invalid_quote_count"],
             "live_orders_enabled": False,
         }))
-        return 0
+        # During an allowed market window, no fresh mapped quotes is a real
+        # collection failure, not a successful no-op. Outside-window runs
+        # already exit above without contacting any source.
+        return 1
 
     payload = {
         "schema_version": 1,
