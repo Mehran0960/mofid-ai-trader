@@ -363,31 +363,34 @@ class BrokerMarketFeedTests(unittest.TestCase):
         self.assertNotIn("challenge content", message)
         self.assertNotIn("actions-secret", message)
 
-    def test_fetch_broker_universe_returns_exact_session_instrument_ids(self):
+    def test_fetch_broker_universe_uses_isin_fallback_for_unmapped_session_rows(self):
         def opener(request, timeout):
-            self.assertIn("trade_date=20261207", request.full_url)
+            self.assertIn("/session-universe?limit=1000", request.full_url)
             return Response({
+                "trade_date": 20261229,
                 "rows": [
                     {
                         "isin":"IRO1TEST0001","symbol":"نمونه",
-                        "tsetmc_ins_code":"123456","trade_date":20261207,
-                        "tsetmc_event_date":20261207,"tsetmc_event_time":95930,
+                        "tsetmc_ins_code":"123456","trade_date":20261229,
+                        "tsetmc_event_date":20261229,"tsetmc_event_time":95930,
                         "market_watch_age_seconds":30,
                         "traded_value_rial":1000,"traded_shares":50,
                         "last_price":1200,"market_class":"equity"
                     },
                     {
-                        "isin":"IRO1OTHER0002","symbol":"بدون کد",
-                        "tsetmc_ins_code":None,"trade_date":20261207,
-                        "traded_value_rial":1000,"traded_shares":50,
-                        "last_price":1200
+                        "isin":"IRO1OTHER0002","symbol":"صندوق بدون کد",
+                        "tsetmc_ins_code":None,"trade_date":20261229,
+                        "traded_value_rial":900,"traded_shares":40,
+                        "last_price":1100,"market_class":"fixed_income"
                     }
                 ]
             })
-        result = fetch_broker_universe(20261207, opener=opener)
-        self.assertEqual(result["row_count"], 1)
+        result = fetch_broker_universe(20261230, opener=opener)
+        self.assertEqual(result["trade_date"], 20261229)
+        self.assertEqual(result["row_count"], 2)
         self.assertEqual(result["rows"][0]["ins_code"], "123456")
-        self.assertEqual(result["rows"][0]["broker_isin"], "IRO1TEST0001")
+        self.assertEqual(result["rows"][1]["ins_code"], "IRO1OTHER0002")
+        self.assertEqual(result["rows"][1]["broker_isin"], "IRO1OTHER0002")
         self.assertEqual(result["purpose"], "HISTORICAL_UNIVERSE_DISCOVERY_ONLY")
 
     def test_zero_turnover_or_volume_is_allowed_as_history_not_signal(self):
