@@ -18,6 +18,7 @@ from mofid.daily_signal_scan import (
     _write_failure_report,
     select_history_universe,
     select_broker_history_universe,
+    should_use_broker_universe,
     summarize_strategy_diagnostics,
 )
 from mofid.observations import SampledBar
@@ -416,6 +417,31 @@ class DailySignalScanTests(unittest.TestCase):
         self.assertEqual(
             resolve_market_session_date(histories, 20261206),
             (20261206, "REQUESTED_MARKET_DATE_CONFIRMED"),
+        )
+
+    def test_stale_nonempty_market_monitor_universe_uses_latest_broker_session(self):
+        rows = [
+            {"trade_date": 20261216, "ins_code": "123456", "symbol": "OLD"},
+            {"trade_date": 20261215, "ins_code": "123457", "symbol": "OLDER"},
+        ]
+        self.assertTrue(
+            should_use_broker_universe(rows, today_trade_date=20261230, max_age_days=5)
+        )
+
+    def test_fresh_market_monitor_universe_does_not_force_broker_fallback(self):
+        rows = [{"trade_date": 20261229, "ins_code": "123456", "symbol": "CURRENT"}]
+        self.assertFalse(
+            should_use_broker_universe(rows, today_trade_date=20261230, max_age_days=5)
+        )
+
+    def test_empty_or_future_market_monitor_universe_fails_over_to_broker(self):
+        self.assertTrue(
+            should_use_broker_universe([], today_trade_date=20261230, max_age_days=5)
+        )
+        self.assertTrue(
+            should_use_broker_universe(
+                [{"trade_date": 20270101}], today_trade_date=20261230, max_age_days=5
+            )
         )
 
     def test_preopen_request_falls_back_to_latest_shared_history_date(self):
