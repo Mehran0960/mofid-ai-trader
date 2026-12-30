@@ -2,6 +2,19 @@ name: Mofid Tehran market session — read-only data ingest
 # A main-branch workflow-file update also triggers one diagnostic ingestion run.
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/tehran-market-session.yml"
+      - "mofid/live_market_ingest.py"
+      - "mofid/market_data.py"
+      - "mofid/market_sessions.py"
+      - "tests/test_live_market_ingest.py"
+  schedule:
+    - cron: "15 9 * * 0,1,2,3,6" # 12:45 Tehran: capture all active classes near cash close
+    - cron: "15 14 * * 0,1,2,3,6" # 17:45 Tehran: refresh extended-hours funds and commodities
+    - cron: "15 11 * * 4" # 14:45 Tehran Thursday: commodity session
   workflow_dispatch:
 permissions:
   contents: read
