@@ -706,8 +706,12 @@ export default {
           !payload ||
           payload.schema_version !== 1 ||
           payload.service !== "mofid-cross-asset-watch" ||
-          payload.live_orders_enabled !== false ||
-          payload.order_authorized !== false
+          payload.purpose !== "SHARED_CROSS_ASSET_RESEARCH_CONTEXT_ONLY" ||
+          !payload.decision_authority ||
+          payload.decision_authority.buy_sell_instruction !== null ||
+          payload.decision_authority.probability !== null ||
+          payload.decision_authority.order_authorized !== false ||
+          payload.decision_authority.live_orders_enabled !== false
         ) {
           return response({error: "SHARED_CONTEXT_SCHEMA_REJECTED", live_orders_enabled: false}, 502);
         }
