@@ -141,6 +141,186 @@ function sanitizeQuote(row, tradeDate) {
   };
 }
 
+
+const BOURSE_VIEW_BASE = "https://bv.emofid.com/gateway";
+const BOURSE_VIEW_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+function parseBourseViewEpoch(payload, rawText="") {
+  const values = [payload, rawText.trim()];
+  if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+    values.push(payload.epoch, payload.epoch_ms, payload.timestamp, payload.serverTime, payload.data, payload.result);
+  }
+  for (const value of values) {
+    if (typeof value === "boolean" || value == null) continue;
+    const token = String(value).trim().replace(/^"+|"+$/g, "");
+    if (!/^\d{13}$/.test(token)) continue;
+    const number = Number(token);
+    if (Number.isSafeInteger(number) && number >= 1000000000000 && number <= 9999999999999) return number;
+  }
+  return null;
+}
+
+function extractBourseViewRows(payload) {
+  if (Array.isArray(payload)) return payload.filter(row => row && typeof row === "object" && !Array.isArray(row));
+  if (!payload || typeof payload !== "object") return [];
+  for (const key of ["marketEtf", "etfs", "data", "result", "items", "rows"]) {
+    if (Array.isArray(payload[key])) return payload[key].filter(row => row && typeof row === "object" && !Array.isArray(row));
+  }
+  const candidateLists = Object.values(payload).filter(value =>
+    Array.isArray(value) && (!value.length || (value[0] && typeof value[0] === "object" && !Array.isArray(value[0])))
+  );
+  return candidateLists.length === 1 ? candidateLists[0] : [];
+}
+
+async function bourseViewGet(path, epochMs, params={}) {
+  const url = new URL(BOURSE_VIEW_BASE + path);
+  for (const [key,value] of Object.entries(params)) url.searchParams.set(key, String(value));
+  const acceptInfo = (BigInt(Math.trunc(epochMs)) * 4564567n).toString() + ".3094776426";
+  const headers = {
+    "user-agent": BOURSE_VIEW_USER_AGENT,
+    "accept": "application/json, text/plain, */*",
+    "accept-language": "fa-IR,fa;q=0.9,en;q=0.8",
+    "referer": "https://bv.emofid.com/market",
+    "origin": "https://bv.emofid.com",
+    "cache-control": "no-cache",
+    "accept-info": acceptInfo
+  };
+  try {
+    const response = await fetch(url.toString(), {
+      method: "GET",
+      headers,
+      redirect: "follow",
+      cache: "no-store",
+      signal: AbortSignal.timeout(9000)
+    });
+    if (!response.ok) return {ok:false,status:"HTTP_" + response.status};
+    const raw = await response.text();
+    if (raw.length > 6000000) return {ok:false,status:"BODY_TOO_LARGE"};
+    try {
+      return {ok:true,status:"OK",payload:JSON.parse(raw),raw};
+    } catch {
+      return {ok:false,status:"NON_JSON_RESPONSE"};
+    }
+  } catch (error) {
+    const name = String(error?.name || "NETWORK_ERROR");
+    return {ok:false,status:name === "TimeoutError" ? "TIMEOUT" : "NETWORK_OR_TIMEOUT"};
+  }
+}
+
+export async function probeBourseView() {
+  const localEpochMs = Date.now();
+  const report = {
+    source: "mofid-bourseview-public",
+    purpose: "READ_ONLY_RESEARCH_DIAGNOSTIC",
+    status: "DEGRADED",
+    endpoint_status: {},
+    etf_count: 0,
+    etf_type_counts: {},
+    history_endpoint_status: "NOT_ATTEMPTED",
+    history_count: 0,
+    history_latest_date: null,
+    history_time_encoding: null,
+    server_clock_skew_ms: null,
+    freshness_verified: false,
+    freshness_reason: "PUBLIC_SOURCE_TIMESTAMP_SEMANTICS_NOT_VALIDATED",
+    account_data_read: false,
+    orders_submitted: false,
+    funds_moved: false,
+    order_authorized: false,
+    live_orders_enabled: false
+  };
+
+  const epochResponse = await bourseViewGet("/epoch", localEpochMs);
+  if (!epochResponse.ok) {
+    report.endpoint_status.epoch = epochResponse.status;
+    return report;
+  }
+  const serverEpochMs = parseBourseViewEpoch(epochResponse.payload, epochResponse.raw);
+  const requestEpochMs = serverEpochMs || localEpochMs;
+  report.endpoint_status.epoch = serverEpochMs ? "OK" : "UNRECOGNIZED";
+  if (serverEpochMs) report.server_clock_skew_ms = serverEpochMs - localEpochMs;
+
+  const etfResponse = await bourseViewGet("/marketEtf", requestEpochMs);
+  if (!etfResponse.ok) {
+    report.endpoint_status.marketEtf = etfResponse.status;
+    report.history_endpoint_status = "NOT_ATTEMPTED";
+    return report;
+  }
+  const etfs = extractBourseViewRows(etfResponse.payload);
+  report.endpoint_status.marketEtf = etfs.length ? "OK" : "EMPTY_OR_UNRECOGNIZED";
+  report.etf_count = etfs.length;
+  const typeCounts = {};
+  for (const row of etfs) {
+    const kind = String(row.type || row.marketType || "unknown").trim().toLowerCase().slice(0,40) || "unknown";
+    typeCounts[kind] = (typeCounts[kind] || 0) + 1;
+  }
+  report.etf_type_counts = Object.fromEntries(Object.entries(typeCounts).sort((a,b)=>a[0].localeCompare(b[0])).slice(0,20));
+
+  const sample = etfs.find(row => {
+    const isin = String(row.isin || row.i || "").trim().toUpperCase();
+    return /^[A-Z]{2}[A-Z0-9]{10}$/.test(isin);
+  });
+  const sampleIsin = sample ? String(sample.isin || sample.i || "").trim().toUpperCase() : "";
+  if (!sampleIsin) {
+    report.history_endpoint_status = "NO_VALID_SAMPLE_ETF";
+    return report;
+  }
+
+  const toTime = Math.floor(requestEpochMs / 1000);
+  const historyResponse = await bourseViewGet("/quotes/history", requestEpochMs, {
+    symbol: sampleIsin,
+    resolution: "1D",
+    from_time: Math.max(0,toTime - 45*86400),
+    to_time: toTime,
+    adjusted: "true"
+  });
+  if (!historyResponse.ok) {
+    report.history_endpoint_status = historyResponse.status;
+    return report;
+  }
+  const history = historyResponse.payload;
+  const timestamps = history && Array.isArray(history.t) ? history.t : [];
+  const closes = history && Array.isArray(history.c) ? history.c : [];
+  const validTimes = [];
+  for (let i=0;i<Math.min(timestamps.length,closes.length);i++) {
+    const time = Number(timestamps[i]);
+    const close = Number(closes[i]);
+    if (Number.isSafeInteger(time) && time > 0 && Number.isFinite(close) && close > 0) validTimes.push(time);
+  }
+  if (!history || history.s !== "ok" || !validTimes.length) {
+    report.history_endpoint_status = history?.s === "ok" ? "NO_VALID_CANDLES" : "NO_DATA";
+    return report;
+  }
+  const latestTime = Math.max(...validTimes);
+  const dateParts = new Intl.DateTimeFormat("en-CA",{
+    timeZone:"Asia/Tehran",year:"numeric",month:"2-digit",day:"2-digit"
+  }).formatToParts(new Date(latestTime*1000));
+  const dateValues = Object.fromEntries(dateParts.filter(x=>x.type!=="literal").map(x=>[x.type,x.value]));
+  report.history_endpoint_status = "OK";
+  report.history_count = validTimes.length;
+  report.history_latest_date = dateValues.year + "-" + dateValues.month + "-" + dateValues.day;
+  report.history_time_encoding = "UNIX_EPOCH_SECONDS";
+  report.status = "READ_ONLY_DATA_AVAILABLE_UNQUALIFIED";
+  return report;
+}
+
+async function bourseViewProbe(request, env) {
+  const authorization = request.headers.get("authorization") || "";
+  const match = authorization.match(/^Bearer ([A-Za-z0-9._-]+)$/);
+  if (!match) return json({error:"UNAUTHORIZED"},401);
+  let identity;
+  try {
+    identity = await verifyOidc(match[1]);
+  } catch (error) {
+    return json({error:"OIDC_REJECTED",code:String(error?.message || "verification_failed")},401);
+  }
+  const jtiResult = await env.DB.prepare(
+    "INSERT OR IGNORE INTO broker_ingest_jti (jti,expires_at_ms) VALUES (?,?)"
+  ).bind(identity.jti,(identity.issuedAt+MAX_TOKEN_AGE_SECONDS)*1000).run();
+  if (Number(jtiResult?.meta?.changes || 0) !== 1) return json({error:"OIDC_TOKEN_REPLAYED"},409);
+  return json(await probeBourseView());
+}
+
 async function ingest(request, env) {
   const auth = request.headers.get("authorization") || "";
   const match = auth.match(/^Bearer ([A-Za-z0-9._-]+)$/);
@@ -305,6 +485,10 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return json({},204);
+    if (url.pathname === "/bourseview-probe") {
+      if (request.method !== "POST") return json({error:"METHOD_NOT_ALLOWED"},405);
+      return bourseViewProbe(request,env);
+    }
     if (url.pathname === "/ingest") {
       if (request.method !== "POST") return json({error:"METHOD_NOT_ALLOWED"},405);
       return ingest(request,env);
