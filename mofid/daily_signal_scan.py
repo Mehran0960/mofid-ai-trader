@@ -527,7 +527,13 @@ def select_broker_history_universe(
     )
     if trade_date != int(expected_trade_date) or len(selected) < MIN_SYMBOLS:
         return None, []
-    if any(not str(item.get("ins_code") or "").isdigit() for item in selected):
+    def valid_identifier(value: object) -> bool:
+        identifier = str(value or "").strip().upper()
+        return identifier.isdigit() or (
+            len(identifier) == 12 and identifier[:2].isalpha() and identifier.isalnum()
+        )
+
+    if any(not valid_identifier(item.get("ins_code")) for item in selected):
         return None, []
     return trade_date, selected
 
@@ -572,15 +578,16 @@ def main() -> int:
         broker_universe_used = False
         try:
             broker_universe = fetch_broker_universe(today_trade_date)
+            broker_expected_date = int(broker_universe.get("trade_date") or today_trade_date)
             broker_date, broker_selected = select_broker_history_universe(
                 broker_universe,
-                expected_trade_date=today_trade_date,
+                expected_trade_date=broker_expected_date,
                 max_symbols=MAX_UNIVERSE,
                 rotation_slot=int(datetime.now(TEHRAN).timestamp() // 86400),
             )
-            if broker_date == today_trade_date and len(broker_selected) >= MIN_SYMBOLS:
+            if broker_date == broker_expected_date and len(broker_selected) >= MIN_SYMBOLS:
                 market_date, selected = broker_date, broker_selected
-                universe_source = "MOFID_BROKER_SESSION_QUOTES_EXACT_CROSSWALK"
+                universe_source = "MOFID_BROKER_SESSION_QUOTES_ISIN_OR_TSETMC"
                 broker_universe_used = True
         except (BrokerMarketFeedError, ValueError):
             broker_universe_used = False
