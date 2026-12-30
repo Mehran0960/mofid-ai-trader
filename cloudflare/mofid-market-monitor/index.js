@@ -1,5 +1,6 @@
 import { MAX_DATA_AGE_SECONDS, classifyTsetmcEvent, normalizeMarketWatchRow, tehranTradeDateFromHttpDateHeader } from "./market-watch-freshness.mjs";
 import { normalizeClosingPriceDailyRows } from "./daily-history-proxy.mjs";
+import { normalizeBourseViewDailyHistory } from "./daily-history-proxy.mjs";
 
 const API_URLS = [
   "https://cdn.tsetmc.com/api/ClosingPrice/GetMarketWatch",
@@ -699,8 +700,10 @@ export default {
     }
 
     if (path === "/history") {
-      const code = url.searchParams.get("ins_code") || "";
-      if (!/^\d{5,24}$/.test(code)) return response({error: "INVALID_INSTRUMENT_CODE"}, 400);
+      const code = (url.searchParams.get("ins_code") || url.searchParams.get("isin") || "").trim();
+      const isTsetmcCode = /^\d{5,24}$/.test(code);
+      const isIsin = /^[A-Z]{2}[A-Z0-9]{10}$/.test(code);
+      if (!isTsetmcCode && !isIsin) return response({error: "INVALID_INSTRUMENT_ID"}, 400);
       const requested = Math.max(1, Math.min(5000, Number(url.searchParams.get("limit")) || 500));
       const rows = await env.DB.prepare(
         "SELECT snapshot_slot_ms,captured_at_ms,trade_date,event_time,ins_code,symbol,close_price,last_price,open_price,high_price,low_price,previous_close,change_pct,traded_volume,traded_value,trade_count FROM market_snapshots WHERE ins_code=? ORDER BY snapshot_slot_ms DESC LIMIT ?"
@@ -723,9 +726,13 @@ export default {
       if (!Number.isInteger(marketDate) || marketDate < 20100101) {
         return response({error: "NO_CURRENT_MARKET_UNIVERSE"}, 503);
       }
-      const allowed = await env.DB.prepare(
-        "SELECT (EXISTS(SELECT 1 FROM market_snapshots WHERE ins_code=? AND trade_date=?) OR EXISTS(SELECT 1 FROM broker_market_snapshots WHERE tsetmc_ins_code=? AND trade_date=?)) AS allowed"
-      ).bind(code, marketDate, code, marketDate).first();
+      const allowed = isIsin
+        ? await env.DB.prepare(
+            "SELECT EXISTS(SELECT 1 FROM broker_market_snapshots WHERE isin=? AND trade_date=?) AS allowed"
+          ).bind(code, marketDate).first()
+        : await env.DB.prepare(
+            "SELECT (EXISTS(SELECT 1 FROM market_snapshots WHERE ins_code=? AND trade_date=?) OR EXISTS(SELECT 1 FROM broker_market_snapshots WHERE tsetmc_ins_code=? AND trade_date=?)) AS allowed"
+          ).bind(code, marketDate, code, marketDate).first();
       if (Number(allowed?.allowed || 0) !== 1) {
         return response({error: "INSTRUMENT_NOT_IN_LATEST_SESSION_UNIVERSE", market_date: marketDate}, 404);
       }
@@ -742,6 +749,9 @@ export default {
             return response({
               status: "DAILY_HISTORY_READY",
               source: cached.source,
+              quality: cached.source === "mofid-bourseview-adjusted-history"
+                ? "MOFID_BOURSEVIEW_ADJUSTED_DAILY_OHLC"
+                : "NATIVE_TSETMC_ADJUSTED_DAILY_OHLC",
               market_date: marketDate,
               cached: true,
               fetched_at_ms: cached.fetched_at_ms,
@@ -755,7 +765,7 @@ export default {
       }
 
       let upstreamFailure = "UPSTREAM_UNAVAILABLE";
-      const upstreams = [
+      const upstreams = isIsin ? [] : [
         {
           url: "https://cdn.tsetmc.com/api/ClosingPrice/GetClosingPriceDailyList/" + code + "/0",
           format: "json",
@@ -838,6 +848,62 @@ export default {
             candidate.source.replace(/[^a-z0-9]/gi, "").toUpperCase();
         }
       }
+      if (isIsin) {
+        const epochMs = Date.now();
+        const epochSeconds = Math.floor(epochMs / 1000);
+        const historyUrl = new URL("https://bv.emofid.com/gateway/quotes/history");
+        historyUrl.searchParams.set("symbol", code);
+        historyUrl.searchParams.set("resolution", "1D");
+        historyUrl.searchParams.set("from_time", String(Math.max(0, epochSeconds - 730 * 86400)));
+        historyUrl.searchParams.set("to_time", String(epochSeconds));
+        historyUrl.searchParams.set("adjusted", "true");
+        const acceptInfo = (BigInt(epochMs) * 4564567n).toString() + ".3094776426";
+        try {
+          const upstream = await fetch(historyUrl.toString(), {
+            method: "GET",
+            headers: {
+              "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+              "accept": "application/json, text/plain, */*",
+              "accept-language": "fa-IR,fa;q=0.9,en;q=0.8",
+              "referer": "https://bv.emofid.com/market",
+              "origin": "https://bv.emofid.com",
+              "cache-control": "no-cache",
+              "accept-info": acceptInfo
+            },
+            redirect: "follow",
+            cache: "no-store",
+            signal: AbortSignal.timeout(15000)
+          });
+          if (!upstream.ok) {
+            upstreamFailure = "BOURSE_VIEW_HTTP_" + String(upstream.status);
+          } else {
+            const normalised = normalizeBourseViewDailyHistory(await upstream.json(), 500);
+            if (normalised.rows.length) {
+              const rowsJson = JSON.stringify(normalised.rows);
+              const source = "mofid-bourseview-adjusted-history";
+              await env.DB.prepare(
+                "INSERT INTO daily_history_cache (ins_code,market_date,fetched_at_ms,row_count,source,rows_json) VALUES (?,?,?,?,?,?) ON CONFLICT(ins_code,market_date) DO UPDATE SET fetched_at_ms=excluded.fetched_at_ms,row_count=excluded.row_count,source=excluded.source,rows_json=excluded.rows_json"
+              ).bind(code, marketDate, now, normalised.rows.length, source, rowsJson).run();
+              return response({
+                status: "DAILY_HISTORY_READY",
+                source,
+                quality: "MOFID_BOURSEVIEW_ADJUSTED_DAILY_OHLC",
+                market_date: marketDate,
+                cached: false,
+                fetched_at_ms: now,
+                row_count: normalised.rows.length,
+                rows: normalised.rows
+              });
+            }
+            upstreamFailure = normalised.reason || "BOURSE_VIEW_HISTORY_EMPTY";
+          }
+        } catch (error) {
+          const name = String(error?.name || "FETCH_ERROR")
+            .replace(/[^A-Z0-9_]/gi, "").slice(0, 24) || "ERROR";
+          upstreamFailure = "BOURSE_VIEW_FETCH_" + name;
+        }
+      }
+
       return response({
         error: "DAILY_HISTORY_SOURCE_UNAVAILABLE",
         detail: upstreamFailure,
