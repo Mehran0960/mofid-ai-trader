@@ -40,6 +40,65 @@ function mockEnv(){const calls=[];return {calls,DB:{prepare(sql){return {bind(..
  const r=await worker.default.fetch(new Request("https://worker.test/opportunity-history",{method:"POST"}),env);
  assert.equal(r.status,405);assert.equal(env.calls.length,0);
 }
+
+{
+ const originalFetch = globalThis.fetch;
+ const requestedPaths = [];
+ globalThis.fetch = async (input, init={}) => {
+  const url = new URL(typeof input === "string" ? input : input.url);
+  requestedPaths.push(url.pathname);
+  if (url.pathname === "/gateway/epoch") {
+   return new Response(JSON.stringify(1_800_000_000_000), {status:200,headers:{"content-type":"application/json"}});
+  }
+  if (url.pathname === "/gateway/marketEtf") {
+   return new Response(JSON.stringify([
+    {isin:"IRO1FOLD0001",type:"fixedincome",close:100,nav:101}
+   ]), {status:200,headers:{"content-type":"application/json"}});
+  }
+  if (url.pathname === "/gateway/quotes/history") {
+   return new Response(JSON.stringify({
+    s:"ok",t:[1_800_000_000-86400],o:[99],h:[101],l:[98],c:[100],v:[1000],val:[100000]
+   }), {status:200,headers:{"content-type":"application/json"}});
+  }
+  return new Response("not found",{status:404});
+ };
+ try {
+  const report = await worker.probeBourseView();
+  assert.equal(report.status,"READ_ONLY_DATA_AVAILABLE_UNQUALIFIED");
+  assert.equal(report.endpoint_status.epoch,"OK");
+  assert.equal(report.endpoint_status.marketEtf,"OK");
+  assert.equal(report.etf_count,1);
+  assert.equal(report.history_endpoint_status,"OK");
+  assert.equal(report.history_count,1);
+  assert.equal(report.history_time_encoding,"UNIX_EPOCH_SECONDS");
+  assert.equal(report.freshness_verified,false);
+  assert.equal(report.account_data_read,false);
+  assert.equal(report.orders_submitted,false);
+  assert.equal(report.funds_moved,false);
+  assert.equal(report.live_orders_enabled,false);
+  assert.ok(!JSON.stringify(report).includes("IRO1FOLD0001"));
+  assert.deepEqual(requestedPaths,[
+   "/gateway/epoch",
+   "/gateway/marketEtf",
+   "/gateway/quotes/history"
+  ]);
+ } finally {
+  globalThis.fetch = originalFetch;
+ }
+}
+{
+ const env=mockEnv();
+ const r=await worker.default.fetch(new Request("https://worker.test/bourseview-probe",{method:"POST"}),env);
+ assert.equal(r.status,401);
+ assert.equal(env.calls.length,0);
+}
+{
+ const env=mockEnv();
+ const r=await worker.default.fetch(new Request("https://worker.test/bourseview-probe",{method:"GET"}),env);
+ assert.equal(r.status,405);
+ assert.equal(env.calls.length,0);
+}
+
 console.log("BROKER_MARKET_FEED_WORKER_TESTS_OK");
 
 const supervisorWorkflow = "Mehran0960/mofid-ai-trader/.github/workflows/mofid-session-supervisor.yml@refs/heads/main";
