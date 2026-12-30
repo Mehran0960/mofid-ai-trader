@@ -8,6 +8,9 @@ on:
       - ".github/workflows/mofid-history-fallback-tests.yml"
       - "cloudflare/mofid-broker-market-feed/index.js"
       - "cloudflare/mofid-market-monitor/index.js"
+      - "cloudflare/mofid-cross-asset-watch/index.js"
+      - "tests/test_market_monitor_service_dispatch.mjs"
+      - "tests/test_shared_macro_internal_schedule.mjs"
       - "cloudflare/mofid-market-monitor/daily-history-proxy.mjs"
       - "mofid/backfill_daily_history.py"
       - "mofid/shared_macro_context.py"
@@ -64,3 +67,5 @@ jobs:
           node tests/test_market_monitor_tsetmc_freshness.mjs
           node tests/test_broker_market_feed_worker.mjs
           node tests/test_shared_macro_proxy_worker.mjs
+          node tests/test_market_monitor_service_dispatch.mjs
+          node tests/test_shared_macro_internal_schedule.mjs
