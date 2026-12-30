@@ -4,6 +4,13 @@ on:
   schedule:
     - cron: "30 14 * * 6,0,1,2,3"
   workflow_dispatch:
+  workflow_run:
+    workflows:
+      - "Mofid daily history cache backfill — read-only"
+    types:
+      - completed
+    branches:
+      - main
 permissions:
   contents: write
 
@@ -38,19 +45,33 @@ jobs:
         id: scan-window
         env:
           EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          WORKFLOW_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          WORKFLOW_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
           python - <<'PY' >> "$GITHUB_OUTPUT"
           import os
           from datetime import datetime, time
           from zoneinfo import ZoneInfo
           event = os.environ.get("EVENT_NAME", "")
+          workflow_name = os.environ.get("WORKFLOW_NAME", "")
+          workflow_conclusion = os.environ.get("WORKFLOW_CONCLUSION", "")
+          workflow_branch = os.environ.get("WORKFLOW_HEAD_BRANCH", "")
           now = datetime.now(ZoneInfo("Asia/Tehran"))
           in_evening_window = now.time() >= time(18, 30)
           in_preopen_window = now.time() < time(6, 0)
-          allowed = event in {"schedule", "workflow_dispatch"} or in_evening_window or in_preopen_window
+          after_history_backfill = (
+              event == "workflow_run"
+              and workflow_name == "Mofid daily history cache backfill — read-only"
+              and workflow_conclusion == "success"
+              and workflow_branch == "main"
+          )
+          allowed = event in {"schedule", "workflow_dispatch"} or after_history_backfill or in_evening_window or in_preopen_window
           reason = "SCHEDULE_OR_MANUAL" if event in {"schedule", "workflow_dispatch"} else (
-              "AFTER_HOURS_PUSH" if in_evening_window else (
-                  "OVERNIGHT_PREOPEN_PUSH" if in_preopen_window else "PUSH_DURING_MARKET_HOURS"
+              "HISTORY_BACKFILL_SUCCEEDED" if after_history_backfill else (
+                  "AFTER_HOURS_PUSH" if in_evening_window else (
+                      "OVERNIGHT_PREOPEN_PUSH" if in_preopen_window else "PUSH_DURING_MARKET_HOURS"
+                  )
               )
           )
           print(f"allowed={str(allowed).lower()}")
