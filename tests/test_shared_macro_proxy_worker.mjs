@@ -4,6 +4,7 @@ import worker from "../cloudflare/mofid-market-monitor/index.js";
 const payload = {
   schema_version: 1,
   service: "mofid-cross-asset-watch",
+  purpose: "SHARED_CROSS_ASSET_RESEARCH_CONTEXT_ONLY",
   as_of: "2026-12-30T08:00:00+03:30",
   as_of_ms: 1798605000000,
   decision_authority: {
@@ -11,9 +12,7 @@ const payload = {
     probability: null,
     order_authorized: false,
     live_orders_enabled: false
-  },
-  live_orders_enabled: false,
-  order_authorized: false
+  }
 };
 
 let upstreamRequest = null;
@@ -57,7 +56,7 @@ const invalidPayload = await worker.fetch(
       async fetch() {
         return new Response(JSON.stringify({
           ...payload,
-          live_orders_enabled: true
+          decision_authority: {...payload.decision_authority, live_orders_enabled: true}
         }), {status: 200});
       }
     }
