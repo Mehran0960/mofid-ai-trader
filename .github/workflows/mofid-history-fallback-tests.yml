@@ -1,0 +1,59 @@
+name: Mofid adjusted history fallback — tests
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/mofid-history-fallback-tests.yml"
+      - "cloudflare/mofid-broker-market-feed/index.js"
+      - "cloudflare/mofid-market-monitor/index.js"
+      - "cloudflare/mofid-market-monitor/daily-history-proxy.mjs"
+      - "mofid/broker_market_feed.py"
+      - "mofid/daily_history.py"
+      - "mofid/daily_signal_scan.py"
+      - "mofid/historical_research.py"
+      - "tests/test_broker_market_feed.py"
+      - "tests/test_broker_market_feed_worker.mjs"
+      - "tests/test_daily_history.py"
+      - "tests/test_daily_history_proxy.mjs"
+      - "tests/test_daily_signal_scan.py"
+permissions:
+  contents: read
+
+concurrency:
+  group: mofid-adjusted-history-tests
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout trusted repository code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install research dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Compile updated research pipeline
+        run: |
+          python -m py_compile mofid/broker_market_feed.py mofid/daily_history.py mofid/daily_signal_scan.py mofid/historical_research.py
+
+      - name: Run full Python safety and research test suite
+        run: python -m unittest discover -s tests -v
+
+      - name: Test Cloudflare history normalisation and worker routes
+        run: |
+          node tests/test_daily_history_proxy.mjs
+          node tests/test_market_monitor_tsetmc_freshness.mjs
+          node tests/test_broker_market_feed_worker.mjs
