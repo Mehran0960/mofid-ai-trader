@@ -244,6 +244,52 @@ jobs:
           }))
           PY
 
+      - name: Probe public Bourse View through Cloudflare (read-only)
+        if: github.event_name != 'pull_request'
+        uses: actions/github-script@v9
+        env:
+          BROKER_FEED_URL: https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev
+        with:
+          script: |
+            try {
+              const token = await core.getIDToken("mofid-broker-market-feed");
+              const response = await fetch(process.env.BROKER_FEED_URL + "/bourseview-probe", {
+                method: "POST",
+                headers: { authorization: "Bearer " + token, accept: "application/json" },
+                cache: "no-store",
+                signal: AbortSignal.timeout(30000)
+              });
+              let payload = null;
+              try { payload = await response.json(); } catch {}
+              if (!response.ok || !payload) {
+                core.warning("Cloudflare Bourse View diagnostic unavailable (HTTP " + response.status + "). No market data was written.");
+                return;
+              }
+              const summary = {
+                status: payload.status,
+                epoch: payload.endpoint_status && payload.endpoint_status.epoch,
+                marketEtf: payload.endpoint_status && payload.endpoint_status.marketEtf,
+                etfCount: payload.etf_count,
+                historyStatus: payload.history_endpoint_status,
+                historyAttempts: payload.history_attempts,
+                historyCount: payload.history_count,
+                historyLatestDate: payload.history_latest_date,
+                freshnessVerified: payload.freshness_verified,
+                accountDataRead: payload.account_data_read,
+                ordersSubmitted: payload.orders_submitted,
+                liveOrdersEnabled: payload.live_orders_enabled
+              };
+              core.info("Bourse View read-only diagnostic: " + JSON.stringify(summary));
+              core.summary.addHeading("Bourse View public-data diagnostic");
+              core.summary.addCodeBlock(JSON.stringify(summary, null, 2), "json");
+              await core.summary.write();
+              if (payload.status !== "READ_ONLY_DATA_AVAILABLE_UNQUALIFIED") {
+                core.warning("Bourse View is not yet a qualified market-data source. No data was written.");
+              }
+            } catch (error) {
+              core.warning("Bourse View diagnostic failed safely: " + String(error && error.name || "NETWORK_ERROR"));
+            }
+
       - name: Fetch current TSETMC quotes and ingest via one-time GitHub OIDC
         env:
           MOFID_MARKET_FEED_URL: "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
