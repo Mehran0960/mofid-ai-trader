@@ -48,7 +48,7 @@ def main() -> int:
         _write_summary("RESULT=INVALID_SESSION_DATE\nLIVE_ORDERS_ENABLED=false")
         return 2
 
-    rotation_slot = int(datetime.now(TEHRAN).timestamp() // (7 * 86400))
+    rotation_slot = int(datetime.now(TEHRAN).timestamp() // 86400)
     selected_date, selected = select_broker_history_universe(
         universe,
         expected_trade_date=session_date,
