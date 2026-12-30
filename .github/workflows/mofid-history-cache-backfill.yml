@@ -7,6 +7,8 @@ on:
     paths:
       - ".github/workflows/mofid-history-cache-backfill.yml"
       - "mofid/backfill_daily_history.py"
+  schedule:
+    - cron: "15 14 * * 6,0,1,2,3" # 17:45 Tehran: refresh the history cache after the market session
   workflow_dispatch:
 
 permissions:
