@@ -211,7 +211,7 @@ class SharedMacroContextTests(unittest.TestCase):
             opener=opener,
             now_ms=NOW,
         )
-        self.assertEqual(seen["url"], "https://macro.example/trading-context")
+        self.assertEqual(seen["url"], "https://macro.example/shared-trading-context")
         self.assertEqual(seen["method"], "GET")
         self.assertEqual(result["status"], "RESEARCH_CONTEXT_READY")
 
