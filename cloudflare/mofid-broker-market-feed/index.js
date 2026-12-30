@@ -217,6 +217,7 @@ export async function probeBourseView() {
     etf_count: 0,
     etf_type_counts: {},
     history_endpoint_status: "NOT_ATTEMPTED",
+    history_attempts: 0,
     history_count: 0,
     history_latest_date: null,
     history_time_encoding: null,
@@ -256,51 +257,57 @@ export async function probeBourseView() {
   }
   report.etf_type_counts = Object.fromEntries(Object.entries(typeCounts).sort((a,b)=>a[0].localeCompare(b[0])).slice(0,20));
 
-  const sample = etfs.find(row => {
+  const sampleIsins = [];
+  for (const row of etfs) {
     const isin = String(row.isin || row.i || "").trim().toUpperCase();
-    return /^[A-Z]{2}[A-Z0-9]{10}$/.test(isin);
-  });
-  const sampleIsin = sample ? String(sample.isin || sample.i || "").trim().toUpperCase() : "";
-  if (!sampleIsin) {
+    if (/^[A-Z]{2}[A-Z0-9]{10}$/.test(isin) && !sampleIsins.includes(isin)) sampleIsins.push(isin);
+    if (sampleIsins.length >= 3) break;
+  }
+  if (!sampleIsins.length) {
     report.history_endpoint_status = "NO_VALID_SAMPLE_ETF";
     return report;
   }
 
   const toTime = Math.floor(requestEpochMs / 1000);
-  const historyResponse = await bourseViewGet("/quotes/history", requestEpochMs, {
-    symbol: sampleIsin,
-    resolution: "1D",
-    from_time: Math.max(0,toTime - 45*86400),
-    to_time: toTime,
-    adjusted: "true"
-  });
-  if (!historyResponse.ok) {
-    report.history_endpoint_status = historyResponse.status;
-    return report;
+  report.history_endpoint_status = "NO_VALID_CANDLES";
+  for (const sampleIsin of sampleIsins) {
+    report.history_attempts += 1;
+    const historyResponse = await bourseViewGet("/quotes/history", requestEpochMs, {
+      symbol: sampleIsin,
+      resolution: "1D",
+      from_time: Math.max(0,toTime - 45*86400),
+      to_time: toTime,
+      adjusted: "true"
+    });
+    if (!historyResponse.ok) {
+      report.history_endpoint_status = historyResponse.status;
+      continue;
+    }
+    const history = historyResponse.payload;
+    const timestamps = history && Array.isArray(history.t) ? history.t : [];
+    const closes = history && Array.isArray(history.c) ? history.c : [];
+    const validTimes = [];
+    for (let i=0;i<Math.min(timestamps.length,closes.length);i++) {
+      const time = Number(timestamps[i]);
+      const close = Number(closes[i]);
+      if (Number.isSafeInteger(time) && time > 0 && Number.isFinite(close) && close > 0) validTimes.push(time);
+    }
+    if (!history || history.s !== "ok" || !validTimes.length) {
+      report.history_endpoint_status = history?.s === "ok" ? "NO_VALID_CANDLES" : "NO_DATA";
+      continue;
+    }
+    const latestTime = Math.max(...validTimes);
+    const dateParts = new Intl.DateTimeFormat("en-CA",{
+      timeZone:"Asia/Tehran",year:"numeric",month:"2-digit",day:"2-digit"
+    }).formatToParts(new Date(latestTime*1000));
+    const dateValues = Object.fromEntries(dateParts.filter(x=>x.type!=="literal").map(x=>[x.type,x.value]));
+    report.history_endpoint_status = "OK";
+    report.history_count = validTimes.length;
+    report.history_latest_date = dateValues.year + "-" + dateValues.month + "-" + dateValues.day;
+    report.history_time_encoding = "UNIX_EPOCH_SECONDS";
+    report.status = "READ_ONLY_DATA_AVAILABLE_UNQUALIFIED";
+    break;
   }
-  const history = historyResponse.payload;
-  const timestamps = history && Array.isArray(history.t) ? history.t : [];
-  const closes = history && Array.isArray(history.c) ? history.c : [];
-  const validTimes = [];
-  for (let i=0;i<Math.min(timestamps.length,closes.length);i++) {
-    const time = Number(timestamps[i]);
-    const close = Number(closes[i]);
-    if (Number.isSafeInteger(time) && time > 0 && Number.isFinite(close) && close > 0) validTimes.push(time);
-  }
-  if (!history || history.s !== "ok" || !validTimes.length) {
-    report.history_endpoint_status = history?.s === "ok" ? "NO_VALID_CANDLES" : "NO_DATA";
-    return report;
-  }
-  const latestTime = Math.max(...validTimes);
-  const dateParts = new Intl.DateTimeFormat("en-CA",{
-    timeZone:"Asia/Tehran",year:"numeric",month:"2-digit",day:"2-digit"
-  }).formatToParts(new Date(latestTime*1000));
-  const dateValues = Object.fromEntries(dateParts.filter(x=>x.type!=="literal").map(x=>[x.type,x.value]));
-  report.history_endpoint_status = "OK";
-  report.history_count = validTimes.length;
-  report.history_latest_date = dateValues.year + "-" + dateValues.month + "-" + dateValues.day;
-  report.history_time_encoding = "UNIX_EPOCH_SECONDS";
-  report.status = "READ_ONLY_DATA_AVAILABLE_UNQUALIFIED";
   return report;
 }
 
