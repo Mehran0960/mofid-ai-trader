@@ -43,6 +43,20 @@ class BourseViewReadOnlyProbeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             probe.select_sample_isins(tickers, limit=6)
 
+    def test_sample_etf_isins_are_bounded_and_validated(self):
+        etfs = [
+            {"isin": "IRO1FOLD0001", "type": "fixedincome"},
+            {"isin": "bad", "type": "goldetf"},
+            {"isin": "IRO1FOLD0001", "type": "fixedincome"},
+            {"isin": "IRO1FOLD0002", "type": "goldetf"},
+        ]
+        self.assertEqual(
+            probe.select_sample_etf_isins(etfs, limit=2),
+            ["IRO1FOLD0001", "IRO1FOLD0002"],
+        )
+        with self.assertRaises(ValueError):
+            probe.select_sample_etf_isins(etfs, limit=6)
+
     def test_probe_never_authorizes_trading_or_claims_unverified_freshness(self):
         def fake_request(path, *, epoch_ms, params=None, timeout=10.0):
             if path == "/epoch":
@@ -53,6 +67,25 @@ class BourseViewReadOnlyProbeTests(unittest.TestCase):
                 return [{"isin": "IRO1FOLD0001", "last": 100, "close": 99}], "[]"
             if path == "/stocksQuotes":
                 return [{"isin": "IRO1FOLD0001", "lastTradeTime": "1405/09/22 12:00:00"}], "[]"
+            if path == "/marketEtf":
+                return [{
+                    "isin": "IRO1FOLD0001",
+                    "symbol": "نمونه",
+                    "type": "fixedincome",
+                    "close": 100,
+                    "nav": 101,
+                }], "[]"
+            if path == "/quotes/history":
+                return {
+                    "s": "ok",
+                    "t": [1_800_000_000 - 86400],
+                    "o": [99],
+                    "h": [101],
+                    "l": [98],
+                    "c": [100],
+                    "v": [1000],
+                    "val": [100000],
+                }, "{}"
             raise AssertionError(path)
 
         with patch.object(probe, "_request_json", side_effect=fake_request):
@@ -61,6 +94,12 @@ class BourseViewReadOnlyProbeTests(unittest.TestCase):
         self.assertEqual(report["status"], "READ_ONLY_DATA_AVAILABLE_UNQUALIFIED")
         self.assertEqual(report["ticker_count"], 1)
         self.assertEqual(report["latest_quote_row_count"], 1)
+        self.assertEqual(report["etf_count"], 1)
+        self.assertEqual(report["etf_sample_count"], 1)
+        self.assertEqual(report["history_endpoint_status"], "OK")
+        self.assertEqual(report["history_count"], 1)
+        self.assertEqual(report["history_time_encoding"], "UNIX_EPOCH_SECONDS")
+        self.assertIsInstance(report["history_latest_date"], str)
         self.assertIn("lastTradeTime", report["timestamp_fields"])
         self.assertFalse(report["freshness_verified"])
         self.assertFalse(report["live_orders_enabled"])
