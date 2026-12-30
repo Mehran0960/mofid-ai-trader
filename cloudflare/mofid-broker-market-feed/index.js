@@ -542,6 +542,28 @@ export default {
       ).bind(Number(rawDate),Number(rawDate),limit).all();
       return json({rows:rows.results||[],purpose:"HISTORICAL_UNIVERSE_DISCOVERY_ONLY",live_orders_enabled:false});
     }
+    if (url.pathname === "/session-universe") {
+      const limit = Math.max(1,Math.min(1000,Number(url.searchParams.get("limit"))||500));
+      // Latest persisted broker session, including instruments without a
+      // TSETMC identifier. This endpoint is only for daily-history discovery.
+      const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+      const latest = await env.DB.prepare(
+        "SELECT MAX(trade_date) AS trade_date FROM broker_market_snapshots WHERE captured_at_ms>=?"
+      ).bind(cutoff).first();
+      const tradeDate = Number(latest?.trade_date || 0);
+      if (!Number.isInteger(tradeDate) || tradeDate < 20100101) {
+        return json({rows:[],trade_date:null,purpose:"HISTORICAL_UNIVERSE_DISCOVERY_ONLY",live_orders_enabled:false});
+      }
+      const rows = await env.DB.prepare(
+        "SELECT b.trade_date,b.isin,b.symbol,b.tsetmc_ins_code,b.market_class,b.last_price,b.close_price,b.traded_value_rial,b.traded_shares,b.captured_at_ms,b.tsetmc_event_date,b.tsetmc_event_time,b.market_watch_age_seconds FROM broker_market_snapshots b JOIN (SELECT isin,MAX(captured_at_ms) AS latest_ms FROM broker_market_snapshots WHERE trade_date=? AND captured_at_ms>=? GROUP BY isin) x ON x.isin=b.isin AND x.latest_ms=b.captured_at_ms WHERE b.trade_date=? ORDER BY b.traded_value_rial DESC LIMIT ?"
+      ).bind(tradeDate,cutoff,tradeDate,limit).all();
+      return json({
+        rows:rows.results||[],
+        trade_date:tradeDate,
+        purpose:"HISTORICAL_UNIVERSE_DISCOVERY_ONLY",
+        live_orders_enabled:false
+      });
+    }
     if (url.pathname === "/opportunity-history") {
       const hours=Math.max(1,Math.min(6,Number(url.searchParams.get("hours"))||6));
       const symbolLimit=Math.max(20,Math.min(300,Number(url.searchParams.get("symbols"))||300));
