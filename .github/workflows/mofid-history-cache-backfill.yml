@@ -1,0 +1,43 @@
+name: Mofid daily history cache backfill — read-only
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/mofid-history-cache-backfill.yml"
+      - "mofid/backfill_daily_history.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofid-daily-history-cache-backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout trusted repository code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install research dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Compile history backfill
+        run: python -m py_compile mofid/backfill_daily_history.py
+
+      - name: Cache validated daily bars from current broker session
+        run: python -m mofid.backfill_daily_history
