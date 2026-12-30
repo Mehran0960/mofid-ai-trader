@@ -193,7 +193,8 @@ def select_liquid_universe(
             continue
         code = str(source.get("ins_code") or source.get("insCode") or "").strip()
         symbol = str(source.get("symbol") or source.get("lVal18AFC") or source.get("lva") or "").strip()
-        if not code.isdigit() or not symbol:
+        is_valid_isin = len(code) == 12 and code[:2].isalpha() and code.isalnum()
+        if not (code.isdigit() or is_valid_isin) or not symbol:
             continue
 
         value = _number(source.get("traded_value") or source.get("qTotCap"))
