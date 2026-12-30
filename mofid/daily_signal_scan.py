@@ -538,6 +538,38 @@ def select_broker_history_universe(
     return trade_date, selected
 
 
+def should_use_broker_universe(
+    latest_rows: object,
+    *,
+    today_trade_date: int,
+    max_age_days: int = 5,
+) -> bool:
+    """Prefer the latest broker session when the monitor cache is stale."""
+    if not isinstance(latest_rows, list) or not latest_rows:
+        return True
+    dates = []
+    for row in latest_rows:
+        if not isinstance(row, dict):
+            continue
+        try:
+            date = int(row.get("trade_date") or 0)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if date >= 20100101:
+            dates.append(date)
+    if not dates:
+        return True
+    latest_date = max(dates)
+    try:
+        age_days = (
+            datetime.strptime(str(int(today_trade_date)), "%Y%m%d").date()
+            - datetime.strptime(str(latest_date), "%Y%m%d").date()
+        ).days
+    except ValueError:
+        return True
+    return age_days < 0 or age_days > max_age_days
+
+
 def main() -> int:
     generated_at = datetime.now(TEHRAN).isoformat(timespec="seconds")
     starting_cash = int(os.environ.get("PAPER_STARTING_CASH_RIAL", "100000000"))
@@ -565,16 +597,21 @@ def main() -> int:
         )
 
     latest_rows = latest_payload.get("rows")
+    today_trade_date = int(datetime.now(TEHRAN).strftime("%Y%m%d"))
     valid_dates = [
         int(row.get("trade_date") or 0)
         for row in latest_rows
         if isinstance(row, dict) and int(row.get("trade_date") or 0) >= 20100101
     ] if isinstance(latest_rows, list) else []
     market_date = max(valid_dates) if valid_dates else None
+    latest_rows_stale = should_use_broker_universe(
+        latest_rows,
+        today_trade_date=today_trade_date,
+        max_age_days=5,
+    )
 
     universe_source = "CLOUDFLARE_FRESH_MARKET_MONITOR"
-    if not isinstance(latest_rows, list) or not latest_rows:
-        today_trade_date = int(datetime.now(TEHRAN).strftime("%Y%m%d"))
+    if latest_rows_stale:
         broker_universe_used = False
         try:
             broker_universe = fetch_broker_universe(today_trade_date)
