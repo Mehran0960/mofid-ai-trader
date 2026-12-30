@@ -90,6 +90,44 @@ class DailyHistoryTests(unittest.TestCase):
         self.assertEqual(bars[0].trade_date, 20261216)
         self.assertIn("/daily-history?ins_code=123456789", urlopen.call_args.args[0].full_url)
 
+    def test_fetch_daily_history_accepts_broker_isin_and_keeps_source_quality(self):
+        import json
+        from unittest.mock import patch
+        from mofid.daily_history import fetch_daily_history, BOURSE_VIEW_QUALITY
+
+        payload = {
+            "status": "DAILY_HISTORY_READY",
+            "source": "mofid-bourseview-adjusted-history",
+            "quality": BOURSE_VIEW_QUALITY,
+            "rows": [{
+                "dEven": 20261229,
+                "priceFirst": 1000,
+                "priceMax": 1050,
+                "priceMin": 990,
+                "pClosing": 1040,
+                "priceYesterday": 0,
+                "qTotTran5J": 100,
+                "qTotCap": 104000,
+            }],
+        }
+
+        class Response:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self, size=-1): return json.dumps(payload).encode("utf-8")
+
+        with patch("urllib.request.urlopen", return_value=Response()) as urlopen:
+            key, bars, failed = fetch_daily_history({
+                "ins_code":"IRO1TEST0001",
+                "symbol":"نمونه",
+            })
+        self.assertEqual(key, "نمونه|IRO1TEST0001")
+        self.assertFalse(failed)
+        self.assertEqual(len(bars), 1)
+        self.assertEqual(bars[0].quality, BOURSE_VIEW_QUALITY)
+        self.assertIn("ins_code=IRO1TEST0001", urlopen.call_args.args[0].full_url)
+
     def test_fetch_daily_history_fails_closed_when_worker_is_unavailable(self):
         from unittest.mock import patch
         from urllib.error import URLError
