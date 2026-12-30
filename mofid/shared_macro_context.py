@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 from typing import Callable
 from urllib.parse import urlparse
 
-DEFAULT_BASE_URL = "https://mofid-cross-asset-watch.m-hoseyni-6966.workers.dev"
+DEFAULT_BASE_URL = "https://mofid-market-monitor.m-hoseyni-6966.workers.dev"
 MAX_CONTEXT_AGE_MS = 30 * 60_000
 MAX_FUTURE_SKEW_MS = 5 * 60_000
 
@@ -372,7 +372,7 @@ def fetch_shared_macro_context(
     """Fetch the shared read-only endpoint. Failures never stop the Mofid scan."""
     base = (base_url or os.environ.get("MOFID_SHARED_MACRO_CONTEXT_URL") or DEFAULT_BASE_URL).rstrip("/")
     request = Request(
-        base + "/trading-context",
+        base + "/shared-trading-context",
         headers={"Accept": "application/json", "User-Agent": "MofidSharedMacroAdapter/1.0"},
         method="GET",
     )
