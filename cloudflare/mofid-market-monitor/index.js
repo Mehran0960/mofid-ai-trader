@@ -700,10 +700,8 @@ export default {
     }
 
     if (path === "/history") {
-      const code = (url.searchParams.get("ins_code") || url.searchParams.get("isin") || "").trim();
-      const isTsetmcCode = /^\d{5,24}$/.test(code);
-      const isIsin = /^[A-Z]{2}[A-Z0-9]{10}$/.test(code);
-      if (!isTsetmcCode && !isIsin) return response({error: "INVALID_INSTRUMENT_ID"}, 400);
+      const code = url.searchParams.get("ins_code") || "";
+      if (!/^\d{5,24}$/.test(code)) return response({error: "INVALID_INSTRUMENT_CODE"}, 400);
       const requested = Math.max(1, Math.min(5000, Number(url.searchParams.get("limit")) || 500));
       const rows = await env.DB.prepare(
         "SELECT snapshot_slot_ms,captured_at_ms,trade_date,event_time,ins_code,symbol,close_price,last_price,open_price,high_price,low_price,previous_close,change_pct,traded_volume,traded_value,trade_count FROM market_snapshots WHERE ins_code=? ORDER BY snapshot_slot_ms DESC LIMIT ?"
@@ -713,8 +711,10 @@ export default {
 
     if (path === "/daily-history") {
       if (request.method !== "GET") return response({error: "METHOD_NOT_ALLOWED"}, 405);
-      const code = url.searchParams.get("ins_code") || "";
-      if (!/^\d{5,24}$/.test(code)) return response({error: "INVALID_INSTRUMENT_CODE"}, 400);
+      const code = (url.searchParams.get("ins_code") || url.searchParams.get("isin") || "").trim();
+      const isTsetmcCode = /^\d{5,24}$/.test(code);
+      const isIsin = /^[A-Z]{2}[A-Z0-9]{10}$/.test(code);
+      if (!isTsetmcCode && !isIsin) return response({error: "INVALID_INSTRUMENT_ID"}, 400);
 
       // A caller may only request history for an instrument present in the
       // latest current-session quote universe stored by this Worker or by the
