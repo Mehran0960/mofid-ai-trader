@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {normalizeClosingPriceDailyRows, normalizeLegacyTradeHistoryText} from "../cloudflare/mofid-market-monitor/daily-history-proxy.mjs";
+import {normalizeClosingPriceDailyRows, normalizeLegacyTradeHistoryText, normalizeBourseViewDailyHistory} from "../cloudflare/mofid-market-monitor/daily-history-proxy.mjs";
 
 const good = {
   closingPriceDaily: [
@@ -38,3 +38,30 @@ assert.equal(legacy.rows[1].pClosing,1072);
 assert.equal(legacy.rows[1].qTotTran5J,125);
 assert.equal(normalizeLegacyTradeHistoryText("bad;row").reason,"LEGACY_HISTORY_SCHEMA_INVALID");
 console.log("LEGACY_TSETMC_HISTORY_NORMALISATION_OK");
+
+
+const bourseHistory = normalizeBourseViewDailyHistory({
+  s: "ok",
+  t: [
+    Math.floor(Date.UTC(2026, 11, 29, 10, 0, 0) / 1000),
+    Math.floor(Date.UTC(2026, 11, 30, 10, 0, 0) / 1000),
+    Math.floor(Date.UTC(2026, 11, 30, 10, 0, 0) / 1000)
+  ],
+  o: [100, 110, 111],
+  h: [105, 115, 116],
+  l: [98, 108, 109],
+  c: [104, 113, 114],
+  v: [1000, 1200, 1300],
+  val: [104000, 135600, 148200]
+});
+assert.equal(bourseHistory.rows.length, 2);
+assert.equal(bourseHistory.rows[0].dEven, 20261229);
+assert.equal(bourseHistory.rows[1].pClosing, 114); // last record wins for duplicate date
+assert.equal(bourseHistory.rows[1].priceYesterday, 0); // already adjusted by the source
+assert.equal(bourseHistory.rows[1].qTotTran5J, 1300);
+assert.equal(bourseHistory.rows[1].qTotCap, 148200);
+assert.equal(
+  normalizeBourseViewDailyHistory({s: "no_data", t: [], o: [], h: [], l: [], c: [], v: []}).reason,
+  "BOURSE_VIEW_HISTORY_NOT_OK"
+);
+console.log("BOURSE_VIEW_ADJUSTED_DAILY_HISTORY_NORMALISATION_OK");
