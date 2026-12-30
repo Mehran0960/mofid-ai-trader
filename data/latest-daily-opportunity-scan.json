@@ -1,7 +1,7 @@
 {
-  "generated_at_tehran": "2026-12-30T08:22:29+03:30",
-  "market_date": 20261229,
-  "requested_market_date": 20261229,
+  "generated_at_tehran": "2026-12-31T00:15:52+03:30",
+  "market_date": 20261230,
+  "requested_market_date": 20261230,
   "market_date_source": "REQUESTED_MARKET_DATE_CONFIRMED",
   "universe_source": "MOFID_BROKER_SESSION_QUOTES_ISIN_OR_TSETMC",
   "universe_selection": {
@@ -16,74 +16,72 @@
     },
     "selected_class_counts": {
       "agriculture": 5,
-      "equity": 5,
-      "fixed_income": 18,
+      "equity": 4,
+      "fixed_income": 15,
       "gold_silver": 5,
-      "instrument_specific": 17
+      "instrument_specific": 21
     }
   },
   "selected_symbols": 50,
   "symbols_queried_for_history": 50,
   "symbols_with_any_history": 50,
-  "symbols_with_history": 29,
-  "symbols_with_short_history": 21,
+  "symbols_with_history": 35,
+  "symbols_with_short_history": 15,
   "symbols_with_empty_history": 0,
   "history_failures": 0,
   "strategy_diagnostics": {
     "trend_confluence": {
-      "evaluated_symbols": 29,
-      "candidates": 0,
+      "evaluated_symbols": 35,
+      "candidates": 1,
       "blocked_by_regime": false,
       "rejections": {
+        "RSI_RANGE": 28,
         "EMA_TREND": 5,
-        "EMA_MOMENTUM": 4,
-        "ABOVE_VWAP": 2,
-        "RSI_RANGE": 24,
-        "RELATIVE_VOLUME": 20
-      }
-    },
-    "breakout_20": {
-      "evaluated_symbols": 29,
-      "candidates": 0,
-      "blocked_by_regime": false,
-      "rejections": {
-        "PRIOR_20_BAR_BREAKOUT": 14,
-        "EMA_TREND": 3,
-        "EMA50_RISING": 5,
-        "RSI_RANGE": 19,
-        "RELATIVE_VOLUME": 17
-      }
-    },
-    "trend_pullback": {
-      "evaluated_symbols": 29,
-      "candidates": 0,
-      "blocked_by_regime": false,
-      "rejections": {
-        "LONG_TREND": 3,
-        "EMA50_RISING": 5,
-        "PULLBACK_RECOVERY": 23,
-        "RSI_RANGE": 22,
-        "RELATIVE_VOLUME": 11
-      }
-    },
-    "momentum_20": {
-      "evaluated_symbols": 29,
-      "candidates": 3,
-      "blocked_by_regime": false,
-      "rejections": {
-        "LONG_TREND": 3,
-        "POSITIVE_ROC20": 5,
-        "RSI_RANGE": 17,
         "RELATIVE_VOLUME": 13
       }
     },
-    "mean_reversion": {
-      "evaluated_symbols": 29,
-      "candidates": 3,
+    "breakout_20": {
+      "evaluated_symbols": 35,
+      "candidates": 2,
       "blocked_by_regime": false,
       "rejections": {
-        "OVERSOLD_RECOVERY": 25,
-        "RELATIVE_VOLUME": 11
+        "RSI_RANGE": 19,
+        "PRIOR_20_BAR_BREAKOUT": 20,
+        "EMA_TREND": 2,
+        "EMA50_RISING": 5,
+        "RELATIVE_VOLUME": 9
+      }
+    },
+    "trend_pullback": {
+      "evaluated_symbols": 35,
+      "candidates": 0,
+      "blocked_by_regime": false,
+      "rejections": {
+        "PULLBACK_RECOVERY": 35,
+        "RSI_RANGE": 28,
+        "LONG_TREND": 2,
+        "EMA50_RISING": 5,
+        "RELATIVE_VOLUME": 8
+      }
+    },
+    "momentum_20": {
+      "evaluated_symbols": 35,
+      "candidates": 8,
+      "blocked_by_regime": false,
+      "rejections": {
+        "RSI_RANGE": 19,
+        "LONG_TREND": 2,
+        "POSITIVE_ROC20": 5,
+        "RELATIVE_VOLUME": 8
+      }
+    },
+    "mean_reversion": {
+      "evaluated_symbols": 35,
+      "candidates": 0,
+      "blocked_by_regime": false,
+      "rejections": {
+        "OVERSOLD_RECOVERY": 35,
+        "RELATIVE_VOLUME": 8
       }
     }
   },
@@ -92,45 +90,388 @@
   "paper_eligible_candidates": [],
   "top_opportunities": [],
   "market_regime": "NEUTRAL",
-  "market_regime_reason": "SINGLE_SOURCE_BULL_REDUCED_RISK",
+  "market_regime_reason": "MIXED_OR_SINGLE_SOURCE_BREADTH_REDUCED_RISK",
   "live_context_regime": "UNKNOWN",
-  "daily_history_regime": "BULL",
-  "daily_advance_ratio": 1.0,
+  "daily_history_regime": "NEUTRAL",
+  "daily_advance_ratio": 0.6,
   "virtual_capital_rial": 100000000,
   "status": "RESEARCH_CANDIDATES_ONLY",
   "paper_state_source": "RESTORED_FROM_ACTIONS_CACHE",
   "shared_macro_context": {
-    "status": "UNAVAILABLE",
-    "reason": "shared_context_http_404",
-    "captured_at": null,
-    "age_ms": null,
-    "global_regime": "UNCONFIRMED",
-    "analysis_status": "UNAVAILABLE",
-    "analysis_available": false,
-    "source_health": {
-      "fresh_primary": 0,
-      "fresh_aggregated": 0,
-      "successful": 0
+    "status": "RESEARCH_CONTEXT_READY",
+    "reason": null,
+    "captured_at": "2026-12-30T20:45:53.412Z",
+    "age_ms": 20,
+    "global_regime": "RISK_OFF",
+    "market_regime_status": "RESEARCH_CONTEXT_ONLY",
+    "summary_fa": "Uncertain market conditions prevail.",
+    "analysis_status": "OK",
+    "analysis_available": true,
+    "core_quality_checks": {
+      "monitor": true,
+      "quotes": true,
+      "news": true,
+      "calendar": true,
+      "primary_sources": true
     },
-    "recent_headlines": [],
-    "upcoming_events": [],
-    "events": [],
-    "historical_event_study": null,
+    "source_health": {
+      "fresh_primary": 7,
+      "fresh_aggregated": 6,
+      "successful": 13
+    },
+    "recent_headlines": [
+      {
+        "title": "Minutes of the Federal Open Market Committee, December 8-9, 2026",
+        "source": "Federal Reserve",
+        "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261230a.htm",
+        "published_at_ms": 1798657200000,
+        "captured_at_ms": 1798663508000
+      },
+      {
+        "title": "New Ukraine peace talks possible in January, Kremlin says",
+        "source": "Al Jazeera",
+        "url": "https://www.aljazeera.com/news/2026/12/30/new-ukraine-peace-talks-possible-in-january-kremlin-says?traffic_source=rss",
+        "published_at_ms": 1798662375000,
+        "captured_at_ms": 1798663508000
+      },
+      {
+        "title": "Stocks got cheaper in 2026 without falling. But don’t get too excited yet.",
+        "source": "MarketWatch Top Stories",
+        "url": "https://www.marketwatch.com/story/stocks-got-cheaper-in-2026-without-falling-but-dont-get-too-excited-yet-40709084?mod=mw_rss_topstories",
+        "published_at_ms": 1798662060000,
+        "captured_at_ms": 1798663508000
+      },
+      {
+        "title": "‘I have no financial safety net’: I’m 66, rely on Social Security and have just $500 in savings. What hope do I have?",
+        "source": "MarketWatch Top Stories",
+        "url": "https://www.marketwatch.com/story/i-have-no-financial-safety-net-im-66-rely-on-social-security-and-have-500-in-savings-what-politician-speaks-for-me-be2126cb?mod=mw_rss_topstories",
+        "published_at_ms": 1798661700000,
+        "captured_at_ms": 1798663508000
+      },
+      {
+        "title": "Short-term Treasury yields inch lower as investors assess Fed minutes",
+        "source": "CNBC Markets",
+        "url": "https://www.cnbc.com/2026/12/30/us-treasurys-bonds-yields.html",
+        "published_at_ms": 1798661577000,
+        "captured_at_ms": 1798663508000
+      },
+      {
+        "title": "‘I work full time’: I have a $4,000-a-month income and $146,000 in debt. At 69, how do I dig myself out of this hole?",
+        "source": "MarketWatch Top Stories",
+        "url": "https://www.marketwatch.com/story/i-work-full-time-im-69-have-a-4-000-a-month-income-and-146-000-in-debt-how-do-i-recover-5d2af4ac?mod=mw_rss_topstories",
+        "published_at_ms": 1798660800000,
+        "captured_at_ms": 1798663508000
+      },
+      {
+        "title": "Prediction market traders are split on rate outlook for 2027",
+        "source": "CNBC Markets",
+        "url": "https://www.cnbc.com/2026/12/30/prediction-market-traders-are-split-on-rate-outlook-for-2027.html",
+        "published_at_ms": 1798660069000,
+        "captured_at_ms": 1798663508000
+      },
+      {
+        "title": "Fed officials see more rate hikes ahead, with some open to bigger moves, minutes show",
+        "source": "CNBC Markets",
+        "url": "https://www.cnbc.com/2026/12/30/fed-officials-see-more-rate-hikes-ahead-with-some-open-to-bigger-moves-minutes-show.html",
+        "published_at_ms": 1798659821000,
+        "captured_at_ms": 1798663508000
+      }
+    ],
+    "upcoming_events": [
+      {
+        "name": "FOMC policy decision date (January 26, 2027)",
+        "category": "MONETARY_POLICY",
+        "country": "US",
+        "scheduled_date": "2027-01-26",
+        "scheduled_at_ms": null,
+        "time_zone": "America/New_York",
+        "time_precision": "DATE_ONLY"
+      },
+      {
+        "name": "FOMC policy decision date (January 27, 2027)",
+        "category": "MONETARY_POLICY",
+        "country": "US",
+        "scheduled_date": "2027-01-27",
+        "scheduled_at_ms": null,
+        "time_zone": "America/New_York",
+        "time_precision": "DATE_ONLY"
+      },
+      {
+        "name": "FOMC policy decision date (March 17, 2027)",
+        "category": "MONETARY_POLICY",
+        "country": "US",
+        "scheduled_date": "2027-03-17",
+        "scheduled_at_ms": null,
+        "time_zone": "America/New_York",
+        "time_precision": "DATE_ONLY"
+      },
+      {
+        "name": "FOMC policy decision date (April 28, 2027)",
+        "category": "MONETARY_POLICY",
+        "country": "US",
+        "scheduled_date": "2027-04-28",
+        "scheduled_at_ms": null,
+        "time_zone": "America/New_York",
+        "time_precision": "DATE_ONLY"
+      },
+      {
+        "name": "FOMC policy decision date (June 9, 2027)",
+        "category": "MONETARY_POLICY",
+        "country": "US",
+        "scheduled_date": "2027-06-09",
+        "scheduled_at_ms": null,
+        "time_zone": "America/New_York",
+        "time_precision": "DATE_ONLY"
+      },
+      {
+        "name": "FOMC policy decision date (July 28, 2027)",
+        "category": "MONETARY_POLICY",
+        "country": "US",
+        "scheduled_date": "2027-07-28",
+        "scheduled_at_ms": null,
+        "time_zone": "America/New_York",
+        "time_precision": "DATE_ONLY"
+      }
+    ],
+    "events": [
+      {
+        "headline": "Fed officials see more rate hikes ahead, with some open to bigger moves, minutes show",
+        "category": "MONETARY_POLICY",
+        "horizon": "MONTHS",
+        "evidence_status": "MULTI_PUBLISHER_EVENT_MISMATCH",
+        "impact_status": "HYPOTHESIS_ONLY_NOT_MARKET_CONFIRMED"
+      },
+      {
+        "headline": "Fed officials backed more aggressive rate hikes in 2027 after inflation fight ‘stalled’",
+        "category": "INFLATION",
+        "horizon": "MONTHS",
+        "evidence_status": "SINGLE_SOURCE_UNCONFIRMED",
+        "impact_status": "HYPOTHESIS_ONLY_NOT_MARKET_CONFIRMED"
+      },
+      {
+        "headline": "مسئولیت تنظیم‌گری و نظارت بر رمزارزها به بانک مرکزی سپرده شد",
+        "category": "CRYPTO",
+        "horizon": "MONTHS",
+        "evidence_status": "OFFICIAL_PRIMARY_SOURCE",
+        "impact_status": "HYPOTHESIS_ONLY_NOT_MARKET_CONFIRMED"
+      },
+      {
+        "headline": "South Korean regulator blocks Naver’s $11b purchase of crypto exchange",
+        "category": "CRYPTO",
+        "horizon": "MONTHS",
+        "evidence_status": "SINGLE_SOURCE_UNCONFIRMED",
+        "impact_status": "HYPOTHESIS_ONLY_NOT_MARKET_CONFIRMED"
+      }
+    ],
+    "historical_event_study": {
+      "status": "DESCRIPTIVE_READY",
+      "generated_at_ms": 1798651808000,
+      "age_ms": 11745412,
+      "lookback_days": 365,
+      "eligible_event_count": 98,
+      "independently_corroborated_event_count": 83,
+      "market_observation_count": 2004,
+      "minimum_sample_size": 20,
+      "forecast_authorized": false,
+      "trade_authority": false
+    },
     "local_market_references": {
       "provider": "Arzbin",
-      "status": "UNAVAILABLE",
+      "status": "READY",
+      "captured_at_ms": 1798662608000,
+      "age_ms": 945432,
       "indicative_only": true,
       "affects_trade_direction": false,
-      "fiat": [],
-      "gold": [],
-      "crypto": []
+      "fiat": [
+        {
+          "code": "AED",
+          "name": "United Arab Emirates Dirham",
+          "buy_toman": 79974.0,
+          "sell_toman": 80450.0,
+          "change": "up",
+          "canonical_url": "https://www.arzbin.com/currency/aed-to-toman"
+        },
+        {
+          "code": "EUR",
+          "name": "Euro",
+          "buy_toman": 311595.0,
+          "sell_toman": 313450.0,
+          "change": "up",
+          "canonical_url": "https://www.arzbin.com/currency/eur-to-toman"
+        },
+        {
+          "code": "USD",
+          "name": "US Dollar",
+          "buy_toman": 293652.0,
+          "sell_toman": 295400.0,
+          "change": "up",
+          "canonical_url": "https://www.arzbin.com/currency/usd-to-toman"
+        }
+      ],
+      "gold": [
+        {
+          "code": "AZADI",
+          "name": "سکه بهار آزادی",
+          "category": "coin",
+          "buy_toman": 244000000.0,
+          "sell_toman": 249000000.0,
+          "change": "flat",
+          "canonical_url": "https://www.arzbin.com/gold"
+        },
+        {
+          "code": "EMAMI",
+          "name": "سکه امامی",
+          "category": "coin",
+          "buy_toman": 253000000.0,
+          "sell_toman": 255000000.0,
+          "change": "flat",
+          "canonical_url": "https://www.arzbin.com/gold"
+        },
+        {
+          "code": "GOLD_GRAM",
+          "name": "طلا ۱۸ عیار (گرم)",
+          "category": "gold",
+          "buy_toman": null,
+          "sell_toman": 25382058.0,
+          "change": "flat",
+          "canonical_url": "https://www.arzbin.com/gold"
+        }
+      ],
+      "crypto": [
+        {
+          "code": "BTC",
+          "name": "Bitcoin",
+          "toman_price": 14545317285.0,
+          "usd_price": 48384.0,
+          "change_24h_pct": 2.53,
+          "change_7d_pct": 3.1249,
+          "is_stale": false,
+          "updated_at": "2026-12-30T20:28:25.448Z",
+          "canonical_url": "https://www.arzbin.com/crypto"
+        },
+        {
+          "code": "ETH",
+          "name": "Ethereum",
+          "toman_price": 469458752.0,
+          "usd_price": 1564.54,
+          "change_24h_pct": 3.27,
+          "change_7d_pct": 3.1751,
+          "is_stale": false,
+          "updated_at": "2026-12-30T20:28:25.454Z",
+          "canonical_url": "https://www.arzbin.com/crypto"
+        },
+        {
+          "code": "USDT",
+          "name": "Tether",
+          "toman_price": 300009.0,
+          "usd_price": 0.999189,
+          "change_24h_pct": 1.37,
+          "change_7d_pct": 0.0029,
+          "is_stale": false,
+          "updated_at": "2026-12-30T20:28:25.422Z",
+          "canonical_url": "https://www.arzbin.com/crypto"
+        }
+      ]
     },
     "crypto_derivatives": {
       "provider": "Gate.io API v4 public USDT perpetual futures",
-      "status": "UNAVAILABLE",
-      "captured_at_ms": null,
-      "age_ms": null,
-      "markets": [],
+      "status": "PARTIAL",
+      "captured_at_ms": 1798663508000,
+      "age_ms": 45432,
+      "markets": [
+        {
+          "symbol": "BTCUSDT",
+          "status": "READY",
+          "funding_rate": 8.5e-06,
+          "mark_index_basis_bps": -4.274091,
+          "open_interest_contracts": 895967036.0,
+          "open_interest_value_usd": 4336308428.569088,
+          "taker_long_size": 110020.0,
+          "taker_short_size": 28471.0,
+          "open_interest_value_1h_change_pct": 0.0463,
+          "taker_buy_sell_ratio": 3.864283,
+          "checks": {
+            "premium": true,
+            "open_interest": true,
+            "taker": true,
+            "oi_history": true
+          },
+          "observed_at_ms": {
+            "premium": 1798663508000,
+            "open_interest": 1798660800000,
+            "taker_ratio": 1798660800000
+          }
+        },
+        {
+          "symbol": "ETHUSDT",
+          "status": "READY",
+          "funding_rate": 6.11e-05,
+          "mark_index_basis_bps": -4.223432,
+          "open_interest_contracts": 102820286.0,
+          "open_interest_value_usd": 1604448870.8584,
+          "taker_long_size": 23005.0,
+          "taker_short_size": 6744.0,
+          "open_interest_value_1h_change_pct": 0.057458,
+          "taker_buy_sell_ratio": 3.410814,
+          "checks": {
+            "premium": true,
+            "open_interest": true,
+            "taker": true,
+            "oi_history": true
+          },
+          "observed_at_ms": {
+            "premium": 1798663508000,
+            "open_interest": 1798660800000,
+            "taker_ratio": 1798660800000
+          }
+        },
+        {
+          "symbol": "SOLUSDT",
+          "status": "READY",
+          "funding_rate": 3.5e-05,
+          "mark_index_basis_bps": -4.072352,
+          "open_interest_contracts": 8254140.0,
+          "open_interest_value_usd": 485343432.0,
+          "taker_long_size": 362.0,
+          "taker_short_size": 89.0,
+          "open_interest_value_1h_change_pct": 0.062558,
+          "taker_buy_sell_ratio": 4.074157,
+          "checks": {
+            "premium": true,
+            "open_interest": true,
+            "taker": true,
+            "oi_history": true
+          },
+          "observed_at_ms": {
+            "premium": 1798663508000,
+            "open_interest": 1798660800000,
+            "taker_ratio": 1798660800000
+          }
+        },
+        {
+          "symbol": "ADAUSDT",
+          "status": "PARTIAL",
+          "funding_rate": 0.0001,
+          "mark_index_basis_bps": -8.130081,
+          "open_interest_contracts": 29275944.0,
+          "open_interest_value_usd": 35921583.288,
+          "taker_long_size": null,
+          "taker_short_size": null,
+          "open_interest_value_1h_change_pct": 0.081566,
+          "taker_buy_sell_ratio": null,
+          "checks": {
+            "premium": true,
+            "open_interest": true,
+            "taker": false,
+            "oi_history": true
+          },
+          "observed_at_ms": {
+            "premium": 1798663508000,
+            "open_interest": 1798660800000,
+            "taker_ratio": 1798660800000
+          }
+        }
+      ],
       "research_only": true,
       "affects_trade_direction": false,
       "order_authorized": false,
@@ -158,127 +499,160 @@
     "pending": [],
     "recent_trades": []
   },
-  "paper_events": [
-    {
-      "event": "SAME_SESSION_SIGNAL_REFRESH",
-      "market_date": 20261229
-    }
-  ],
+  "paper_events": [],
   "live_orders_enabled": false,
   "private_account_data_used": false,
   "candidates": [
     {
-      "symbol": "جهش|IRT1JHSH0001",
+      "symbol": "حپترو|IRO1HJPT0001",
       "strategy": "momentum_20",
-      "signal_score": 78,
-      "last_close": 94320.0,
-      "entry_min": 92011.51761488916,
-      "entry_max": 96628.48238511084,
-      "stop_reference": 84162.67750551231,
-      "target_reference": 117404.82385110838,
-      "target_net_pct": 22.55363124684664,
+      "signal_score": 84,
+      "last_close": 26020.0,
+      "entry_min": 25446.56250679311,
+      "entry_max": 26593.43749320689,
+      "stop_reference": 23496.875029889692,
+      "target_reference": 31754.37493206888,
+      "target_net_pct": 20.154574755751643,
       "risk_multiplier": 0.5,
       "market_regime": "NEUTRAL",
-      "history_bars": 420,
-      "trade_date": 20261229,
+      "history_bars": 402,
+      "trade_date": 20261230,
       "signal_reason": "MOMENTUM_20",
       "entry_policy": "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND",
       "rank": 1,
       "paper_eligible": false
     },
     {
-      "symbol": "حبندر|IRO7BNDP0001",
+      "symbol": "خساپا|IRO1SIPA0001",
       "strategy": "momentum_20",
-      "signal_score": 77,
-      "last_close": 18880.0,
-      "entry_min": 18573.347715572538,
-      "entry_max": 19186.652284427462,
-      "stop_reference": 17530.72994851917,
-      "target_reference": 21946.522844274612,
-      "target_net_pct": 14.447883635962523,
+      "signal_score": 83,
+      "last_close": 893.0,
+      "entry_min": 874.2981360900577,
+      "entry_max": 911.7018639099423,
+      "stop_reference": 810.7117987962537,
+      "target_reference": 1080.0186390994234,
+      "target_net_pct": 19.075887321813312,
       "risk_multiplier": 0.5,
       "market_regime": "NEUTRAL",
-      "history_bars": 374,
-      "trade_date": 20261229,
+      "history_bars": 363,
+      "trade_date": 20261230,
       "signal_reason": "MOMENTUM_20",
       "entry_policy": "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND",
       "rank": 2,
       "paper_eligible": false
     },
     {
-      "symbol": "حکشتی|IRO1KSHJ0001",
+      "symbol": "آباد|IRO1ABAD0001",
       "strategy": "momentum_20",
-      "signal_score": 76,
-      "last_close": 14130.0,
-      "entry_min": 13890.869481151234,
-      "entry_max": 14369.130518848766,
-      "stop_reference": 13077.825717065429,
-      "target_reference": 16521.30518848766,
-      "target_net_pct": 15.11879276519168,
+      "signal_score": 82,
+      "last_close": 2610.0,
+      "entry_min": 2568.528777175065,
+      "entry_max": 2651.471222824935,
+      "stop_reference": 2427.5266195702857,
+      "target_reference": 3024.712228249351,
+      "target_net_pct": 14.100511001180461,
       "risk_multiplier": 0.5,
       "market_regime": "NEUTRAL",
-      "history_bars": 384,
-      "trade_date": 20261229,
+      "history_bars": 396,
+      "trade_date": 20261230,
       "signal_reason": "MOMENTUM_20",
       "entry_policy": "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND",
       "rank": 3,
       "paper_eligible": false
     },
     {
-      "symbol": "طلا|IRTKLOTF0001",
-      "strategy": "mean_reversion",
-      "signal_score": 63,
-      "last_close": 176000.0,
-      "entry_min": 174066.566126185,
-      "entry_max": 177933.433873815,
-      "stop_reference": 170199.69837855498,
-      "target_reference": 185667.16936907504,
-      "target_net_pct": 3.8643441687886693,
+      "symbol": "دی سهام|IRT1DAYS0001",
+      "strategy": "momentum_20",
+      "signal_score": 80,
+      "last_close": 42250.0,
+      "entry_min": 41582.51193501287,
+      "entry_max": 42917.48806498713,
+      "stop_reference": 39313.05251405664,
+      "target_reference": 48924.880649871266,
+      "target_net_pct": 14.011089611298889,
       "risk_multiplier": 0.5,
       "market_regime": "NEUTRAL",
-      "history_bars": 460,
-      "trade_date": 20261229,
-      "signal_reason": "MEAN_REVERSION",
+      "history_bars": 400,
+      "trade_date": 20261230,
+      "signal_reason": "MOMENTUM_20",
       "entry_policy": "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND",
       "rank": 4,
       "paper_eligible": false
     },
     {
-      "symbol": "آتش|IRTKATSH0001",
-      "strategy": "mean_reversion",
-      "signal_score": 62,
-      "last_close": 43912.0,
-      "entry_min": 43376.36896365472,
-      "entry_max": 44447.63103634528,
-      "stop_reference": 42305.10689096416,
-      "target_reference": 46590.1551817264,
-      "target_net_pct": 4.461191194715086,
+      "symbol": "خاذین|IRO1AZIN0001",
+      "strategy": "momentum_20",
+      "signal_score": 79,
+      "last_close": 4960.0,
+      "entry_min": 4858.099523427701,
+      "entry_max": 5061.900476572299,
+      "stop_reference": 4511.637903081883,
+      "target_reference": 5979.004765722992,
+      "target_net_pct": 18.683749367660106,
       "risk_multiplier": 0.5,
       "market_regime": "NEUTRAL",
-      "history_bars": 459,
-      "trade_date": 20261229,
-      "signal_reason": "MEAN_REVERSION",
+      "history_bars": 410,
+      "trade_date": 20261230,
+      "signal_reason": "MOMENTUM_20",
       "entry_policy": "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND",
       "rank": 5,
       "paper_eligible": false
     },
     {
-      "symbol": "عیار|IRTKMOFD0001",
-      "strategy": "mean_reversion",
-      "signal_score": 61,
-      "last_close": 678850.0,
-      "entry_min": 671976.0755145722,
-      "entry_max": 685723.9244854278,
-      "stop_reference": 658228.2265437165,
-      "target_reference": 713219.6224271391,
-      "target_net_pct": 3.4411870065613748,
+      "symbol": "خزامیا|IRO1ZMYD0001",
+      "strategy": "momentum_20",
+      "signal_score": 77,
+      "last_close": 3213.0,
+      "entry_min": 3154.693835262632,
+      "entry_max": 3271.306164737368,
+      "stop_reference": 2956.4528751555804,
+      "target_reference": 3796.061647373681,
+      "target_net_pct": 16.32326022950068,
       "risk_multiplier": 0.5,
       "market_regime": "NEUTRAL",
-      "history_bars": 461,
-      "trade_date": 20261229,
-      "signal_reason": "MEAN_REVERSION",
+      "history_bars": 399,
+      "trade_date": 20261230,
+      "signal_reason": "MOMENTUM_20",
       "entry_policy": "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND",
       "rank": 6,
+      "paper_eligible": false
+    },
+    {
+      "symbol": "حفاری|IRO1HSHM0001",
+      "strategy": "momentum_20",
+      "signal_score": 76,
+      "last_close": 11090.0,
+      "entry_min": 10881.68121651607,
+      "entry_max": 11298.31878348393,
+      "stop_reference": 10173.397352670707,
+      "target_reference": 13173.187834839304,
+      "target_net_pct": 16.95084739495676,
+      "risk_multiplier": 0.5,
+      "market_regime": "NEUTRAL",
+      "history_bars": 407,
+      "trade_date": 20261230,
+      "signal_reason": "MOMENTUM_20",
+      "entry_policy": "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND",
+      "rank": 7,
+      "paper_eligible": false
+    },
+    {
+      "symbol": "دارا یکم|IRT1DARA0001",
+      "strategy": "momentum_20",
+      "signal_score": 76,
+      "last_close": 886298.0,
+      "entry_min": 871054.8776937621,
+      "entry_max": 901541.1223062379,
+      "stop_reference": 819228.2618525529,
+      "target_reference": 1038729.2230623798,
+      "target_net_pct": 15.389586057396443,
+      "risk_multiplier": 0.5,
+      "market_regime": "NEUTRAL",
+      "history_bars": 417,
+      "trade_date": 20261230,
+      "signal_reason": "MOMENTUM_20",
+      "entry_policy": "NEXT_SESSION_OPEN_ONLY_IF_WITHIN_ENTRY_BAND",
+      "rank": 8,
       "paper_eligible": false
     }
   ]
