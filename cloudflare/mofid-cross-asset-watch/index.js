@@ -723,6 +723,38 @@ export default {
  },
  async fetch(request,env){
   const url=new URL(request.url);
+  // Private-only dispatch path. This Worker has no public workers.dev host;
+  // the Mofid market monitor invokes it through a Cloudflare Service Binding.
+  if(request.method==="POST"&&url.pathname==="/internal-schedule"){
+   const supplied=Number(request.headers.get("x-scheduled-time"));
+   const now=Date.now();
+   const ts=Number.isFinite(supplied)&&supplied>0&&Math.abs(now-supplied)<=10*60_000?supplied:now;
+   const full=isFullMarketCollectionTick(ts);
+   try{
+    if(full){
+     await collect(env,ts);
+     const snapshot=await readSnapshot(env);
+     return json({
+      accepted:true,mode:"FULL_CONTEXT",
+      captured_at_ms:snapshot?.captured_at_ms||null,
+      quote_count:snapshot?.quoteSummary?.quote_count||0,
+      headline_count:snapshot?.headlines?.length||0,
+      live_orders_enabled:false
+     });
+    }
+    const fast=await collectFastNews(env,ts);
+    return json({
+     accepted:true,mode:"FAST_NEWS",
+     captured_at_ms:fast?.captured_at_ms||null,
+     successful_source_count:fast?.successful_source_count||0,
+     live_orders_enabled:false
+    });
+   }catch(error){
+    const code=errorCode(error,"INTERNAL_SCHEDULE_FAILED");
+    console.error("INTERNAL_SCHEDULE_FAILED",code);
+    return json({accepted:false,error:code,live_orders_enabled:false},502);
+   }
+  }
   if(request.method!=="GET")return json({error:"METHOD_NOT_ALLOWED"},405);
   const snapshot=await readSnapshot(env);
   if(url.pathname==="/health"){
