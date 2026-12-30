@@ -1,6 +1,15 @@
 name: Mofid Bourse View public-data diagnostic (read-only)
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/mofid-bourseview-readonly-probe.yml"
+      - "mofid/bourseview_readonly_probe.py"
+      - "tests/test_bourseview_readonly_probe.py"
+  schedule:
+    - cron: "40 10 * * 0-3,6" # 14:10 Tehran: verify public Mofid data and timestamp fields
   workflow_dispatch:
 permissions:
   contents: read
