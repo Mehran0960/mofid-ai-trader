@@ -99,6 +99,31 @@ function mockEnv(){const calls=[];return {calls,DB:{prepare(sql){return {bind(..
  assert.equal(env.calls.length,0);
 }
 
+{
+ const calls=[];
+ const rows=[
+  {trade_date:20261229,isin:"IRO1FOLD0001",symbol:"فولاد",tsetmc_ins_code:null,market_class:"equity",last_price:100,close_price:99,traded_value_rial:1000,traded_shares:10,captured_at_ms:1800000000000},
+  {trade_date:20261229,isin:"IRO1TEST0002",symbol:"نمونه",tsetmc_ins_code:"123456",market_class:"fixed_income",last_price:200,close_price:199,traded_value_rial:900,traded_shares:8,captured_at_ms:1800000000000}
+ ];
+ const env={DB:{prepare(sql){return {bind(...args){calls.push({sql,args});return {
+  first:async()=>({trade_date:20261229}),
+  all:async()=>({results:rows})
+ }}}}}};
+ const response=await worker.default.fetch(
+  new Request("https://worker.test/session-universe?limit=1000"),env
+ );
+ const body=await response.json();
+ assert.equal(response.status,200);
+ assert.equal(body.trade_date,20261229);
+ assert.equal(body.purpose,"HISTORICAL_UNIVERSE_DISCOVERY_ONLY");
+ assert.equal(body.rows.length,2);
+ assert.equal(body.rows[0].tsetmc_ins_code,null);
+ assert.equal(body.live_orders_enabled,false);
+ assert.equal(calls.length,2);
+ assert.match(calls[0].sql,/MAX\(trade_date\)/);
+ assert.match(calls[1].sql,/PARTITION/);
+}
+
 console.log("BROKER_MARKET_FEED_WORKER_TESTS_OK");
 
 const supervisorWorkflow = "Mehran0960/mofid-ai-trader/.github/workflows/mofid-session-supervisor.yml@refs/heads/main";
