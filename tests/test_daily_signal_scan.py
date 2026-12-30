@@ -484,6 +484,27 @@ class DailySignalScanTests(unittest.TestCase):
         self.assertEqual(selected[0]["ins_code"], "123457")
 
 
+    def test_broker_universe_accepts_valid_isins_when_tsetmc_codes_are_missing(self):
+        rows = [
+            {
+                "ins_code": f"IR000000{i:04d}",
+                "symbol": f"FUND{i}",
+                "market_class": "fixed_income",
+                "traded_value": 1_000_000 + i,
+                "traded_volume": 1000,
+                "last_price": 1200 + i,
+                "trade_date": 20261229,
+            }
+            for i in range(1, 9)
+        ]
+        payload = {"rows": rows, "trade_date": 20261229}
+        day, selected = select_broker_history_universe(
+            payload, expected_trade_date=20261229
+        )
+        self.assertEqual(day, 20261229)
+        self.assertEqual(len(selected), 8)
+        self.assertTrue(all(row["ins_code"].startswith("IR") for row in selected))
+
     def test_daily_broker_universe_uses_class_balanced_rotating_selection(self):
         rows = []
         code = 300000
