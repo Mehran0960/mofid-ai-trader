@@ -23,6 +23,7 @@ from .strategy import Candle
 TEHRAN = ZoneInfo("Asia/Tehran")
 TSETMC_API = "https://cdn.tsetmc.com/api"
 QUALITY = "NATIVE_TSETMC_ADJUSTED_DAILY_OHLC"
+BOURSE_VIEW_QUALITY = "MOFID_BOURSEVIEW_ADJUSTED_DAILY_OHLC"
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -43,6 +44,7 @@ def build_adjusted_daily_bars(
     rows: Iterable[Mapping[str, object]],
     *,
     symbol: str,
+    quality: str = QUALITY,
 ) -> list[SampledBar]:
     """Build ascending daily bars and adjust earlier prices for corporate actions.
 
@@ -149,7 +151,7 @@ def build_adjusted_daily_bars(
             volume_delta=volume,
             value_delta=float(item["value"]),
             freshness_seconds=0.0,
-            quality=QUALITY,
+            quality=quality,
         ))
     return bars
 
@@ -162,9 +164,12 @@ def fetch_daily_history(item: Mapping[str, object]) -> tuple[str, list[SampledBa
     latest market-session universe and caches normalised OHLCV rows in D1.
     Returns (symbol key, bars, failed).
     """
-    code = str(item.get("ins_code") or "")
+    code = str(item.get("ins_code") or item.get("isin") or "").strip().upper()
     symbol = str(item.get("symbol") or "").strip()
-    if not code.isdigit() or not symbol:
+    is_valid_identifier = code.isdigit() or (
+        len(code) == 12 and code[:2].isalpha() and code.isalnum()
+    )
+    if not is_valid_identifier or not symbol:
         return "", [], True
 
     base_url = os.environ.get(
@@ -201,5 +206,11 @@ def fetch_daily_history(item: Mapping[str, object]) -> tuple[str, list[SampledBa
     if not isinstance(rows, list) or not rows:
         return key, [], False
 
-    bars = build_adjusted_daily_bars(rows, symbol=key)
+    source = str(payload.get("source") or "")
+    quality = QUALITY
+    if source == "mofid-bourseview-adjusted-history":
+        if payload.get("quality") != BOURSE_VIEW_QUALITY:
+            return key, [], True
+        quality = BOURSE_VIEW_QUALITY
+    bars = build_adjusted_daily_bars(rows, symbol=key, quality=quality)
     return key, bars, False
