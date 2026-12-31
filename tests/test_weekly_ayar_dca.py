@@ -7,6 +7,7 @@ from mofid.weekly_ayar_dca import (
     KNOWN_MODES,
     _normalise,
     _request_with_retries,
+    _resolve_ayar,
     inspect_modes,
 )
 
@@ -73,8 +74,12 @@ class _FakeTabs:
 
 
 class _FakeResponse:
-    def __init__(self, status=200):
+    def __init__(self, status=200, payload=None):
         self.status = status
+        self.payload = payload
+
+    def json(self):
+        return self.payload
 
 
 class _RequestSequence:
@@ -136,6 +141,44 @@ class BrokerApiRetryTests(unittest.TestCase):
                 )
         self.assertEqual(len(context.request.calls), 1)
         sleep.assert_not_called()
+
+
+
+class AyarCatalogueResolutionTests(unittest.TestCase):
+    def _row(self, isin, name="عیار", active=True, title="صندوق سرمایه‌گذاری طلا"):
+        return {
+            "symbolIsin": isin,
+            "symbolName": name,
+            "symbolTitle": title,
+            "marketName": "بورس کالا",
+            "instrumentType": "صندوق طلا",
+            "isActive": active,
+        }
+
+    def test_selects_exact_active_gold_fund_and_deduplicates_catalogue_rows(self):
+        payload = {
+            "symbols": [
+                self._row("IR0000000001"),
+                self._row("IR0000000001"),
+                self._row("IR0000000002", name="ضنماد123", title="اختیار معامله عیار"),
+                self._row("IR0000000003", active=False),
+                self._row("IR0000000004", name="عیار قدیمی"),
+            ]
+        }
+        context = _RequestContext([_FakeResponse(payload=payload)])
+        self.assertEqual(_resolve_ayar(context, "x" * 100), ("عیار", "IR0000000001"))
+        self.assertEqual(len(context.request.calls), 1)
+
+    def test_refuses_two_distinct_active_exact_ayar_instruments(self):
+        payload = {
+            "symbols": [
+                self._row("IR0000000001"),
+                self._row("IR0000000002"),
+            ]
+        }
+        context = _RequestContext([_FakeResponse(payload=payload)])
+        with self.assertRaisesRegex(RuntimeError, "AYAR_EXACT_ACTIVE_GOLD_FUND_MATCH_COUNT_2"):
+            _resolve_ayar(context, "x" * 100)
 
 
 class WeeklyAyarDcaProbeTests(unittest.TestCase):
