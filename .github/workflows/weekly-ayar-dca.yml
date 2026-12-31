@@ -1,0 +1,81 @@
+name: Weekly AYAR DCA — broker mode probe
+
+on:
+  push:
+    branches:
+      - feat/weekly-ayar-dca
+    paths:
+      - "mofid/weekly_ayar_dca.py"
+      - "tests/test_weekly_ayar_dca.py"
+      - ".github/workflows/weekly-ayar-dca.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "mofid/weekly_ayar_dca.py"
+      - "tests/test_weekly_ayar_dca.py"
+      - ".github/workflows/weekly-ayar-dca.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-ayar-dca-mode-probe
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout trusted branch
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Compile isolated DCA probe
+        run: python -m py_compile mofid/weekly_ayar_dca.py tests/test_weekly_ayar_dca.py
+      - name: Run isolated DCA tests
+        run: python -m unittest discover -s tests -p "test_weekly_ayar_dca.py" -v
+
+  broker-mode-probe:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feat/weekly-ayar-dca'
+    needs: tests
+    environment: mofid-readonly
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout trusted branch
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install browser dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chrome
+      - name: Verify configured broker secrets
+        env:
+          MOFID_USERNAME: \${{ secrets.MOFID_USERNAME }}
+          MOFID_PASSWORD: \${{ secrets.MOFID_PASSWORD }}
+        run: |
+          test -n "$MOFID_USERNAME" || { echo "::error::MOFID_USERNAME is missing"; exit 1; }
+          test -n "$MOFID_PASSWORD" || { echo "::error::MOFID_PASSWORD is missing"; exit 1; }
+          echo "BROKER_SECRET_VALUES_LOGGED=false"
+      - name: Inspect AYAR normal, smart and offline tabs (read-only)
+        env:
+          MOFID_USERNAME: \${{ secrets.MOFID_USERNAME }}
+          MOFID_PASSWORD: \${{ secrets.MOFID_PASSWORD }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m mofid.weekly_ayar_dca --mode probe
