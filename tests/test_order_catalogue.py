@@ -59,6 +59,30 @@ class OrderCatalogueTests(unittest.TestCase):
         self.assertEqual(symbols, [])
         self.assertEqual(status, "CATALOGUE_AUTH_UNAVAILABLE")
 
+
+    def test_ticket_diagnostics_discard_dynamic_button_and_label_text(self):
+        controls = safe_ticket_diagnostics([
+            {
+                "tag": "div",
+                "button_text": "عیار ۰ سهم 749,091",
+                "label_text": "قیمت 612,893",
+                "placeholder": "قیمت ۴۵۰۰۰",
+                "data_cy": "order-form-header-symbol-name",
+            },
+            {
+                "tag": "button",
+                "button_text": "عادی",
+                "class_name": "order-form-buy-tab active",
+            },
+        ])
+        self.assertEqual(controls[0]["button_text"], "")
+        self.assertEqual(controls[0]["label_text"], "")
+        self.assertEqual(controls[0]["placeholder"], "")
+        self.assertEqual(controls[1]["button_text"], "عادی")
+        self.assertNotIn("749,091", str(controls))
+        self.assertNotIn("612,893", str(controls))
+
+
     def test_ticket_diagnostics_never_preserve_live_values(self):
         controls = safe_ticket_diagnostics([
             {
