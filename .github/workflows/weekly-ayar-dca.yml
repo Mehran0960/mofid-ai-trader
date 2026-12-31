@@ -3,7 +3,7 @@ name: Weekly AYAR DCA — broker mode probe
 on:
   push:
     branches:
-      - feat/weekly-ayar-dca
+      - main
     paths:
       - "mofid/weekly_ayar_dca.py"
       - "tests/test_weekly_ayar_dca.py"
@@ -46,7 +46,7 @@ jobs:
         run: python -m unittest discover -s tests -p "test_weekly_ayar_dca.py" -v
 
   broker-mode-probe:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feat/weekly-ayar-dca'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: tests
     environment: mofid-readonly
     runs-on: ubuntu-latest
