@@ -6,6 +6,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from mofid.weekly_ayar_dca import (
     KNOWN_MODES,
     _normalise,
+    _evaluate_dca_policy,
     _inspect_visible_controls,
     _request_with_retries,
     _resolve_ayar,
@@ -338,6 +339,76 @@ class StaticControlSanitisationTests(unittest.TestCase):
         self.assertNotIn("749,091", serialized)
         self.assertNotIn("612,893", serialized)
         self.assertNotIn("۰ سهم", serialized)
+
+
+class DcaPolicyPreflightTests(unittest.TestCase):
+    def _valid_quote(self, timestamp="2026-12-30T12:29:58"):
+        return {
+            "stateCode": "A",
+            "symbolState": "A",
+            "lastTradedDateTime": timestamp,
+            "bestSellPrice": 100_000,
+            "bestBuyPrice": 99_800,
+            "lowAllowedPrice": 90_000,
+            "highAllowedPrice": 110_000,
+            "priceTickSize": 100,
+            "minValidBuyVolume": 1,
+            "maxValidBuyVolume": 1000,
+        }
+
+    def test_passes_without_exposing_calculated_private_values(self):
+        result = _evaluate_dca_policy(
+            self._valid_quote(),
+            {"buyPowerT0": 6_000_000},
+            now=dca_time(30),
+        )
+        self.assertEqual(result, {
+            "status": "PASS_DRY_RUN",
+            "reason": "POLICY_CHECKS_PASSED_NOT_SUBMITTED",
+        })
+        self.assertEqual(set(result), {"status", "reason"})
+
+    def test_blocks_stale_trade_timestamp(self):
+        result = _evaluate_dca_policy(
+            self._valid_quote("2026-12-30T12:29:40"),
+            {"buyPowerT0": 6_000_000},
+            now=dca_time(30),
+        )
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["reason"], "STALE_BROKER_QUOTE")
+
+    def test_blocks_unknown_timestamp_or_unverified_symbol_state(self):
+        unknown_time = self._valid_quote("")
+        self.assertEqual(
+            _evaluate_dca_policy(
+                unknown_time, {"buyPowerT0": 6_000_000}, now=dca_time(30)
+            )["reason"],
+            "BROKER_QUOTE_TIMESTAMP_UNKNOWN",
+        )
+        inactive = self._valid_quote()
+        inactive["symbolState"] = "S"
+        self.assertEqual(
+            _evaluate_dca_policy(
+                inactive, {"buyPowerT0": 6_000_000}, now=dca_time(30)
+            )["reason"],
+            "BROKER_SYMBOL_NOT_ACTIVE",
+        )
+
+    def test_blocks_missing_cash_and_incomplete_quote_fields(self):
+        self.assertEqual(
+            _evaluate_dca_policy(
+                self._valid_quote(), {}, now=dca_time(30)
+            )["reason"],
+            "AVAILABLE_BUYING_POWER_UNKNOWN",
+        )
+        incomplete = self._valid_quote()
+        del incomplete["bestSellPrice"]
+        self.assertEqual(
+            _evaluate_dca_policy(
+                incomplete, {"buyPowerT0": 6_000_000}, now=dca_time(30)
+            )["reason"],
+            "BROKER_QUOTE_FIELDS_INCOMPLETE",
+        )
 
 
 class WeeklyAyarDcaProbeTests(unittest.TestCase):
