@@ -135,6 +135,36 @@ class BrokerApiRetryTests(unittest.TestCase):
                 )
         self.assertEqual(len(context.request.calls), 3)
 
+    def test_retries_forbidden_once_then_succeeds(self):
+        context = _RequestContext([
+            _FakeResponse(status=403),
+            _FakeResponse(status=200),
+        ])
+        with patch("mofid.weekly_ayar_dca.time.sleep") as sleep:
+            response = _request_with_retries(
+                context, "post", "https://example.invalid/read",
+                headers={"Accept": "application/json"},
+            )
+        self.assertEqual(response.status, 200)
+        self.assertEqual(len(context.request.calls), 2)
+        sleep.assert_called_once()
+
+    def test_persistent_forbidden_fails_after_one_retry(self):
+        context = _RequestContext([
+            _FakeResponse(status=403),
+            _FakeResponse(status=403),
+            _FakeResponse(status=200),
+        ])
+        with patch("mofid.weekly_ayar_dca.time.sleep") as sleep:
+            with self.assertRaisesRegex(RuntimeError, "BROKER_API_HTTP_403"):
+                _request_with_retries(
+                    context, "post", "https://example.invalid/read",
+                    headers={"Accept": "application/json"},
+                )
+        self.assertEqual(len(context.request.calls), 2)
+        sleep.assert_called_once()
+
+
     def test_does_not_retry_permanent_http_error(self):
         context = _RequestContext([_FakeResponse(status=401), _FakeResponse(status=200)])
         with patch("mofid.weekly_ayar_dca.time.sleep") as sleep:
