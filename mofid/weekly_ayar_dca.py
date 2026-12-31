@@ -12,7 +12,7 @@ import re
 import sys
 import time
 from typing import Any, Mapping
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
@@ -47,6 +47,39 @@ def _normalise(value: object) -> str:
     return re.sub(r"[\u200b-\u200f\u202a-\u202e\ufeff\s]+", "", text)
 
 
+ALLOWED_EASYTRADER_HOSTS = frozenset({"d.easytrader.ir", "easytrader.ir"})
+
+
+def _is_authenticated_shell(page) -> bool:
+    """Confirm HTTPS EasyTrader origin with no remaining password form."""
+    try:
+        try:
+            if page.locator(LOGIN_SUCCESS_SELECTOR).first.is_visible():
+                return True
+        except Exception:
+            pass
+        password_count = page.locator('input[type="password"]').count()
+        parsed = urlsplit(page.url)
+        return (
+            parsed.scheme == "https"
+            and parsed.hostname in ALLOWED_EASYTRADER_HOSTS
+            and password_count == 0
+        )
+    except Exception:
+        return False
+
+
+def _wait_for_authenticated_shell(page, timeout_ms: int) -> bool:
+    deadline = time.monotonic() + max(0, timeout_ms) / 1000
+    while True:
+        if _is_authenticated_shell(page):
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        page.wait_for_timeout(min(250, max(1, int(remaining * 1000))))
+
+
 def _capture_login(page, username: str, password: str) -> str:
     token_holder: dict[str, str] = {}
 
@@ -71,19 +104,14 @@ def _capture_login(page, username: str, password: str) -> str:
     page.locator(USER_SELECTOR).fill(username)
     page.locator(PASSWORD_SELECTOR).fill(password)
     page.locator(LOGIN_SUBMIT_SELECTOR).first.click()
-    try:
-        page.locator(LOGIN_SUCCESS_SELECTOR).first.wait_for(
-            state="visible", timeout=30_000
-        )
-    except PlaywrightTimeoutError as exc:
-        raise RuntimeError("LOGIN_NOT_CONFIRMED_OR_SECOND_FACTOR_REQUIRED") from exc
+    if not _wait_for_authenticated_shell(page, 30_000):
+        raise RuntimeError("LOGIN_NOT_CONFIRMED_OR_SECOND_FACTOR_REQUIRED")
 
     # Reload the authenticated app root so the normal app API calls expose the
     # bearer to this in-memory listener. The token is never printed or persisted.
     page.goto(APP_URL, wait_until="domcontentloaded", timeout=30_000)
-    page.locator(LOGIN_SUCCESS_SELECTOR).first.wait_for(
-        state="visible", timeout=20_000
-    )
+    if not _wait_for_authenticated_shell(page, 20_000):
+        raise RuntimeError("AUTHENTICATED_SESSION_NOT_CONFIRMED_AFTER_RELOAD")
     deadline = time.monotonic() + 15
     while "token" not in token_holder and time.monotonic() < deadline:
         page.wait_for_timeout(250)
