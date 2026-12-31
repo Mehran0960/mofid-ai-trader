@@ -54,7 +54,7 @@ class ThresholdPolicy:
             raise ValueError("THRESHOLD_POLICY_CONTAINS_INVALID_NUMBER")
         if values["INTRADAY_THRESHOLD"] <= 0 or values["SWING_THRESHOLD"] <= 0:
             raise ValueError("PRICE_THRESHOLDS_MUST_BE_POSITIVE")
-        if not 0 < values["MAX_ADVERSE_MOVE"]:
+        if values["MAX_ADVERSE_MOVE"] <= 0:
             raise ValueError("MAX_ADVERSE_MOVE_INVALID")
         if not 0 < values["MAX_POSITION_FRACTION"] <= 1:
             raise ValueError("MAX_POSITION_FRACTION_INVALID")
@@ -73,6 +73,8 @@ class InstrumentState:
     symbol: str
     reference_price: int | None = None
     reference_at: datetime | None = None
+    position_cost_basis_price: int | None = None
+    position_cost_basis_at: datetime | None = None
     last_fill_price: int | None = None
     last_fill_side: Side | None = None
     last_fill_order_id: str | None = None
@@ -83,11 +85,23 @@ class InstrumentState:
 
     @property
     def anchor_price(self) -> int | None:
-        return self.last_fill_price if self.last_fill_price is not None else self.reference_price
+        if self.position_cost_basis_price is not None:
+            return self.position_cost_basis_price
+        if self.last_fill_side == "BUY" and self.last_fill_price is not None:
+            return self.last_fill_price
+        if self.reference_price is not None:
+            return self.reference_price
+        return self.last_fill_price if self.last_fill_side == "SELL" else None
 
     @property
     def anchor_at(self) -> datetime | None:
-        return self.last_fill_at if self.last_fill_at is not None else self.reference_at
+        if self.position_cost_basis_at is not None:
+            return self.position_cost_basis_at
+        if self.last_fill_side == "BUY" and self.last_fill_at is not None:
+            return self.last_fill_at
+        if self.reference_at is not None:
+            return self.reference_at
+        return self.last_fill_at if self.last_fill_side == "SELL" else None
 
 
 @dataclass(frozen=True)
@@ -228,8 +242,19 @@ def evaluate_threshold(
     ):
         return wait("BROKER_INSTRUMENT_LIMITS_INVALID", anchor=state.anchor_price)
 
-    anchor = state.anchor_price
-    anchor_at = state.anchor_at
+    if held_quantity > 0:
+        anchor = state.position_cost_basis_price
+        anchor_at = state.position_cost_basis_at
+        if anchor is None and state.last_fill_side == "BUY":
+            anchor = state.last_fill_price
+            anchor_at = state.last_fill_at
+    else:
+        anchor = state.reference_price
+        anchor_at = state.reference_at
+        if anchor is None and state.last_fill_side == "SELL":
+            anchor = state.last_fill_price
+            anchor_at = state.last_fill_at
+
     if anchor is None or anchor_at is None:
         if held_quantity > 0:
             return wait("POSITION_COST_BASIS_UNVERIFIED")
@@ -280,15 +305,13 @@ def evaluate_threshold(
             Decimal(quote.last_price)
             * (Decimal("1") + Decimal(str(policy.execution_costs.buy_slippage_bps)) / Decimal("10000"))
             * (Decimal("1") + Decimal(str(policy.execution_costs.buy_fee_rate)))
+            * (Decimal("1") + spread / Decimal("100"))
         ).to_integral_value(rounding=ROUND_CEILING))
         if effective_unit_cost <= 0:
             return wait("INVALID_EFFECTIVE_BUY_PRICE", anchor=anchor, change=change, horizon=horizon, trigger=trigger)
-        quantity = _floor_to_lot(
-            min(desired_notional // quote.last_price,
-                int(buying_power_rial or 0) // effective_unit_cost,
-                quote.max_quantity),
-            quote.lot_size,
-        )
+        qty_by_notional = desired_notional // quote.last_price
+        qty_by_cash = (buying_power_rial or 0) // effective_unit_cost
+        quantity = _floor_to_lot(min(qty_by_notional, qty_by_cash, quote.max_quantity), quote.lot_size)
         minimum_notional = max(
             quote.min_order_value_rial,
             policy.execution_costs.min_online_buy_order_value_rial,
@@ -336,24 +359,52 @@ def record_execution(
     cumulative_average_fill_price: int,
     filled_at: datetime,
     order_terminal: bool,
+    remaining_position_quantity: int | None = None,
 ) -> InstrumentState:
+    """Apply a broker-confirmed cumulative fill without corrupting remaining basis."""
     if side not in {"BUY", "SELL"}:
         raise ValueError("INVALID_EXECUTION_SIDE")
     if cumulative_filled_quantity <= 0 or cumulative_average_fill_price <= 0:
         raise ValueError("NO_CONFIRMED_EXECUTION")
     if not _aware(filled_at):
         raise ValueError("TIMEZONE_AWARE_FILL_TIME_REQUIRED")
+    if filled_at > datetime.now(filled_at.tzinfo) + timedelta(minutes=5):
+        raise ValueError("FILL_TIMESTAMP_IN_FUTURE")
     if not order_id.strip() or state.pending_order_id != order_id:
         raise ValueError("EXECUTION_ORDER_ID_MISMATCH")
     if state.pending_side != side:
         raise ValueError("EXECUTION_SIDE_MISMATCH")
     if state.last_fill_order_id == order_id and cumulative_filled_quantity < state.last_fill_quantity:
         raise ValueError("EXECUTION_QUANTITY_REGRESSION")
+    if side == "SELL" and order_terminal:
+        if remaining_position_quantity is None or remaining_position_quantity < 0:
+            raise ValueError("REMAINING_POSITION_QUANTITY_NOT_VERIFIED")
+
     updated = replace(
-        state, last_fill_price=int(cumulative_average_fill_price),
-        last_fill_side=side, last_fill_order_id=order_id,
-        last_fill_at=filled_at, last_fill_quantity=int(cumulative_filled_quantity),
+        state,
+        last_fill_price=int(cumulative_average_fill_price),
+        last_fill_side=side,
+        last_fill_order_id=order_id,
+        last_fill_at=filled_at,
+        last_fill_quantity=int(cumulative_filled_quantity),
     )
+    if side == "BUY":
+        updated = replace(
+            updated,
+            position_cost_basis_price=int(cumulative_average_fill_price),
+            position_cost_basis_at=filled_at,
+            reference_price=None,
+            reference_at=None,
+        )
+    elif order_terminal and remaining_position_quantity == 0:
+        updated = replace(
+            updated,
+            position_cost_basis_price=None,
+            position_cost_basis_at=None,
+            reference_price=int(cumulative_average_fill_price),
+            reference_at=filled_at,
+        )
+
     if order_terminal:
         return replace(updated, pending_order_id=None, pending_side=None)
     return replace(updated, pending_order_id=order_id, pending_side=side)
