@@ -117,12 +117,22 @@ def _capture_login(page, username: str, password: str) -> str:
             return
 
     page.on("request", on_request)
-    page.goto(APP_URL, wait_until="domcontentloaded", timeout=25_000)
+    # Commit is sufficient here: waiting for every app resource can time out
+    # before the login form becomes usable on a slow broker edge.
+    try:
+        page.goto(APP_URL, wait_until="commit", timeout=35_000)
+    except PlaywrightTimeoutError:
+        # A navigation timeout is only fatal when the expected form never appears.
+        try:
+            page.locator(USER_SELECTOR).wait_for(state="visible", timeout=8_000)
+        except PlaywrightTimeoutError:
+            raise RuntimeError("LOGIN_PAGE_NAVIGATION_NOT_READY") from None
     try:
         page.locator(USER_SELECTOR).wait_for(state="visible", timeout=20_000)
         page.locator(PASSWORD_SELECTOR).wait_for(state="visible", timeout=5_000)
-    except PlaywrightTimeoutError as exc:
-        raise RuntimeError("KNOWN_LOGIN_FORM_NOT_FOUND") from exc
+    except PlaywrightTimeoutError:
+        print("AUTH_DIAGNOSTIC_JSON=" + json.dumps(_auth_diagnostic(page), sort_keys=True))
+        raise RuntimeError("KNOWN_LOGIN_FORM_NOT_FOUND") from None
 
     page.locator(USER_SELECTOR).fill(username)
     page.locator(PASSWORD_SELECTOR).fill(password)
@@ -131,9 +141,13 @@ def _capture_login(page, username: str, password: str) -> str:
         print("AUTH_DIAGNOSTIC_JSON=" + json.dumps(_auth_diagnostic(page), sort_keys=True))
         raise RuntimeError("LOGIN_NOT_CONFIRMED_OR_SECOND_FACTOR_REQUIRED")
 
-    # Reload the authenticated app root so the normal app API calls expose the
-    # bearer to this in-memory listener. The token is never printed or persisted.
-    page.goto(APP_URL, wait_until="domcontentloaded", timeout=20_000)
+    # Reload the authenticated app root so normal broker API calls expose the
+    # bearer to this in-memory listener. Do not wait for all remote resources.
+    try:
+        page.goto(APP_URL, wait_until="commit", timeout=30_000)
+    except PlaywrightTimeoutError:
+        if not _is_authenticated_shell(page):
+            raise RuntimeError("AUTHENTICATED_RELOAD_NAVIGATION_NOT_READY") from None
     if not _wait_for_authenticated_shell(page, 20_000):
         raise RuntimeError("AUTHENTICATED_SESSION_NOT_CONFIRMED_AFTER_RELOAD")
     deadline = time.monotonic() + 15
