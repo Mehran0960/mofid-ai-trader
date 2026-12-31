@@ -81,6 +81,7 @@ def submit(page, d=None, dec=None, rel=None, **kwargs):
     return submit_ui_order_once(
         page, d or draft(), dec or decision(), rel or release(),
         read_open_orders=kwargs.pop("read_open_orders", lambda: []),
+        read_offline_orders=kwargs.pop("read_offline_orders", lambda: []),
         pre_submit_revalidate=kwargs.pop("pre_submit_revalidate", lambda draft, decision: True),
         catalogue=CATALOGUE,
         reconcile=kwargs.pop("reconcile", lambda p, c: BASE),
@@ -132,7 +133,7 @@ class UiOrderSubmissionTests(unittest.TestCase):
         page=Page()
         open_order={"orderId":"old-1","symbolIsin":"IR0TEST00001","side":1,"state":6}
         result=submit(page,read_open_orders=lambda:[open_order])
-        self.assertEqual(result.reason,"EXISTING_OR_UNKNOWN_OPEN_ORDER_FOR_SYMBOL")
+        self.assertEqual(result.reason,"EXISTING_OR_UNKNOWN_ONLINE_OR_OFFLINE_ORDER_FOR_SYMBOL")
         self.assertNotIn(BUY_SUBMIT,page.clicks)
 
     def test_unknown_order_state_for_same_symbol_blocks(self):
@@ -147,6 +148,47 @@ class UiOrderSubmissionTests(unittest.TestCase):
         snapshots=iter([[],[{"orderId":"newer","symbolIsin":"IR0OTHER00001","side":0,"state":6}]])
         result=submit(page,read_open_orders=lambda:next(snapshots))
         self.assertEqual(result.reason,"ORDER_BOOK_CHANGED_DURING_FORM_PREPARATION")
+        self.assertNotIn(BUY_SUBMIT,page.clicks)
+
+    def test_active_offline_order_for_same_isin_blocks_online_submit(self):
+        page=Page()
+        offline=[{
+            "draft_id":"draft-1","symbol_isin":"IR0TEST00001",
+            "side":"0","state":"9","volume":91,"price":10000,
+        }]
+        result=submit(page,read_offline_orders=lambda:offline)
+        self.assertEqual(
+            result.reason,
+            "EXISTING_OR_UNKNOWN_ONLINE_OR_OFFLINE_ORDER_FOR_SYMBOL",
+        )
+        self.assertNotIn(BUY_SUBMIT,page.clicks)
+
+    def test_malformed_offline_order_list_blocks_online_submit(self):
+        page=Page()
+        result=submit(page,read_offline_orders=lambda:[{"draft_id":"draft-2","side":"0"}])
+        self.assertEqual(
+            result.reason,
+            "EXISTING_OR_UNKNOWN_ONLINE_OR_OFFLINE_ORDER_FOR_SYMBOL",
+        )
+        self.assertNotIn(BUY_SUBMIT,page.clicks)
+
+    def test_offline_order_change_during_form_preparation_blocks(self):
+        page=Page()
+        snapshots=iter([[],[{
+            "draft_id":"draft-3","symbol_isin":"IR0OTHER00001",
+            "side":"0","state":"9",
+        }]])
+        result=submit(page,read_offline_orders=lambda:next(snapshots))
+        self.assertEqual(result.reason,"ORDER_BOOK_CHANGED_DURING_FORM_PREPARATION")
+        self.assertNotIn(BUY_SUBMIT,page.clicks)
+
+    def test_missing_offline_order_snapshot_callback_blocks(self):
+        page=Page()
+        result=submit(page,read_offline_orders=None)
+        self.assertEqual(
+            result.reason,
+            "ONLINE_OFFLINE_ORDER_AND_ACCOUNT_REVALIDATION_REQUIRED",
+        )
         self.assertNotIn(BUY_SUBMIT,page.clicks)
 
     def test_pre_submit_quote_and_account_revalidation_is_mandatory(self):
@@ -177,7 +219,7 @@ class UiOrderSubmissionTests(unittest.TestCase):
             pre_submit_revalidate=lambda d,x: True,
             catalogue=CATALOGUE,reconcile=lambda p,c:BASE,now=release().now,
         )
-        self.assertEqual(result.reason,"PRE_SUBMIT_REVALIDATION_CALLBACK_REQUIRED")
+        self.assertEqual(result.reason,"ONLINE_OFFLINE_ORDER_AND_ACCOUNT_REVALIDATION_REQUIRED")
         self.assertNotIn(BUY_SUBMIT,page.clicks)
 
     def test_unmatched_order_after_click_is_uncertain_not_retried(self):
