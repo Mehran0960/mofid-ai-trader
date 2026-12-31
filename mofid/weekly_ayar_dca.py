@@ -565,39 +565,74 @@ def _open_buy_ticket(page, symbol_name: str) -> None:
         raise RuntimeError("ORDER_TICKET_SYMBOL_MISMATCH")
 
 
-def _inspect_visible_controls(page) -> list[dict[str, str]]:
-    """Collect labels and static UI metadata, never field values."""
-    return page.evaluate(
-        """() => {
-          const root = document.querySelector('[data-cy="order-form-tabular-container"]');
-          if (!root) return [];
-          const nodes = [...root.querySelectorAll(
-            'button, input, select, textarea, [role="button"], [role="tab"], label'
-          )];
-          return nodes.slice(0, 60).map(el => {
-            const label = el.labels && el.labels.length
-              ? [...el.labels].map(x => x.innerText || '').join(' ')
-              : '';
-            return {
-              tag: (el.tagName || '').toLowerCase(),
-              type: el.getAttribute('type') || '',
-              data_cy: el.getAttribute('data-cy') || '',
-              name: el.getAttribute('name') || '',
-              placeholder: el.getAttribute('placeholder') || '',
-              aria_label: el.getAttribute('aria-label') || '',
-              button_text: el.innerText || el.textContent || '',
-              label_text: label,
-              class_name: typeof el.className === 'string' ? el.className : '',
-              disabled: String(!!el.disabled),
-              aria_pressed: el.getAttribute('aria-pressed') || '',
-              aria_selected: el.getAttribute('aria-selected') || ''
-            };
-          }).map(x => Object.fromEntries(
-            Object.entries(x).map(([k,v]) => [k, String(v).replace(/\\s+/g,' ').trim().slice(0,100)])
-          ));
-        }"""
-    )
+def _static_ui_label(value: object, max_len: int = 100) -> str:
+    """Keep authored labels only; discard labels containing live numeric data."""
+    label = _safe_text(value, max_len)
+    if re.search(r"[0-9۰-۹]", label):
+        return ""
+    return label
 
+
+def _inspect_visible_controls(page) -> list[dict[str, str]]:
+    """Collect static control metadata only; never log dynamic text or values."""
+    try:
+        rows = page.evaluate(
+            """() => {
+              const root = document.querySelector('[data-cy="order-form-tabular-container"]');
+              if (!root) return [];
+              const nodes = [...root.querySelectorAll(
+                'button, input, select, textarea, [role="button"], [role="tab"], label'
+              )];
+              return nodes.slice(0, 60).map(el => {
+                const label = el.labels && el.labels.length
+                  ? [...el.labels].map(x => x.innerText || '').join(' ')
+                  : '';
+                const tag = (el.tagName || '').toLowerCase();
+                const rawButtonText = (el.innerText || el.textContent || '')
+                  .replace(/\\s+/g,' ').trim();
+                return {
+                  tag,
+                  type: el.getAttribute('type') || '',
+                  data_cy: el.getAttribute('data-cy') || '',
+                  name: el.getAttribute('name') || '',
+                  placeholder: el.getAttribute('placeholder') || '',
+                  aria_label: el.getAttribute('aria-label') || '',
+                  button_text: tag === 'button' ? rawButtonText : '',
+                  label_text: label,
+                  class_name: typeof el.className === 'string' ? el.className : '',
+                  disabled: String(!!el.disabled),
+                  aria_pressed: el.getAttribute('aria-pressed') || '',
+                  aria_selected: el.getAttribute('aria-selected') || ''
+                };
+              });
+            }"""
+        )
+    except Exception:
+        return []
+
+    cleaned: list[dict[str, str]] = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        tag = _safe_text(row.get("tag"), 16)
+        raw_button = _safe_text(row.get("button_text"), 100)
+        # Only the three fixed buy-mode labels are needed for this preflight.
+        button_text = raw_button if tag == "button" and raw_button in KNOWN_MODES else ""
+        cleaned.append({
+            "tag": tag,
+            "type": _static_ui_label(row.get("type"), 24),
+            "data_cy": _static_ui_label(row.get("data_cy"), 80),
+            "name": _static_ui_label(row.get("name"), 80),
+            "placeholder": _static_ui_label(row.get("placeholder"), 80),
+            "aria_label": _static_ui_label(row.get("aria_label"), 80),
+            "button_text": button_text,
+            "label_text": _static_ui_label(row.get("label_text"), 80),
+            "class_name": _static_ui_label(row.get("class_name"), 100),
+            "disabled": str(row.get("disabled") == "true").lower(),
+            "aria_pressed": _static_ui_label(row.get("aria_pressed"), 24),
+            "aria_selected": _static_ui_label(row.get("aria_selected"), 24),
+        })
+    return cleaned[:60]
 
 def inspect_modes(page, symbol_name: str) -> dict[str, Any]:
     """Click only mode tabs; record visible labels and active state."""
