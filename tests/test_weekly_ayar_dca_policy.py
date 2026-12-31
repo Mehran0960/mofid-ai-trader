@@ -14,7 +14,7 @@ from mofid.weekly_ayar_dca_policy import (
 TEHRAN = ZoneInfo("Asia/Tehran")
 
 
-def dca_time(day, hour=10, minute=0):
+def dca_time(day, hour=12, minute=30):
     return datetime(2026, 12, day, hour, minute, tzinfo=TEHRAN)
 
 
