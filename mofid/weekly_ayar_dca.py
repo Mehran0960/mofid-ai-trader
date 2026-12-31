@@ -20,6 +20,7 @@ from playwright.sync_api import sync_playwright
 from .market_sessions import classify_instrument
 
 APP_URL = "https://d.easytrader.ir/"
+LOGIN_URL = "https://login.emofid.com/Login"
 API_BASE = "https://api-mts.orbis.easytrader.ir"
 USER_SELECTOR = "#user-name"
 PASSWORD_SELECTOR = "#password"
@@ -123,11 +124,18 @@ def _capture_login(page, username: str, password: str) -> str:
     try:
         page.goto(APP_URL, wait_until="commit", timeout=35_000)
     except PlaywrightTimeoutError:
-        # A navigation timeout is only fatal when the expected form never appears.
+        # Some broker edges fail to commit the app-root redirect. Fall back only
+        # to Mofid's official unified-login origin; do not bypass any challenge.
         try:
-            page.locator(USER_SELECTOR).wait_for(state="visible", timeout=8_000)
+            page.locator(USER_SELECTOR).wait_for(state="visible", timeout=5_000)
         except PlaywrightTimeoutError:
-            raise RuntimeError("LOGIN_PAGE_NAVIGATION_NOT_READY") from None
+            try:
+                page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=25_000)
+            except PlaywrightTimeoutError:
+                try:
+                    page.locator(USER_SELECTOR).wait_for(state="visible", timeout=8_000)
+                except PlaywrightTimeoutError:
+                    raise RuntimeError("LOGIN_PAGE_NAVIGATION_NOT_READY") from None
     try:
         page.locator(USER_SELECTOR).wait_for(state="visible", timeout=20_000)
         page.locator(PASSWORD_SELECTOR).wait_for(state="visible", timeout=5_000)
@@ -217,7 +225,8 @@ def _request_with_retries(
             ) from None
 
         status = int(response.status)
-        if status in RETRYABLE_HTTP_STATUSES and attempt + 1 < attempts:
+        retry_limit = min(attempts, 2) if status == 403 else attempts
+        if status in RETRYABLE_HTTP_STATUSES and attempt + 1 < retry_limit:
             time.sleep(0.75 * (attempt + 1))
             continue
         if status != 200:
