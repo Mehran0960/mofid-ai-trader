@@ -49,12 +49,13 @@ class WeeklyAyarDcaPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(DcaPolicyError, "TIMEZONE_AWARE"):
             iran_week_key(datetime(2026, 12, 30, 10, 0))
 
-    def test_evaluation_window_only_regular_trading_days_and_hours(self):
-        self.assertTrue(is_dca_evaluation_window(dca_time(26)))  # Saturday
-        self.assertTrue(is_dca_evaluation_window(dca_time(30)))  # Wednesday
-        self.assertFalse(is_dca_evaluation_window(dca_time(31)))  # Thursday
-        self.assertFalse(is_dca_evaluation_window(dca_time(30, 8, 59)))
-        self.assertFalse(is_dca_evaluation_window(dca_time(30, 12, 16)))
+    def test_evaluation_window_uses_ayar_gold_fund_session(self):
+        self.assertTrue(is_dca_evaluation_window(dca_time(26, 12, 5)))  # Saturday
+        self.assertTrue(is_dca_evaluation_window(dca_time(30, 17, 55)))  # Wednesday
+        self.assertFalse(is_dca_evaluation_window(dca_time(31, 12, 30)))  # Thursday
+        self.assertFalse(is_dca_evaluation_window(dca_time(30, 11, 59)))  # Before session
+        self.assertFalse(is_dca_evaluation_window(dca_time(30, 12, 4)))  # Opening buffer
+        self.assertFalse(is_dca_evaluation_window(dca_time(30, 17, 56)))  # Closing buffer
 
     def test_attempt_lock_blocks_any_state_after_submit_or_unknown(self):
         now = dca_time(30)
