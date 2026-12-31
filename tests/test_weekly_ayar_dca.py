@@ -8,6 +8,7 @@ from mofid.weekly_ayar_dca import (
     _normalise,
     _request_with_retries,
     _resolve_ayar,
+    _single_visible_locator,
     inspect_modes,
 )
 
@@ -179,6 +180,55 @@ class AyarCatalogueResolutionTests(unittest.TestCase):
         context = _RequestContext([_FakeResponse(payload=payload)])
         with self.assertRaisesRegex(RuntimeError, "AYAR_EXACT_ACTIVE_GOLD_FUND_MATCH_COUNT_2"):
             _resolve_ayar(context, "x" * 100)
+
+
+
+class _VisibleCandidate:
+    def __init__(self, visible):
+        self.visible = visible
+
+    def is_visible(self):
+        return self.visible
+
+
+class _VisibleCollection:
+    def __init__(self, candidates):
+        self.candidates = candidates
+
+    def count(self):
+        return len(self.candidates)
+
+    def nth(self, index):
+        return self.candidates[index]
+
+
+class _VisiblePage:
+    def __init__(self, candidates):
+        self.candidates = candidates
+
+    def locator(self, selector):
+        return _VisibleCollection(self.candidates)
+
+
+class SingleVisibleLocatorTests(unittest.TestCase):
+    def test_selects_only_visible_candidate_among_responsive_duplicates(self):
+        page = _VisiblePage([
+            _VisibleCandidate(False),
+            _VisibleCandidate(True),
+            _VisibleCandidate(False),
+        ])
+        candidate = _single_visible_locator(page, "input.search", "SEARCH_INPUT")
+        self.assertTrue(candidate.is_visible())
+
+    def test_fails_closed_when_multiple_candidates_are_visible(self):
+        page = _VisiblePage([_VisibleCandidate(True), _VisibleCandidate(True)])
+        with self.assertRaisesRegex(RuntimeError, "SEARCH_INPUT_VISIBLE_COUNT_2"):
+            _single_visible_locator(page, "input.search", "SEARCH_INPUT")
+
+    def test_fails_closed_when_no_candidate_is_visible(self):
+        page = _VisiblePage([_VisibleCandidate(False)])
+        with self.assertRaisesRegex(RuntimeError, "SEARCH_INPUT_VISIBLE_COUNT_0"):
+            _single_visible_locator(page, "input.search", "SEARCH_INPUT")
 
 
 class WeeklyAyarDcaProbeTests(unittest.TestCase):
