@@ -93,7 +93,7 @@ class WeeklyAyarDcaPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(DcaPolicyError, "UNEXPECTED_DCA_SYMBOL"):
             calculate_weekly_order(**valid_args(symbol="اطلس"))
         with self.assertRaisesRegex(DcaPolicyError, "ASK_OUTSIDE_BROKER_PRICE_BAND"):
-            calculate_weekly_order(**valid_args(best_ask_rial=111_000))
+            calculate_weekly_order(**valid_args(best_ask_rial=111_000, best_bid_rial=110_800))
 
     def test_rejects_invalid_tick_and_lot_limits(self):
         with self.assertRaisesRegex(DcaPolicyError, "ASK_PRICE_TICK_INVALID"):

@@ -125,7 +125,8 @@ def _capture_login(page, username: str, password: str) -> str:
     page.locator(USER_SELECTOR).fill(username)
     page.locator(PASSWORD_SELECTOR).fill(password)
     page.locator(LOGIN_SUBMIT_SELECTOR).first.click()
-    if not _wait_for_authenticated_shell(page, 12_000):
+    if not _wait_for_authenticated_shell(page, 30_000):
+        print("AUTH_DIAGNOSTIC_JSON=" + json.dumps(_auth_diagnostic(page), sort_keys=True))
         raise RuntimeError("LOGIN_NOT_CONFIRMED_OR_SECOND_FACTOR_REQUIRED")
 
     # Reload the authenticated app root so the normal app API calls expose the
