@@ -12,6 +12,10 @@ on:
       - "tests/test_weekly_ayar_dca.py"
       - "tests/test_weekly_ayar_dca_policy.py"
       - ".github/workflows/weekly-ayar-dca.yml"
+  # 12:10 Tehran daily during the AYAR gold-fund week (UTC+03:30).
+  # This is read-only preflight only; the module has no submit action.
+  schedule:
+    - cron: "40 8 * * 6,0,1,2,3,4"
   pull_request:
     branches:
       - main
@@ -55,7 +59,10 @@ jobs:
           python -m unittest discover -s tests -p "test_login_form_probe.py" -v
 
   broker-preflight:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == 'Mehran0960'
+    if: github.ref == 'refs/heads/main' && (
+      github.event_name == 'schedule' ||
+      (github.event_name == 'push' && github.actor == 'Mehran0960')
+    )
     needs: tests
     environment: mofid-readonly
     runs-on: ubuntu-latest
