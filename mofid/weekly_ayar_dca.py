@@ -94,7 +94,7 @@ def _capture_login(page, username: str, password: str) -> str:
             return
 
     page.on("request", on_request)
-    page.goto(APP_URL, wait_until="domcontentloaded", timeout=35_000)
+    page.goto(APP_URL, wait_until="domcontentloaded", timeout=25_000)
     try:
         page.locator(USER_SELECTOR).wait_for(state="visible", timeout=20_000)
         page.locator(PASSWORD_SELECTOR).wait_for(state="visible", timeout=5_000)
@@ -104,12 +104,12 @@ def _capture_login(page, username: str, password: str) -> str:
     page.locator(USER_SELECTOR).fill(username)
     page.locator(PASSWORD_SELECTOR).fill(password)
     page.locator(LOGIN_SUBMIT_SELECTOR).first.click()
-    if not _wait_for_authenticated_shell(page, 30_000):
+    if not _wait_for_authenticated_shell(page, 12_000):
         raise RuntimeError("LOGIN_NOT_CONFIRMED_OR_SECOND_FACTOR_REQUIRED")
 
     # Reload the authenticated app root so the normal app API calls expose the
     # bearer to this in-memory listener. The token is never printed or persisted.
-    page.goto(APP_URL, wait_until="domcontentloaded", timeout=30_000)
+    page.goto(APP_URL, wait_until="domcontentloaded", timeout=20_000)
     if not _wait_for_authenticated_shell(page, 20_000):
         raise RuntimeError("AUTHENTICATED_SESSION_NOT_CONFIRMED_AFTER_RELOAD")
     deadline = time.monotonic() + 15
@@ -358,12 +358,17 @@ def main() -> int:
                     viewport={"width": 1600, "height": 1000},
                 )
                 page = context.new_page()
-                page.set_default_timeout(15_000)
+                page.set_default_timeout(8_000)
                 token = _capture_login(page, username, password)
+                print("STAGE=LOGIN_CONFIRMED")
                 symbol_name, isin = _resolve_ayar(context, token)
+                print("STAGE=AYAR_RESOLVED")
                 broker_schema = _probe_broker_schema(context, token, isin)
+                print("STAGE=BROKER_SCHEMA_READ")
                 _open_buy_ticket(page, symbol_name)
+                print("STAGE=AYAR_TICKET_OPEN")
                 result = inspect_modes(page, symbol_name)
+                print("STAGE=THREE_BUY_MODES_INSPECTED")
                 result["broker_schema"] = broker_schema
                 print("RESULT=AYAR_BUY_MODES_PROBED")
                 print("MODE_PROBE_JSON=" + json.dumps(
