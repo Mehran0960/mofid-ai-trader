@@ -6,13 +6,13 @@ from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
 TEHRAN = ZoneInfo("Asia/Tehran")
-SNAPSHOT_START = time(12, 5)
-SNAPSHOT_END = time(12, 20)
+SNAPSHOT_START = time(18, 10)
+SNAPSHOT_END = time(23, 55)
 TRADING_WEEKDAYS = frozenset({5, 6, 0, 1, 2})  # Saturday through Wednesday
 
 
 def in_account_snapshot_window(now: datetime | None = None) -> bool:
-    """Allow a read-only broker login only from 12:05 to 12:20 Tehran, Sat-Wed."""
+    """Allow a read-only broker login after the final Tehran session, 18:10-23:55 Sat-Wed."""
     current = now or datetime.now(TEHRAN)
     if current.tzinfo is None:
         current = current.replace(tzinfo=TEHRAN)
@@ -26,13 +26,14 @@ def manual_readonly_preflight_enabled(
     event_name: str | None = None,
     override: str | None = None,
 ) -> bool:
-    """Permit an out-of-window snapshot only for an explicitly flagged manual dispatch.
+    """Allow an explicitly flagged owner-triggered read-only preflight.
 
-    This is strictly a read-only account/UI preflight exception. It never
-    enables order creation, amendment, cancellation, or any broker write.
+    A push is eligible only because the workflow separately restricts it to the
+    trusted owner, main branch, and these exact workflow/schedule paths. This
+    helper never enables order creation, amendment, cancellation, or broker writes.
     """
     event = os.environ.get("GITHUB_EVENT_NAME", "") if event_name is None else event_name
     flag = os.environ.get("MOFID_MANUAL_READONLY_PREFLIGHT", "") if override is None else override
-    return str(event).strip() == "workflow_dispatch" and str(flag).strip().casefold() in {
+    return str(event).strip() in {"workflow_dispatch", "push"} and str(flag).strip().casefold() in {
         "1", "true", "yes"
     }
