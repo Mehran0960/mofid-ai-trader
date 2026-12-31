@@ -30,6 +30,7 @@ SEARCH_MENU = 'li[data-cy="search-menu-icon"]'
 SEARCH_INPUT = 'input[data-cy="layout-search-input"]'
 SEARCH_ITEMS = '[data-cy^="search-item-name-"]'
 BUY_PANEL = '[data-cy="order-buy-btn"]'
+SELL_PANEL = '[data-cy="order-sell-btn"]'
 FORM_SYMBOL = '[data-cy="order-form-header-symbol-name"]'
 MODE_TABS = "button.order-form-buy-tab.tab-button"
 PRICE_INPUT = 'input[data-cy="order-form-input-price"]'
@@ -528,7 +529,37 @@ def _open_buy_ticket(page, symbol_name: str) -> None:
         raise RuntimeError("EXACT_AYAR_SEARCH_DATA_CY_MATCH_COUNT_" + str(len(exact)))
     exact[0].click(timeout=8_000)
 
+    # Match the established account snapshot flow: allow both side panels and
+    # then the selected ticket header to render before reading the UI.
+    try:
+        page.locator(BUY_PANEL).first.wait_for(state="visible", timeout=10_000)
+        page.locator(SELL_PANEL).first.wait_for(state="visible", timeout=10_000)
+    except PlaywrightTimeoutError:
+        print("ORDER_PANELS_SAFE_JSON=" + json.dumps(
+            {
+                "buy_panel_count": page.locator(BUY_PANEL).count(),
+                "buy_panel_visible": _navigation_diagnostics(page),
+                "sell_panel_count": page.locator(SELL_PANEL).count(),
+                "search_controls": _search_control_diagnostics(page),
+            },
+            ensure_ascii=False, sort_keys=True
+        ))
+        raise RuntimeError("ORDER_SIDE_PANELS_NOT_RENDERED") from None
+
     _single_visible_locator(page, BUY_PANEL, "BUY_PANEL").click(timeout=8_000)
+    try:
+        page.locator(FORM_SYMBOL).first.wait_for(state="visible", timeout=10_000)
+    except PlaywrightTimeoutError:
+        print("ORDER_TICKET_SAFE_JSON=" + json.dumps(
+            {
+                "header_count": page.locator(FORM_SYMBOL).count(),
+                "buy_panel_count": page.locator(BUY_PANEL).count(),
+                "sell_panel_count": page.locator(SELL_PANEL).count(),
+                "navigation": _navigation_diagnostics(page),
+            },
+            ensure_ascii=False, sort_keys=True
+        ))
+        raise RuntimeError("ORDER_TICKET_HEADER_NOT_RENDERED") from None
     header = _single_visible_locator(page, FORM_SYMBOL, "ORDER_TICKET_HEADER")
     if _normalise(header.inner_text(timeout=3_000)) != _normalise(symbol_name):
         raise RuntimeError("ORDER_TICKET_SYMBOL_MISMATCH")
