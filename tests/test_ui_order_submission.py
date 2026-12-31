@@ -140,7 +140,7 @@ class UiOrderSubmissionTests(unittest.TestCase):
         page=Page()
         open_order={"orderId":"old-1","symbolIsin":"IR0TEST00001","side":1,"state":"unrecognised"}
         result=submit(page,read_open_orders=lambda:[open_order])
-        self.assertEqual(result.reason,"EXISTING_OR_UNKNOWN_OPEN_ORDER_FOR_SYMBOL")
+        self.assertEqual(result.reason,"EXISTING_OR_UNKNOWN_ONLINE_OR_OFFLINE_ORDER_FOR_SYMBOL")
         self.assertNotIn(BUY_SUBMIT,page.clicks)
 
     def test_order_book_change_during_form_preparation_blocks(self):
