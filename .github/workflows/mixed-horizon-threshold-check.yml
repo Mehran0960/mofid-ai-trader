@@ -1,0 +1,46 @@
+name: Mofid mixed-horizon threshold checks
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "mofid/threshold_strategy.py"
+      - "mofid/costs.py"
+      - "tests/test_threshold_strategy.py"
+      - "tests/test_threshold_position_accounting.py"
+      - "docs/MIXED-HORIZON-THRESHOLD.md"
+      - ".github/workflows/mixed-horizon-threshold-check.yml"
+  push:
+    branches:
+      - "feat/mofid-mixed-horizon-cost-aware"
+    paths:
+      - "mofid/threshold_strategy.py"
+      - "tests/test_threshold_strategy.py"
+      - "tests/test_threshold_position_accounting.py"
+      - ".github/workflows/mixed-horizon-threshold-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofid-mixed-horizon-threshold-check
+  cancel-in-progress: true
+
+jobs:
+  threshold-engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout trusted repository code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Compile strategy and threshold tests
+        run: python -m py_compile mofid/threshold_strategy.py tests/test_threshold_strategy.py tests/test_threshold_position_accounting.py
+      - name: Run all mixed-horizon threshold tests
+        run: python -m unittest discover -s tests -p "test_threshold_*.py" -v
