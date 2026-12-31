@@ -444,10 +444,11 @@ def _probe_broker_schema(context, token: str, isin: str) -> dict[str, Any]:
         money_response = _request_with_retries(
             context, "get", API_BASE + "/easy/api/money", headers=headers
         )
-        money_payload = money_response.json()
-        if not isinstance(money_payload, Mapping):
-            money_payload = None
-        result["money_payload_type"] = type(money_response.json()).__name__
+        raw_money_payload = money_response.json()
+        result["money_payload_type"] = type(raw_money_payload).__name__
+        money_payload = (
+            raw_money_payload if isinstance(raw_money_payload, Mapping) else None
+        )
         result["money_field_names"] = sorted(
             str(k)[:80] for k in money_payload.keys()
         ) if isinstance(money_payload, Mapping) else []
