@@ -6,9 +6,11 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from mofid.weekly_ayar_dca import (
     KNOWN_MODES,
     _normalise,
+    _inspect_visible_controls,
     _request_with_retries,
     _resolve_ayar,
     _search_control_diagnostics,
+    _static_ui_label,
     _single_visible_locator,
     inspect_modes,
 )
@@ -256,6 +258,56 @@ class SearchDiagnosticsSafetyTests(unittest.TestCase):
         self.assertEqual(rows[0]["data_cy"], "layout-search-input")
         self.assertNotIn("value", rows[0])
         self.assertNotIn("MUST_NOT_BE_RETAINED", str(rows))
+
+
+
+class _ControlsPage:
+    def evaluate(self, script):
+        return [
+            {
+                "tag": "div",
+                "button_text": "عیار ۰ سهم 749,091",
+                "data_cy": "order-form-header-symbol-name",
+                "class_name": "order-form-tabular-container",
+                "disabled": "false",
+            },
+            {
+                "tag": "button",
+                "button_text": "عادی",
+                "class_name": "order-form-buy-tab tab-button active",
+                "disabled": "false",
+            },
+            {
+                "tag": "button",
+                "button_text": "حداکثر 749,091",
+                "class_name": "order-form-max-btn",
+                "disabled": "false",
+            },
+            {
+                "tag": "label",
+                "label_text": "قیمت 612,893",
+                "placeholder": "قیمت",
+            },
+        ]
+
+
+class StaticControlSanitisationTests(unittest.TestCase):
+    def test_static_label_discards_ascii_and_persian_numeric_text(self):
+        self.assertEqual(_static_ui_label("عادی"), "عادی")
+        self.assertEqual(_static_ui_label("قیمت 612,893"), "")
+        self.assertEqual(_static_ui_label("۰ سهم"), "")
+
+    def test_control_diagnostics_keep_only_fixed_mode_labels(self):
+        controls = _inspect_visible_controls(_ControlsPage())
+        self.assertEqual(len(controls), 4)
+        self.assertEqual(controls[0]["button_text"], "")
+        self.assertEqual(controls[1]["button_text"], "عادی")
+        self.assertEqual(controls[2]["button_text"], "")
+        self.assertEqual(controls[3]["label_text"], "")
+        serialized = str(controls)
+        self.assertNotIn("749,091", serialized)
+        self.assertNotIn("612,893", serialized)
+        self.assertNotIn("۰ سهم", serialized)
 
 
 class WeeklyAyarDcaProbeTests(unittest.TestCase):
