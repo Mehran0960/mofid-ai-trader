@@ -13,6 +13,7 @@ from mofid.order_execution import (
     build_order_payload,
     evaluate_order,
     has_open_order_for_symbol,
+    has_any_active_or_unknown_order_for_isin,
 )
 
 
@@ -187,6 +188,46 @@ class OrderExecutionTests(unittest.TestCase):
         self.assertTrue(has_open_order_for_symbol([unknown], isin="IRTEST00001"))
         self.assertFalse(has_open_order_for_symbol([terminal, other], isin="IRTEST00001"))
         self.assertTrue(has_open_order_for_symbol([{"malformed": True}], isin="IRTEST00001"))
+
+    def test_combined_online_and_offline_order_guard_blocks_same_isin(self):
+        online = []
+        offline = [{
+            "draft_id": "draft-1",
+            "symbol_isin": "IR0TEST00001",
+            "side": "0",
+            "state": "9",
+            "draft_state": "9",
+            "volume": 91,
+        }]
+        self.assertTrue(has_any_active_or_unknown_order_for_isin(
+            online, offline, isin="IR0TEST00001",
+            online_list_available=True, offline_list_available=True,
+        ))
+
+    def test_combined_order_guard_allows_different_isin_only_when_both_lists_are_verified(self):
+        offline = [{"draft_id":"draft-2","symbol_isin":"IROTHER00001","side":"0","state":"9"}]
+        self.assertFalse(has_any_active_or_unknown_order_for_isin(
+            [], offline, isin="IR0TEST00001",
+            online_list_available=True, offline_list_available=True,
+        ))
+        self.assertTrue(has_any_active_or_unknown_order_for_isin(
+            [], offline, isin="IR0TEST00001",
+            online_list_available=True, offline_list_available=False,
+        ))
+
+    def test_combined_order_guard_blocks_unknown_rows_and_missing_isin(self):
+        self.assertTrue(has_any_active_or_unknown_order_for_isin(
+            [], [{"draft_id":"draft-3","side":"0"}], isin="IR0TEST00001",
+            online_list_available=True, offline_list_available=True,
+        ))
+        self.assertTrue(has_any_active_or_unknown_order_for_isin(
+            [], [None], isin="IR0TEST00001",
+            online_list_available=True, offline_list_available=True,
+        ))
+        self.assertTrue(has_any_active_or_unknown_order_for_isin(
+            None, [], isin="IR0TEST00001",
+            online_list_available=True, offline_list_available=True,
+        ))
 
     def test_gateway_does_not_submit_when_live_disabled(self):
         class FakeContext:
