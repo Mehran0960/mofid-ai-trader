@@ -291,6 +291,24 @@ def _probe_broker_schema(context, token: str, isin: str) -> dict[str, Any]:
             result["quote_field_names"] = sorted(
                 str(k)[:80] for k in matches[0].keys()
             ) if len(matches) == 1 else []
+            if len(matches) == 1:
+                selected_fields = (
+                    "askPrice", "bestBuyPrice", "bestBuyQuantity",
+                    "bestSellPrice", "bestSellQuantity", "bidPrice",
+                    "highAllowedPrice", "lowAllowedPrice", "maxValidBuyVolume",
+                    "maxValidSellVolume", "minValidBuyVolume", "minValidSellVolume",
+                    "priceTickSize", "stateCode", "symbolState",
+                    "lastTradedDateTime", "symbolIsin",
+                )
+                result["quote_field_types"] = {
+                    key: type(matches[0][key]).__name__
+                    for key in selected_fields if key in matches[0]
+                }
+                result["quote_state_metadata"] = {
+                    key: _safe_text(matches[0].get(key), 40)
+                    for key in ("stateCode", "symbolState", "lastTradedDateTime")
+                    if matches[0].get(key) is not None
+                }
         else:
             result["quote_match_count"] = 0
             result["quote_field_names"] = []
@@ -304,6 +322,12 @@ def _probe_broker_schema(context, token: str, isin: str) -> dict[str, Any]:
         result["money_field_names"] = sorted(
             str(k)[:80] for k in money_payload.keys()
         ) if isinstance(money_payload, Mapping) else []
+        if isinstance(money_payload, Mapping):
+            result["money_field_types"] = {
+                key: type(money_payload[key]).__name__
+                for key in ("buyPowerT0", "t0", "buyPowerT1", "t1")
+                if key in money_payload
+            }
     except RuntimeError as exc:
         result["money_error"] = str(exc)
     except Exception:
@@ -327,9 +351,52 @@ def _single_visible_locator(page, selector: str, error_code: str):
     return visible[0]
 
 
+def _search_control_diagnostics(page) -> list[dict[str, str]]:
+    """Collect selector metadata only; never inspect input values or text content."""
+    try:
+        rows = page.locator("input, textarea, [role='combobox']").evaluate_all(
+            """elements => elements.slice(0,40).map(element => {
+              const rect = element.getBoundingClientRect();
+              const style = getComputedStyle(element);
+              const visible = rect.width > 0 && rect.height > 0 &&
+                style.display !== "none" && style.visibility !== "hidden";
+              return {
+                tag: String(element.tagName || "").toLowerCase(),
+                type: String(element.getAttribute("type") || ""),
+                data_cy: String(element.getAttribute("data-cy") || ""),
+                name: String(element.getAttribute("name") || ""),
+                placeholder: String(element.getAttribute("placeholder") || ""),
+                aria_label: String(element.getAttribute("aria-label") || ""),
+                role: String(element.getAttribute("role") || ""),
+                class_name: String(typeof element.className === "string" ? element.className : ""),
+                visible: String(visible),
+                disabled: String(Boolean(element.disabled))
+              };
+            })"""
+        )
+    except Exception:
+        return []
+    keys = {
+        "tag", "type", "data_cy", "name", "placeholder",
+        "aria_label", "role", "class_name", "visible", "disabled",
+    }
+    return [
+        {key: _safe_text(row.get(key), 100) for key in keys if key in row}
+        for row in rows if isinstance(row, dict)
+    ][:40]
+
+
 def _open_buy_ticket(page, symbol_name: str) -> None:
     _single_visible_locator(page, SEARCH_MENU, "SYMBOL_SEARCH_MENU").click(timeout=8_000)
-    _single_visible_locator(page, SEARCH_INPUT, "SYMBOL_SEARCH_INPUT").fill(symbol_name)
+    page.wait_for_timeout(500)
+    try:
+        search = _single_visible_locator(page, SEARCH_INPUT, "SYMBOL_SEARCH_INPUT")
+    except RuntimeError:
+        print("SEARCH_CONTROLS_SAFE_JSON=" + json.dumps(
+            _search_control_diagnostics(page), ensure_ascii=False, sort_keys=True
+        ))
+        raise
+    search.fill(symbol_name)
 
     items = page.locator(SEARCH_ITEMS)
     exact = []
