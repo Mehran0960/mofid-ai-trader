@@ -17,6 +17,8 @@ from urllib.parse import urlparse, urlsplit
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
+from .market_sessions import classify_instrument
+
 APP_URL = "https://d.easytrader.ir/"
 API_BASE = "https://api-mts.orbis.easytrader.ir"
 USER_SELECTOR = "#user-name"
@@ -221,20 +223,35 @@ def _resolve_ayar(context, token: str) -> tuple[str, str]:
     rows = payload.get("symbols") if isinstance(payload, Mapping) else None
     if not isinstance(rows, list):
         raise RuntimeError("BROKER_SYMBOL_CATALOGUE_SCHEMA_INVALID")
-    matches = []
+    matches_by_isin: dict[str, str] = {}
     for row in rows:
         if not isinstance(row, Mapping) or row.get("isActive") is not True:
             continue
         name = _safe_text(row.get("symbolName"), 80)
-        title = _safe_text(row.get("symbolTitle"), 120)
         isin = _safe_text(row.get("symbolIsin"), 40).upper()
-        if EXPECTED_SYMBOL in _normalise(name + title) and re.fullmatch(
-            r"IR[A-Z0-9]{10}", isin
-        ):
-            matches.append((name, isin))
-    if len(matches) != 1:
-        raise RuntimeError("AYAR_ACTIVE_CATALOGUE_MATCH_NOT_UNIQUE")
-    return matches[0]
+        if _normalise(name) != _normalise(EXPECTED_SYMBOL):
+            continue
+        if not re.fullmatch(r"IR[A-Z0-9]{10}", isin):
+            continue
+        metadata = " ".join(
+            _safe_text(row.get(key), 100)
+            for key in (
+                "symbolTitle", "marketName", "marketType", "boardName",
+                "symbolType", "instrumentType", "groupName", "category",
+                "industryName",
+            )
+        )
+        if classify_instrument(name, metadata) != "gold_silver":
+            continue
+        # The catalogue may repeat a single instrument in multiple sections.
+        matches_by_isin.setdefault(isin, name)
+
+    if len(matches_by_isin) != 1:
+        raise RuntimeError(
+            "AYAR_EXACT_ACTIVE_GOLD_FUND_MATCH_COUNT_" + str(len(matches_by_isin))
+        )
+    isin, name = next(iter(matches_by_isin.items()))
+    return name, isin
 
 
 def _probe_broker_schema(context, token: str, isin: str) -> dict[str, Any]:
