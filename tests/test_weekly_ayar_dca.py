@@ -8,6 +8,7 @@ from mofid.weekly_ayar_dca import (
     _normalise,
     _request_with_retries,
     _resolve_ayar,
+    _search_control_diagnostics,
     _single_visible_locator,
     inspect_modes,
 )
@@ -229,6 +230,32 @@ class SingleVisibleLocatorTests(unittest.TestCase):
         page = _VisiblePage([_VisibleCandidate(False)])
         with self.assertRaisesRegex(RuntimeError, "SEARCH_INPUT_VISIBLE_COUNT_0"):
             _single_visible_locator(page, "input.search", "SEARCH_INPUT")
+
+
+
+class _DiagnosticsLocator:
+    def evaluate_all(self, script):
+        return [{
+            "tag": "input",
+            "type": "text",
+            "data_cy": "layout-search-input",
+            "placeholder": "جست‌وجو",
+            "value": "MUST_NOT_BE_RETAINED",
+        }]
+
+
+class _DiagnosticsPage:
+    def locator(self, selector):
+        return _DiagnosticsLocator()
+
+
+class SearchDiagnosticsSafetyTests(unittest.TestCase):
+    def test_search_diagnostics_keep_metadata_but_never_field_values(self):
+        rows = _search_control_diagnostics(_DiagnosticsPage())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["data_cy"], "layout-search-input")
+        self.assertNotIn("value", rows[0])
+        self.assertNotIn("MUST_NOT_BE_RETAINED", str(rows))
 
 
 class WeeklyAyarDcaProbeTests(unittest.TestCase):
