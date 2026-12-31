@@ -69,6 +69,27 @@ def _is_authenticated_shell(page) -> bool:
         return False
 
 
+def _auth_diagnostic(page) -> dict[str, Any]:
+    """Return only non-sensitive authentication-state metadata."""
+    try:
+        parsed = urlsplit(page.url)
+        return {
+            "host": parsed.hostname or "",
+            "scheme": parsed.scheme,
+            "password_field_count": page.locator('input[type="password"]').count(),
+            "username_field_count": page.locator(USER_SELECTOR).count(),
+            "login_button_count": page.locator(LOGIN_SUBMIT_SELECTOR).count(),
+            "success_marker_visible": page.locator(LOGIN_SUCCESS_SELECTOR).count() == 1
+                and page.locator(LOGIN_SUCCESS_SELECTOR).first.is_visible(),
+            "otp_field_count": page.locator(
+                'input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="code" i]'
+            ).count(),
+            "alert_element_count": page.locator('[role="alert"], .alert, .error-message').count(),
+        }
+    except Exception:
+        return {"diagnostic": "unavailable"}
+
+
 def _wait_for_authenticated_shell(page, timeout_ms: int) -> bool:
     deadline = time.monotonic() + max(0, timeout_ms) / 1000
     while True:
