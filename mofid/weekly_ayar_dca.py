@@ -155,16 +155,69 @@ def _headers(token: str) -> dict[str, str]:
     }
 
 
+RETRYABLE_HTTP_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504})
+
+
+def _request_with_retries(
+    context,
+    method: str,
+    url: str,
+    *,
+    headers: dict[str, str],
+    data: str | None = None,
+    attempts: int = 3,
+    timeout_ms: int = 30_000,
+):
+    """Retry transient broker API timeouts without exposing response contents."""
+    if method not in {"get", "post"} or attempts < 1:
+        raise RuntimeError("BROKER_API_RETRY_CONFIGURATION_INVALID")
+    request_method = getattr(context.request, method)
+    for attempt in range(attempts):
+        try:
+            kwargs = {"headers": headers, "timeout": timeout_ms}
+            if data is not None:
+                kwargs["data"] = data
+            response = request_method(url, **kwargs)
+        except Exception as exc:
+            message = str(exc).upper()
+            retryable = (
+                isinstance(exc, PlaywrightTimeoutError)
+                or "ETIMEDOUT" in message
+                or "TIMED OUT" in message
+                or "TIMEOUT" in message
+            )
+            if retryable and attempt + 1 < attempts:
+                time.sleep(0.75 * (attempt + 1))
+                continue
+            if retryable:
+                raise RuntimeError("BROKER_API_REQUEST_TIMEOUT") from None
+            raise RuntimeError(
+                "BROKER_API_REQUEST_FAILED_" + type(exc).__name__.upper()
+            ) from None
+
+        status = int(response.status)
+        if status in RETRYABLE_HTTP_STATUSES and attempt + 1 < attempts:
+            time.sleep(0.75 * (attempt + 1))
+            continue
+        if status != 200:
+            raise RuntimeError("BROKER_API_HTTP_" + str(status))
+        return response
+
+    raise RuntimeError("BROKER_API_RETRIES_EXHAUSTED")
+
+
 def _resolve_ayar(context, token: str) -> tuple[str, str]:
-    response = context.request.post(
+    response = _request_with_retries(
+        context,
+        "post",
         API_BASE + "/symbols/api/symbols/all",
         data=json.dumps({"hash": "null"}),
         headers={**_headers(token), "Content-Type": "application/json"},
-        timeout=15_000,
     )
-    if int(response.status) != 200:
-        raise RuntimeError("BROKER_SYMBOL_CATALOGUE_HTTP_" + str(response.status))
-    payload = response.json()
+    try:
+        payload = response.json()
+    except Exception:
+        raise RuntimeError("BROKER_SYMBOL_CATALOGUE_JSON_INVALID") from None
     rows = payload.get("symbols") if isinstance(payload, Mapping) else None
     if not isinstance(rows, list):
         raise RuntimeError("BROKER_SYMBOL_CATALOGUE_SCHEMA_INVALID")
@@ -188,16 +241,22 @@ def _probe_broker_schema(context, token: str, isin: str) -> dict[str, Any]:
     """Report only field names for the AYAR quote and account-money responses."""
     result: dict[str, Any] = {}
     headers = _headers(token)
-    quote_response = context.request.post(
-        API_BASE + "/symbols/api/marketdata/v2",
-        data=json.dumps([isin]),
-        headers={**headers, "Content-Type": "application/json"},
-        timeout=15_000,
-    )
-    if int(quote_response.status) != 200:
-        result["quote_http_status"] = int(quote_response.status)
-    else:
+    try:
+        quote_response = _request_with_retries(
+            context,
+            "post",
+            API_BASE + "/symbols/api/marketdata/v2",
+            data=json.dumps([isin]),
+            headers={**headers, "Content-Type": "application/json"},
+        )
         payload = quote_response.json()
+    except RuntimeError as exc:
+        result["quote_error"] = str(exc)
+        payload = None
+    except Exception:
+        result["quote_error"] = "BROKER_QUOTE_JSON_INVALID"
+        payload = None
+    if payload is not None:
         rows = payload if isinstance(payload, list) else (
             payload.get("marketData") if isinstance(payload, Mapping) else None
         )
@@ -219,19 +278,19 @@ def _probe_broker_schema(context, token: str, isin: str) -> dict[str, Any]:
             result["quote_match_count"] = 0
             result["quote_field_names"] = []
 
-    money_response = context.request.get(
-        API_BASE + "/easy/api/money",
-        headers=headers,
-        timeout=15_000,
-    )
-    if int(money_response.status) != 200:
-        result["money_http_status"] = int(money_response.status)
-    else:
+    try:
+        money_response = _request_with_retries(
+            context, "get", API_BASE + "/easy/api/money", headers=headers
+        )
         money_payload = money_response.json()
         result["money_payload_type"] = type(money_payload).__name__
         result["money_field_names"] = sorted(
             str(k)[:80] for k in money_payload.keys()
         ) if isinstance(money_payload, Mapping) else []
+    except RuntimeError as exc:
+        result["money_error"] = str(exc)
+    except Exception:
+        result["money_error"] = "BROKER_MONEY_JSON_INVALID"
     return result
 
 
