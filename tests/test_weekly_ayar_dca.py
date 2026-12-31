@@ -1,6 +1,14 @@
 import unittest
+from unittest.mock import patch
 
-from mofid.weekly_ayar_dca import KNOWN_MODES, _normalise, inspect_modes
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+from mofid.weekly_ayar_dca import (
+    KNOWN_MODES,
+    _normalise,
+    _request_with_retries,
+    inspect_modes,
+)
 
 
 class _FakeTab:
@@ -61,6 +69,73 @@ class _FakeTabs:
 
     def nth(self, index):
         return _FakeTab(self.page, self.page.labels[index])
+
+
+
+class _FakeResponse:
+    def __init__(self, status=200):
+        self.status = status
+
+
+class _RequestSequence:
+    def __init__(self, outcomes):
+        self.outcomes = list(outcomes)
+        self.calls = []
+
+    def post(self, url, **kwargs):
+        self.calls.append((url, kwargs))
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+class _RequestContext:
+    def __init__(self, outcomes):
+        self.request = _RequestSequence(outcomes)
+
+
+class BrokerApiRetryTests(unittest.TestCase):
+    def test_retries_timeout_and_transient_server_status(self):
+        context = _RequestContext([
+            PlaywrightTimeoutError("temporary timeout"),
+            _FakeResponse(status=503),
+            _FakeResponse(status=200),
+        ])
+        with patch("mofid.weekly_ayar_dca.time.sleep") as sleep:
+            response = _request_with_retries(
+                context, "post", "https://example.invalid/read",
+                headers={"Accept": "application/json"}, data="{}",
+            )
+        self.assertEqual(response.status, 200)
+        self.assertEqual(len(context.request.calls), 3)
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(context.request.calls[0][1]["timeout"], 30_000)
+
+    def test_fails_closed_after_repeated_timeouts(self):
+        context = _RequestContext([
+            PlaywrightTimeoutError("timeout"),
+            PlaywrightTimeoutError("timeout"),
+            PlaywrightTimeoutError("timeout"),
+        ])
+        with patch("mofid.weekly_ayar_dca.time.sleep"):
+            with self.assertRaisesRegex(RuntimeError, "BROKER_API_REQUEST_TIMEOUT"):
+                _request_with_retries(
+                    context, "post", "https://example.invalid/read",
+                    headers={"Accept": "application/json"},
+                )
+        self.assertEqual(len(context.request.calls), 3)
+
+    def test_does_not_retry_permanent_http_error(self):
+        context = _RequestContext([_FakeResponse(status=401), _FakeResponse(status=200)])
+        with patch("mofid.weekly_ayar_dca.time.sleep") as sleep:
+            with self.assertRaisesRegex(RuntimeError, "BROKER_API_HTTP_401"):
+                _request_with_retries(
+                    context, "post", "https://example.invalid/read",
+                    headers={"Accept": "application/json"},
+                )
+        self.assertEqual(len(context.request.calls), 1)
+        sleep.assert_not_called()
 
 
 class WeeklyAyarDcaProbeTests(unittest.TestCase):
