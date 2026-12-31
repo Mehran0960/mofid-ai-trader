@@ -172,7 +172,11 @@ def _headers(token: str) -> dict[str, str]:
     }
 
 
-RETRYABLE_HTTP_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504})
+# A single bounded retry is allowed for 403 on this read-only broker catalogue/
+# quote API because the same authenticated session has previously returned
+# transient edge denials. Persistent 403 remains a hard stop; no mutation API
+# is called by this module.
+RETRYABLE_HTTP_STATUSES = frozenset({403, 408, 425, 429, 500, 502, 503, 504})
 
 
 def _request_with_retries(
