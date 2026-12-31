@@ -382,6 +382,8 @@ def _probe_broker_schema(context, token: str, isin: str) -> dict[str, Any]:
     """Report only field names for the AYAR quote and account-money responses."""
     result: dict[str, Any] = {}
     headers = _headers(token)
+    quote_row: Mapping[str, Any] | None = None
+    money_payload: Mapping[str, Any] | None = None
     try:
         quote_response = _request_with_retries(
             context,
@@ -412,6 +414,7 @@ def _probe_broker_schema(context, token: str, isin: str) -> dict[str, Any]:
                 and str(row.get("symbolIsin") or "").strip().upper() == isin
             ]
             result["quote_match_count"] = len(matches)
+            quote_row = matches[0] if len(matches) == 1 else None
             result["quote_field_names"] = sorted(
                 str(k)[:80] for k in matches[0].keys()
             ) if len(matches) == 1 else []
@@ -442,7 +445,9 @@ def _probe_broker_schema(context, token: str, isin: str) -> dict[str, Any]:
             context, "get", API_BASE + "/easy/api/money", headers=headers
         )
         money_payload = money_response.json()
-        result["money_payload_type"] = type(money_payload).__name__
+        if not isinstance(money_payload, Mapping):
+            money_payload = None
+        result["money_payload_type"] = type(money_response.json()).__name__
         result["money_field_names"] = sorted(
             str(k)[:80] for k in money_payload.keys()
         ) if isinstance(money_payload, Mapping) else []
@@ -456,6 +461,10 @@ def _probe_broker_schema(context, token: str, isin: str) -> dict[str, Any]:
         result["money_error"] = str(exc)
     except Exception:
         result["money_error"] = "BROKER_MONEY_JSON_INVALID"
+
+    policy = _evaluate_dca_policy(quote_row, money_payload)
+    result["dca_policy_status"] = policy["status"]
+    result["dca_policy_reason"] = policy["reason"]
     return result
 
 
@@ -830,6 +839,8 @@ def main() -> int:
                 print("BROKER_SCHEMA_SAFE_JSON=" + json.dumps(
                     broker_schema, ensure_ascii=False, sort_keys=True
                 ))
+                print("DCA_POLICY_STATUS=" + str(broker_schema.get("dca_policy_status", "BLOCKED")))
+                print("DCA_POLICY_REASON=" + str(broker_schema.get("dca_policy_reason", "POLICY_RESULT_UNAVAILABLE")))
                 _open_buy_ticket(page, symbol_name)
                 print("STAGE=AYAR_TICKET_OPEN")
                 result = inspect_modes(page, symbol_name)
