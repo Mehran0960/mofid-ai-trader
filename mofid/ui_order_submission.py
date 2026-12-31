@@ -17,7 +17,7 @@ from .order_execution import (
     OrderDecision,
     OrderDraft,
     OrderSubmissionUncertain,
-    has_open_order_for_symbol,
+    has_any_active_or_unknown_order_for_isin,
 )
 from .order_form_probe import BUY_SUBMIT, SELL_SUBMIT
 from .ui_order_execution import prepare_ui_order
@@ -37,7 +37,7 @@ def _raw_order_id(row: Mapping[str, object]) -> str | None:
     if isinstance(nested, Mapping):
         sources.append(nested)
     for source in sources:
-        for key in ("orderId", "id", "orderNumber", "orderNo"):
+        for key in ("orderId", "id", "orderNumber", "orderNo", "draft_id", "draftId"):
             value = source.get(key)
             if value is not None and str(value).strip():
                 return normalise_label(value)
@@ -71,7 +71,8 @@ def submit_ui_order_once(
     release: AutonomousReleaseContext,
     *,
     read_open_orders: Callable[[], Sequence[Mapping[str, object]]],
-    pre_submit_revalidate: Callable[[OrderDraft, OrderDecision], bool],
+    read_offline_orders: Callable[[], Sequence[Mapping[str, object]]] | None = None,
+    pre_submit_revalidate: Callable[[OrderDraft, OrderDecision], bool] | None = None,
     catalogue: Sequence[Mapping[str, object]],
     reconcile: Callable[[object, Sequence[Mapping[str, object]]], dict],
     timeout_ms: int = 8_000,
@@ -87,8 +88,15 @@ def submit_ui_order_once(
         return UiOrderSubmissionResult("BLOCKED", reason="LIVE_ONLINE_CHANNEL_REQUIRED")
     if not _live_submit_switches_open():
         return UiOrderSubmissionResult("BLOCKED", reason="LIVE_SUBMIT_SWITCH_OFF_OR_KILL_SWITCH_ON")
-    if not callable(read_open_orders) or not callable(pre_submit_revalidate):
-        return UiOrderSubmissionResult("BLOCKED", reason="PRE_SUBMIT_REVALIDATION_CALLBACK_REQUIRED")
+    if (
+        not callable(read_open_orders)
+        or not callable(read_offline_orders)
+        or not callable(pre_submit_revalidate)
+    ):
+        return UiOrderSubmissionResult(
+            "BLOCKED",
+            reason="ONLINE_OFFLINE_ORDER_AND_ACCOUNT_REVALIDATION_REQUIRED",
+        )
 
     checked_at = now or datetime.now(release.now.tzinfo)
     if checked_at.tzinfo is None or checked_at.utcoffset() is None:
@@ -111,13 +119,27 @@ def submit_ui_order_once(
 
     try:
         before_rows = list(read_open_orders())
+        before_offline_rows = list(read_offline_orders())
     except Exception as exc:
-        return UiOrderSubmissionResult("BLOCKED", reason="INITIAL_ORDER_BOOK_READ_" + type(exc).__name__)
+        return UiOrderSubmissionResult(
+            "BLOCKED", reason="INITIAL_ONLINE_OR_OFFLINE_ORDER_READ_" + type(exc).__name__
+        )
     before_ids = _order_id_set(before_rows)
-    if before_ids is None:
-        return UiOrderSubmissionResult("BLOCKED", reason="INITIAL_ORDER_BOOK_SCHEMA_UNCERTAIN")
-    if has_open_order_for_symbol(before_rows, isin=draft.isin):
-        return UiOrderSubmissionResult("BLOCKED", reason="EXISTING_OR_UNKNOWN_OPEN_ORDER_FOR_SYMBOL")
+    before_offline_ids = _order_id_set(before_offline_rows)
+    if before_ids is None or before_offline_ids is None:
+        return UiOrderSubmissionResult(
+            "BLOCKED", reason="INITIAL_ONLINE_OR_OFFLINE_ORDER_SCHEMA_UNCERTAIN"
+        )
+    if has_any_active_or_unknown_order_for_isin(
+        before_rows,
+        before_offline_rows,
+        isin=draft.isin,
+        online_list_available=True,
+        offline_list_available=True,
+    ):
+        return UiOrderSubmissionResult(
+            "BLOCKED", reason="EXISTING_OR_UNKNOWN_ONLINE_OR_OFFLINE_ORDER_FOR_SYMBOL"
+        )
 
     try:
         prepared = prepare_ui_order(page, draft, decision, timeout_ms=timeout_ms)
@@ -131,15 +153,29 @@ def submit_ui_order_once(
     # Refresh the order book and account/market checks after the form is filled.
     try:
         latest_rows = list(read_open_orders())
+        latest_offline_rows = list(read_offline_orders())
     except Exception as exc:
-        return UiOrderSubmissionResult("BLOCKED", reason="PRE_SUBMIT_ORDER_BOOK_READ_" + type(exc).__name__)
+        return UiOrderSubmissionResult(
+            "BLOCKED", reason="PRE_SUBMIT_ONLINE_OR_OFFLINE_ORDER_READ_" + type(exc).__name__
+        )
     latest_ids = _order_id_set(latest_rows)
-    if latest_ids is None:
-        return UiOrderSubmissionResult("BLOCKED", reason="PRE_SUBMIT_ORDER_BOOK_SCHEMA_UNCERTAIN")
-    if latest_ids != before_ids:
+    latest_offline_ids = _order_id_set(latest_offline_rows)
+    if latest_ids is None or latest_offline_ids is None:
+        return UiOrderSubmissionResult(
+            "BLOCKED", reason="PRE_SUBMIT_ONLINE_OR_OFFLINE_ORDER_SCHEMA_UNCERTAIN"
+        )
+    if latest_ids != before_ids or latest_offline_ids != before_offline_ids:
         return UiOrderSubmissionResult("BLOCKED", reason="ORDER_BOOK_CHANGED_DURING_FORM_PREPARATION")
-    if has_open_order_for_symbol(latest_rows, isin=draft.isin):
-        return UiOrderSubmissionResult("BLOCKED", reason="OPEN_ORDER_APPEARED_FOR_SYMBOL")
+    if has_any_active_or_unknown_order_for_isin(
+        latest_rows,
+        latest_offline_rows,
+        isin=draft.isin,
+        online_list_available=True,
+        offline_list_available=True,
+    ):
+        return UiOrderSubmissionResult(
+            "BLOCKED", reason="OPEN_ONLINE_OR_OFFLINE_ORDER_APPEARED_FOR_SYMBOL"
+        )
     try:
         revalidated = pre_submit_revalidate(draft, decision)
     except Exception:
