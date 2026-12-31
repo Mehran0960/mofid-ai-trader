@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: weekly-ayar-dca-mode-probe
+  group: weekly-ayar-dca-mode-probe-main
   cancel-in-progress: false
 
 jobs:
