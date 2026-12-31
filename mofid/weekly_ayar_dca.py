@@ -311,37 +311,45 @@ def _probe_broker_schema(context, token: str, isin: str) -> dict[str, Any]:
     return result
 
 
-def _open_buy_ticket(page, symbol_name: str) -> None:
-    menu = page.locator(SEARCH_MENU)
-    if menu.count() != 1 or not menu.first.is_visible():
-        raise RuntimeError("SYMBOL_SEARCH_MENU_NOT_UNIQUE")
-    menu.first.click(timeout=8_000)
+def _single_visible_locator(page, selector: str, error_code: str):
+    """Return one visible match, ignoring hidden responsive duplicates."""
+    locator = page.locator(selector)
+    visible = []
+    for index in range(locator.count()):
+        candidate = locator.nth(index)
+        try:
+            if candidate.is_visible():
+                visible.append(candidate)
+        except Exception:
+            continue
+    if len(visible) != 1:
+        raise RuntimeError(error_code + "_VISIBLE_COUNT_" + str(len(visible)))
+    return visible[0]
 
-    search = page.locator(SEARCH_INPUT)
-    if search.count() != 1 or not search.first.is_visible():
-        raise RuntimeError("SYMBOL_SEARCH_INPUT_NOT_UNIQUE")
-    search.first.fill(symbol_name)
+
+def _open_buy_ticket(page, symbol_name: str) -> None:
+    _single_visible_locator(page, SEARCH_MENU, "SYMBOL_SEARCH_MENU").click(timeout=8_000)
+    _single_visible_locator(page, SEARCH_INPUT, "SYMBOL_SEARCH_INPUT").fill(symbol_name)
 
     items = page.locator(SEARCH_ITEMS)
-    items.first.wait_for(state="visible", timeout=10_000)
     exact = []
     for index in range(items.count()):
         item = items.nth(index)
-        label = _safe_text(item.inner_text(timeout=3_000), 120)
+        try:
+            if not item.is_visible():
+                continue
+            label = _safe_text(item.inner_text(timeout=3_000), 120)
+        except Exception:
+            continue
         if _normalise(label) == _normalise(symbol_name):
             exact.append(item)
     if len(exact) != 1:
-        raise RuntimeError("EXACT_AYAR_SEARCH_RESULT_NOT_UNIQUE")
+        raise RuntimeError("EXACT_AYAR_SEARCH_RESULT_VISIBLE_COUNT_" + str(len(exact)))
     exact[0].click(timeout=8_000)
 
-    buy = page.locator(BUY_PANEL)
-    if buy.count() != 1 or not buy.first.is_visible():
-        raise RuntimeError("BUY_PANEL_NOT_UNIQUE")
-    buy.first.click(timeout=8_000)
-    header = page.locator(FORM_SYMBOL)
-    if header.count() != 1:
-        raise RuntimeError("ORDER_TICKET_HEADER_NOT_UNIQUE")
-    if _normalise(header.first.inner_text(timeout=3_000)) != _normalise(symbol_name):
+    _single_visible_locator(page, BUY_PANEL, "BUY_PANEL").click(timeout=8_000)
+    header = _single_visible_locator(page, FORM_SYMBOL, "ORDER_TICKET_HEADER")
+    if _normalise(header.inner_text(timeout=3_000)) != _normalise(symbol_name):
         raise RuntimeError("ORDER_TICKET_SYMBOL_MISMATCH")
 
 
@@ -463,6 +471,9 @@ def main() -> int:
                 print("STAGE=AYAR_RESOLVED")
                 broker_schema = _probe_broker_schema(context, token, isin)
                 print("STAGE=BROKER_SCHEMA_READ")
+                print("BROKER_SCHEMA_SAFE_JSON=" + json.dumps(
+                    broker_schema, ensure_ascii=False, sort_keys=True
+                ))
                 _open_buy_ticket(page, symbol_name)
                 print("STAGE=AYAR_TICKET_OPEN")
                 result = inspect_modes(page, symbol_name)
