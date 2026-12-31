@@ -49,13 +49,17 @@ class WeeklyAyarDcaPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(DcaPolicyError, "TIMEZONE_AWARE"):
             iran_week_key(datetime(2026, 12, 30, 10, 0))
 
-    def test_evaluation_window_uses_ayar_gold_fund_session(self):
+    def test_evaluation_window_uses_shared_gold_fund_calendar(self):
         self.assertTrue(is_dca_evaluation_window(dca_time(26, 12, 5)))  # Saturday
         self.assertTrue(is_dca_evaluation_window(dca_time(30, 17, 55)))  # Wednesday
-        self.assertFalse(is_dca_evaluation_window(dca_time(31, 12, 30)))  # Thursday
-        self.assertFalse(is_dca_evaluation_window(dca_time(30, 11, 59)))  # Before session
-        self.assertFalse(is_dca_evaluation_window(dca_time(30, 12, 4)))  # Opening buffer
+        self.assertTrue(is_dca_evaluation_window(dca_time(31, 12, 5)))  # Thursday
+        self.assertTrue(is_dca_evaluation_window(dca_time(31, 14, 55)))  # Thursday close buffer
+        self.assertFalse(is_dca_evaluation_window(dca_time(31, 14, 56)))  # After Thursday window
+        self.assertFalse(is_dca_evaluation_window(dca_time(31, 15, 0)))  # Thursday close
+        self.assertFalse(is_dca_evaluation_window(dca_time(31, 11, 59)))  # Before session
+        self.assertFalse(is_dca_evaluation_window(dca_time(31, 12, 4)))  # Opening buffer
         self.assertFalse(is_dca_evaluation_window(dca_time(30, 17, 56)))  # Closing buffer
+        self.assertFalse(is_dca_evaluation_window(dca_time(1, 12, 30)))  # Friday
 
     def test_attempt_lock_blocks_any_state_after_submit_or_unknown(self):
         now = dca_time(30)
