@@ -443,10 +443,29 @@ def _search_control_diagnostics(page) -> list[dict[str, str]]:
 
 
 def _open_buy_ticket(page, symbol_name: str) -> None:
-    # The login redirect can finish before the Angular shell is hydrated.
-    page.locator('li[data-cy="portfolio-menu-icon"]').first.wait_for(
-        state="visible", timeout=15_000
+    # Mirror the already-proven read-only account flow: open the portfolio tab
+    # once so the Angular shell, search route and lazy-loaded controls hydrate.
+    portfolio = _single_visible_locator(
+        page, 'li[data-cy="portfolio-menu-icon"]', "PORTFOLIO_MENU"
     )
+    portfolio.click(timeout=8_000)
+    page.wait_for_timeout(2_500)
+    try:
+        page.wait_for_function(
+            """() => [...document.querySelectorAll('table, [role="grid"], .ag-root')]
+              .some(root => {
+                const rect = root.getBoundingClientRect();
+                const style = getComputedStyle(root);
+                return rect.width > 0 && rect.height > 0 &&
+                  style.display !== "none" && style.visibility !== "hidden";
+              })""",
+            timeout=8_000,
+        )
+    except PlaywrightTimeoutError:
+        # Some accounts render an alternate portfolio grid; the known menu
+        # and active page are sufficient to continue to the symbol search.
+        pass
+
     _single_visible_locator(page, SEARCH_MENU, "SYMBOL_SEARCH_MENU").click(timeout=8_000)
     try:
         page.wait_for_function(
