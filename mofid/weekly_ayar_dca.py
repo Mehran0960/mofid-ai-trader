@@ -7,17 +7,21 @@ credentials, bearer tokens, field values, balances, or private order data.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sys
 import time
+from datetime import datetime
 from typing import Any, Mapping
 from urllib.parse import urlparse, urlsplit
+from zoneinfo import ZoneInfo
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 from .market_sessions import classify_instrument
+from .weekly_ayar_dca_policy import DcaPolicyError, calculate_weekly_order
 
 APP_URL = "https://d.easytrader.ir/"
 LOGIN_URL = "https://login.emofid.com/Login"
@@ -40,6 +44,9 @@ BUY_SUBMIT = '[data-cy="oms-order-form-submit-button-buy"]'
 
 EXPECTED_SYMBOL = "عیار"
 KNOWN_MODES = ("عادی", "هوشمند", "آفلاین")
+TEHRAN = ZoneInfo("Asia/Tehran")
+PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")
+ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
 
 
 def _safe_text(value: object, max_len: int = 100) -> str:
@@ -280,6 +287,95 @@ def _resolve_ayar(context, token: str) -> tuple[str, str]:
         )
     isin, name = next(iter(matches_by_isin.items()))
     return name, isin
+
+
+def _integer_field(source: Mapping[str, Any], *keys: str) -> int | None:
+    for key in keys:
+        raw = source.get(key)
+        if raw is None or isinstance(raw, bool):
+            continue
+        text = str(raw).strip().translate(PERSIAN_DIGITS).translate(ARABIC_DIGITS)
+        text = text.replace(",", "").replace("٬", "").replace(" ", "")
+        try:
+            number = float(text)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(number) and number >= 0 and number.is_integer():
+            return int(number)
+    return None
+
+
+def _quote_age_seconds(value: object, now: datetime) -> float | None:
+    text = _safe_text(value, 80)
+    if not text:
+        return None
+    try:
+        timestamp = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+        timestamp = timestamp.replace(tzinfo=TEHRAN)
+    return (now.astimezone(TEHRAN) - timestamp.astimezone(TEHRAN)).total_seconds()
+
+
+def _evaluate_dca_policy(
+    quote: Mapping[str, Any] | None,
+    money: Mapping[str, Any] | None,
+    *,
+    now: datetime | None = None,
+) -> dict[str, str]:
+    """Evaluate the weekly DCA guardrails in memory; return reason codes only."""
+    if not isinstance(quote, Mapping) or not isinstance(money, Mapping):
+        return {"status": "BLOCKED", "reason": "BROKER_QUOTE_OR_MONEY_UNAVAILABLE"}
+
+    state_values = [
+        _safe_text(quote.get(key), 12).upper()
+        for key in ("stateCode", "symbolState")
+        if quote.get(key) is not None
+    ]
+    if len(state_values) < 2:
+        return {"status": "BLOCKED", "reason": "BROKER_SYMBOL_STATE_UNKNOWN"}
+    if any(value != "A" for value in state_values):
+        return {"status": "BLOCKED", "reason": "BROKER_SYMBOL_NOT_ACTIVE"}
+
+    current = now or datetime.now(TEHRAN)
+    age = _quote_age_seconds(quote.get("lastTradedDateTime"), current)
+    if age is None:
+        return {"status": "BLOCKED", "reason": "BROKER_QUOTE_TIMESTAMP_UNKNOWN"}
+
+    available_cash = _integer_field(money, "buyPowerT0")
+    if available_cash is None:
+        available_cash = _integer_field(money, "t0")
+    if available_cash is None:
+        return {"status": "BLOCKED", "reason": "AVAILABLE_BUYING_POWER_UNKNOWN"}
+
+    fields = {
+        "best_ask_rial": _integer_field(quote, "bestSellPrice", "askPrice"),
+        "best_bid_rial": _integer_field(quote, "bestBuyPrice", "bidPrice"),
+        "low_allowed_price_rial": _integer_field(quote, "lowAllowedPrice"),
+        "high_allowed_price_rial": _integer_field(quote, "highAllowedPrice"),
+        "price_tick_size_rial": _integer_field(quote, "priceTickSize"),
+        "min_quantity": _integer_field(quote, "minValidBuyVolume"),
+        "max_quantity": _integer_field(quote, "maxValidBuyVolume"),
+    }
+    if any(value is None for value in fields.values()):
+        return {"status": "BLOCKED", "reason": "BROKER_QUOTE_FIELDS_INCOMPLETE"}
+
+    try:
+        calculate_weekly_order(
+            now=current,
+            symbol=EXPECTED_SYMBOL,
+            quote_age_seconds=age,
+            available_cash_rial=available_cash,
+            **fields,
+        )
+    except DcaPolicyError as exc:
+        return {"status": "BLOCKED", "reason": str(exc)}
+    except Exception:
+        return {"status": "BLOCKED", "reason": "DCA_POLICY_EVALUATION_ERROR"}
+
+    # Deliberately discard the computed price, quantity and balances.
+    return {"status": "PASS_DRY_RUN", "reason": "POLICY_CHECKS_PASSED_NOT_SUBMITTED"}
 
 
 def _probe_broker_schema(context, token: str, isin: str) -> dict[str, Any]:
