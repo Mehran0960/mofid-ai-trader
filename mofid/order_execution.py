@@ -183,6 +183,43 @@ def has_open_order_for_symbol(
             return True
     return False
 
+def has_any_active_or_unknown_order_for_isin(
+    online_rows: object,
+    offline_rows: object,
+    *,
+    isin: str,
+    online_list_available: bool,
+    offline_list_available: bool,
+) -> bool:
+    """Fail closed across both broker order channels.
+
+    The broker's separate offline active-order endpoint is treated as active
+    until it disappears from that endpoint or an independently verified
+    terminal state is supplied. Unknown list availability or row identity
+    blocks new orders rather than risking a duplicate.
+    """
+    if (
+        not isinstance(isin, str) or not isin.strip()
+        or not online_list_available or not offline_list_available
+        or not isinstance(online_rows, list) or not isinstance(offline_rows, list)
+    ):
+        return True
+    if has_open_order_for_symbol(online_rows, isin=isin):
+        return True
+    for item in offline_rows:
+        if not isinstance(item, Mapping):
+            return True
+        row_isin = str(
+            _field(item, "symbol_isin", "symbolIsin", "isin", default="") or ""
+        ).strip()
+        if not row_isin:
+            return True
+        if row_isin == isin:
+            # Offline active-list rows are held as blocking until terminality
+            # is independently verified; numeric state codes are not guessed.
+            return True
+    return False
+
 
 def _positive_int(value: object) -> int | None:
     if isinstance(value, bool):
