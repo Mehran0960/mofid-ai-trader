@@ -134,6 +134,57 @@ def _resolve_ayar(context, token: str) -> tuple[str, str]:
     return matches[0]
 
 
+def _probe_broker_schema(context, token: str, isin: str) -> dict[str, Any]:
+    """Report only field names for the AYAR quote and account-money responses."""
+    result: dict[str, Any] = {}
+    headers = _headers(token)
+    quote_response = context.request.post(
+        API_BASE + "/symbols/api/marketdata/v2",
+        data=json.dumps([isin]),
+        headers={**headers, "Content-Type": "application/json"},
+        timeout=15_000,
+    )
+    if int(quote_response.status) != 200:
+        result["quote_http_status"] = int(quote_response.status)
+    else:
+        payload = quote_response.json()
+        rows = payload if isinstance(payload, list) else (
+            payload.get("marketData") if isinstance(payload, Mapping) else None
+        )
+        result["quote_payload_type"] = type(payload).__name__
+        result["quote_container_keys"] = sorted(
+            str(k)[:80] for k in payload.keys()
+        ) if isinstance(payload, Mapping) else []
+        if isinstance(rows, list):
+            matches = [
+                row for row in rows
+                if isinstance(row, Mapping)
+                and str(row.get("symbolIsin") or "").strip().upper() == isin
+            ]
+            result["quote_match_count"] = len(matches)
+            result["quote_field_names"] = sorted(
+                str(k)[:80] for k in matches[0].keys()
+            ) if len(matches) == 1 else []
+        else:
+            result["quote_match_count"] = 0
+            result["quote_field_names"] = []
+
+    money_response = context.request.get(
+        API_BASE + "/easy/api/money",
+        headers=headers,
+        timeout=15_000,
+    )
+    if int(money_response.status) != 200:
+        result["money_http_status"] = int(money_response.status)
+    else:
+        money_payload = money_response.json()
+        result["money_payload_type"] = type(money_payload).__name__
+        result["money_field_names"] = sorted(
+            str(k)[:80] for k in money_payload.keys()
+        ) if isinstance(money_payload, Mapping) else []
+    return result
+
+
 def _open_buy_ticket(page, symbol_name: str) -> None:
     menu = page.locator(SEARCH_MENU)
     if menu.count() != 1 or not menu.first.is_visible():
@@ -281,9 +332,11 @@ def main() -> int:
                 page = context.new_page()
                 page.set_default_timeout(15_000)
                 token = _capture_login(page, username, password)
-                symbol_name, _isin = _resolve_ayar(context, token)
+                symbol_name, isin = _resolve_ayar(context, token)
+                broker_schema = _probe_broker_schema(context, token, isin)
                 _open_buy_ticket(page, symbol_name)
                 result = inspect_modes(page, symbol_name)
+                result["broker_schema"] = broker_schema
                 print("RESULT=AYAR_BUY_MODES_PROBED")
                 print("MODE_PROBE_JSON=" + json.dumps(
                     result, ensure_ascii=False, sort_keys=True
