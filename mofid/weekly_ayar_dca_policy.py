@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from .market_sessions import SCHEDULES, market_state
+
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 WEEKLY_BUDGET_TOMAN = 500_000
@@ -17,11 +19,11 @@ MAX_QUOTE_AGE_SECONDS = 10
 MAX_SPREAD_PCT = 1.0
 CASH_BUFFER_BPS = 100
 
-# AYAR is a gold-commodity ETF: use its 12:00-18:00 continuous session,
-# not the morning equity session. Evaluate only within a conservative buffer
-# (12:05-17:55) on Saturday-Wednesday; Thursday commodity certificates do
-# not automatically imply a Thursday session for this ETF.
-IRAN_TRADING_WEEKDAYS = frozenset({5, 6, 0, 1, 2})
+# AYAR follows the shared gold/silver commodity-ETF calendar:
+# Saturday-Wednesday 12:00-18:00; Thursday 12:00-15:00.
+# DCA adds a five-minute safety buffer at both ends.
+GOLD_SILVER_SCHEDULE = SCHEDULES["gold_silver"]
+SESSION_BUFFER = timedelta(minutes=5)
 
 
 class DcaPolicyError(ValueError):
@@ -52,15 +54,27 @@ def iran_week_key(now: datetime) -> str:
 
 
 def is_dca_evaluation_window(now: datetime) -> bool:
-    """Allow checks during the regular Tehran cash-market session only."""
+    """Allow checks only inside the shared AYAR session with safety buffers."""
     if now.tzinfo is None or now.utcoffset() is None:
         return False
     local = now.astimezone(TEHRAN)
-    if local.weekday() not in IRAN_TRADING_WEEKDAYS:
+    if market_state("gold_silver", local) != "OPEN":
         return False
-    # Keep a buffer after AYAR's commodity-fund open and before its close.
-    # This intentionally excludes pre-open, the final minutes and Thursdays.
-    return time(12, 5) <= local.time().replace(tzinfo=None) <= time(17, 55)
+
+    open_after_buffer = (
+        datetime.combine(local.date(), GOLD_SILVER_SCHEDULE.open_start, tzinfo=TEHRAN)
+        + SESSION_BUFFER
+    ).time()
+    if local.weekday() == 3:
+        close_time = GOLD_SILVER_SCHEDULE.thursday_close or GOLD_SILVER_SCHEDULE.close
+    else:
+        close_time = GOLD_SILVER_SCHEDULE.close
+    close_before_buffer = (
+        datetime.combine(local.date(), close_time, tzinfo=TEHRAN)
+        - SESSION_BUFFER
+    ).time()
+    local_clock = local.time().replace(tzinfo=None)
+    return open_after_buffer <= local_clock <= close_before_buffer
 
 
 def weekly_attempt_is_blocked(
