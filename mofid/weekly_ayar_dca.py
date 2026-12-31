@@ -351,6 +351,48 @@ def _single_visible_locator(page, selector: str, error_code: str):
     return visible[0]
 
 
+def _navigation_diagnostics(page) -> dict[str, Any]:
+    """Collect safe readiness metadata for the broker navigation shell."""
+    try:
+        return page.evaluate(
+            """() => {
+              const wanted = [
+                'li[data-cy="search-menu-icon"]',
+                'li[data-cy="portfolio-menu-icon"]'
+              ];
+              const rows = wanted.flatMap(selector =>
+                [...document.querySelectorAll(selector)].slice(0,4).map(element => {
+                  const rect = element.getBoundingClientRect();
+                  const style = getComputedStyle(element);
+                  return {
+                    data_cy: String(element.getAttribute("data-cy") || ""),
+                    class_name: String(typeof element.className === "string" ? element.className : ""),
+                    role: String(element.getAttribute("role") || ""),
+                    aria_expanded: String(element.getAttribute("aria-expanded") || ""),
+                    visible: String(rect.width > 0 && rect.height > 0 &&
+                      style.display !== "none" && style.visibility !== "hidden"),
+                    child_tags: [...element.children].slice(0,8).map(child =>
+                      String(child.tagName || "").toLowerCase()
+                    )
+                  };
+                })
+              );
+              const active = document.activeElement;
+              return {
+                navigation: rows,
+                active_element: active ? {
+                  tag: String(active.tagName || "").toLowerCase(),
+                  data_cy: String(active.getAttribute("data-cy") || ""),
+                  role: String(active.getAttribute("role") || "")
+                } : null,
+                document_ready_state: String(document.readyState || "")
+              };
+            }"""
+        )
+    except Exception:
+        return {"diagnostic": "unavailable"}
+
+
 def _search_control_diagnostics(page) -> list[dict[str, str]]:
     """Collect selector metadata only; never inspect input values or text content."""
     try:
@@ -387,15 +429,32 @@ def _search_control_diagnostics(page) -> list[dict[str, str]]:
 
 
 def _open_buy_ticket(page, symbol_name: str) -> None:
+    # The login redirect can finish before the Angular shell is hydrated.
+    page.locator('li[data-cy="portfolio-menu-icon"]').first.wait_for(
+        state="visible", timeout=15_000
+    )
     _single_visible_locator(page, SEARCH_MENU, "SYMBOL_SEARCH_MENU").click(timeout=8_000)
-    page.wait_for_timeout(500)
     try:
+        page.wait_for_function(
+            """() => [...document.querySelectorAll('input[data-cy="layout-search-input"]')]
+              .some(element => {
+                const rect = element.getBoundingClientRect();
+                const style = getComputedStyle(element);
+                return rect.width > 0 && rect.height > 0 &&
+                  style.display !== "none" && style.visibility !== "hidden";
+              })""",
+            timeout=10_000,
+        )
         search = _single_visible_locator(page, SEARCH_INPUT, "SYMBOL_SEARCH_INPUT")
-    except RuntimeError:
+    except Exception:
         print("SEARCH_CONTROLS_SAFE_JSON=" + json.dumps(
-            _search_control_diagnostics(page), ensure_ascii=False, sort_keys=True
+            {
+                "inputs": _search_control_diagnostics(page),
+                "navigation": _navigation_diagnostics(page),
+            },
+            ensure_ascii=False, sort_keys=True
         ))
-        raise
+        raise RuntimeError("SEARCH_INPUT_NOT_RENDERED_AFTER_MENU_OPEN") from None
     search.fill(symbol_name)
 
     items = page.locator(SEARCH_ITEMS)
