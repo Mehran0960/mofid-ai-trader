@@ -1,0 +1,305 @@
+"""Fresh, read-only broker UI probe for the weekly AYAR DCA project.
+
+This first stage discovers the live EasyTrader buy-ticket modes and their
+visible controls. It never submits, edits, or cancels an order and never logs
+credentials, bearer tokens, field values, balances, or private order data.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import time
+from typing import Any, Mapping
+from urllib.parse import urlparse
+
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import sync_playwright
+
+APP_URL = "https://d.easytrader.ir/"
+API_BASE = "https://api-mts.orbis.easytrader.ir"
+USER_SELECTOR = "#user-name"
+PASSWORD_SELECTOR = "#password"
+LOGIN_SUBMIT_SELECTOR = "#primary_form button"
+LOGIN_SUCCESS_SELECTOR = 'li[data-cy="mw-menu-icon"]'
+
+SEARCH_MENU = 'li[data-cy="search-menu-icon"]'
+SEARCH_INPUT = 'input[data-cy="layout-search-input"]'
+SEARCH_ITEMS = '[data-cy^="search-item-name-"]'
+BUY_PANEL = '[data-cy="order-buy-btn"]'
+FORM_SYMBOL = '[data-cy="order-form-header-symbol-name"]'
+MODE_TABS = "button.order-form-buy-tab.tab-button"
+PRICE_INPUT = 'input[data-cy="order-form-input-price"]'
+QUANTITY_INPUT = 'input[data-cy="order-form-input-quantity"]'
+BUY_SUBMIT = '[data-cy="oms-order-form-submit-button-buy"]'
+
+EXPECTED_SYMBOL = "عیار"
+KNOWN_MODES = ("عادی", "هوشمند", "آفلاین")
+
+
+def _safe_text(value: object, max_len: int = 100) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()[:max_len]
+
+
+def _normalise(value: object) -> str:
+    text = _safe_text(value, 200).replace("ي", "ی").replace("ك", "ک")
+    return re.sub(r"[\u200b-\u200f\u202a-\u202e\ufeff\s]+", "", text)
+
+
+def _capture_login(page, username: str, password: str) -> str:
+    token_holder: dict[str, str] = {}
+
+    def on_request(request) -> None:
+        try:
+            if "api-mts.orbis.easytrader.ir" not in request.url:
+                return
+            value = request.headers.get("authorization", "")
+            if value.startswith("Bearer ") and len(value) > 500:
+                token_holder["token"] = value[7:]
+        except Exception:
+            return
+
+    page.on("request", on_request)
+    page.goto(APP_URL, wait_until="domcontentloaded", timeout=35_000)
+    try:
+        page.locator(USER_SELECTOR).wait_for(state="visible", timeout=20_000)
+        page.locator(PASSWORD_SELECTOR).wait_for(state="visible", timeout=5_000)
+    except PlaywrightTimeoutError as exc:
+        raise RuntimeError("KNOWN_LOGIN_FORM_NOT_FOUND") from exc
+
+    page.locator(USER_SELECTOR).fill(username)
+    page.locator(PASSWORD_SELECTOR).fill(password)
+    page.locator(LOGIN_SUBMIT_SELECTOR).first.click()
+    try:
+        page.locator(LOGIN_SUCCESS_SELECTOR).first.wait_for(
+            state="visible", timeout=30_000
+        )
+    except PlaywrightTimeoutError as exc:
+        raise RuntimeError("LOGIN_NOT_CONFIRMED_OR_SECOND_FACTOR_REQUIRED") from exc
+
+    # Reload the authenticated app root so the normal app API calls expose the
+    # bearer to this in-memory listener. The token is never printed or persisted.
+    page.goto(APP_URL, wait_until="domcontentloaded", timeout=30_000)
+    page.locator(LOGIN_SUCCESS_SELECTOR).first.wait_for(
+        state="visible", timeout=20_000
+    )
+    deadline = time.monotonic() + 15
+    while "token" not in token_holder and time.monotonic() < deadline:
+        page.wait_for_timeout(250)
+    page.remove_listener("request", on_request)
+    if "token" not in token_holder:
+        raise RuntimeError("BROKER_AUTH_TOKEN_NOT_OBSERVED")
+    if (urlparse(page.url).hostname or "").lower() != "d.easytrader.ir":
+        raise RuntimeError("UNEXPECTED_AUTHENTICATED_HOST")
+    return token_holder.pop("token")
+
+
+def _headers(token: str) -> dict[str, str]:
+    return {
+        "Authorization": "Bearer " + token,
+        "Accept": "application/json",
+        "Accept-Language": "fa",
+        "Origin": "https://d.easytrader.ir",
+        "Referer": APP_URL,
+    }
+
+
+def _resolve_ayar(context, token: str) -> tuple[str, str]:
+    response = context.request.post(
+        API_BASE + "/symbols/api/symbols/all",
+        data=json.dumps({"hash": "null"}),
+        headers={**_headers(token), "Content-Type": "application/json"},
+        timeout=15_000,
+    )
+    if int(response.status) != 200:
+        raise RuntimeError("BROKER_SYMBOL_CATALOGUE_HTTP_" + str(response.status))
+    payload = response.json()
+    rows = payload.get("symbols") if isinstance(payload, Mapping) else None
+    if not isinstance(rows, list):
+        raise RuntimeError("BROKER_SYMBOL_CATALOGUE_SCHEMA_INVALID")
+    matches = []
+    for row in rows:
+        if not isinstance(row, Mapping) or row.get("isActive") is not True:
+            continue
+        name = _safe_text(row.get("symbolName"), 80)
+        title = _safe_text(row.get("symbolTitle"), 120)
+        isin = _safe_text(row.get("symbolIsin"), 40).upper()
+        if EXPECTED_SYMBOL in _normalise(name + title) and re.fullmatch(
+            r"IR[A-Z0-9]{10}", isin
+        ):
+            matches.append((name, isin))
+    if len(matches) != 1:
+        raise RuntimeError("AYAR_ACTIVE_CATALOGUE_MATCH_NOT_UNIQUE")
+    return matches[0]
+
+
+def _open_buy_ticket(page, symbol_name: str) -> None:
+    menu = page.locator(SEARCH_MENU)
+    if menu.count() != 1 or not menu.first.is_visible():
+        raise RuntimeError("SYMBOL_SEARCH_MENU_NOT_UNIQUE")
+    menu.first.click(timeout=8_000)
+
+    search = page.locator(SEARCH_INPUT)
+    if search.count() != 1 or not search.first.is_visible():
+        raise RuntimeError("SYMBOL_SEARCH_INPUT_NOT_UNIQUE")
+    search.first.fill(symbol_name)
+
+    items = page.locator(SEARCH_ITEMS)
+    items.first.wait_for(state="visible", timeout=10_000)
+    exact = []
+    for index in range(items.count()):
+        item = items.nth(index)
+        label = _safe_text(item.inner_text(timeout=3_000), 120)
+        if _normalise(label) == _normalise(symbol_name):
+            exact.append(item)
+    if len(exact) != 1:
+        raise RuntimeError("EXACT_AYAR_SEARCH_RESULT_NOT_UNIQUE")
+    exact[0].click(timeout=8_000)
+
+    buy = page.locator(BUY_PANEL)
+    if buy.count() != 1 or not buy.first.is_visible():
+        raise RuntimeError("BUY_PANEL_NOT_UNIQUE")
+    buy.first.click(timeout=8_000)
+    header = page.locator(FORM_SYMBOL)
+    if header.count() != 1:
+        raise RuntimeError("ORDER_TICKET_HEADER_NOT_UNIQUE")
+    if _normalise(header.first.inner_text(timeout=3_000)) != _normalise(symbol_name):
+        raise RuntimeError("ORDER_TICKET_SYMBOL_MISMATCH")
+
+
+def _inspect_visible_controls(page) -> list[dict[str, str]]:
+    """Collect labels and static UI metadata, never field values."""
+    return page.evaluate(
+        """() => {
+          const root = document.querySelector('[data-cy="order-form-tabular-container"]');
+          if (!root) return [];
+          const nodes = [...root.querySelectorAll(
+            'button, input, select, textarea, [role="button"], [role="tab"], label'
+          )];
+          return nodes.slice(0, 60).map(el => {
+            const label = el.labels && el.labels.length
+              ? [...el.labels].map(x => x.innerText || '').join(' ')
+              : '';
+            return {
+              tag: (el.tagName || '').toLowerCase(),
+              type: el.getAttribute('type') || '',
+              data_cy: el.getAttribute('data-cy') || '',
+              name: el.getAttribute('name') || '',
+              placeholder: el.getAttribute('placeholder') || '',
+              aria_label: el.getAttribute('aria-label') || '',
+              button_text: el.innerText || el.textContent || '',
+              label_text: label,
+              class_name: typeof el.className === 'string' ? el.className : '',
+              disabled: String(!!el.disabled),
+              aria_pressed: el.getAttribute('aria-pressed') || '',
+              aria_selected: el.getAttribute('aria-selected') || ''
+            };
+          }).map(x => Object.fromEntries(
+            Object.entries(x).map(([k,v]) => [k, String(v).replace(/\\s+/g,' ').trim().slice(0,100)])
+          ));
+        }"""
+    )
+
+
+def inspect_modes(page, symbol_name: str) -> dict[str, Any]:
+    """Click only mode tabs; record visible labels and active state."""
+    tabs = page.locator(MODE_TABS)
+    if tabs.count() != 3:
+        raise RuntimeError("EXPECTED_THREE_BUY_MODES_NOT_FOUND")
+
+    discovered: dict[str, Any] = {}
+    seen: set[str] = set()
+    for index in range(tabs.count()):
+        tab = tabs.nth(index)
+        label = _safe_text(tab.inner_text(timeout=3_000), 40)
+        mode = next((name for name in KNOWN_MODES if _normalise(name) == _normalise(label)), None)
+        if mode is None or mode in seen:
+            raise RuntimeError("BUY_MODE_LABELS_AMBIGUOUS")
+        seen.add(mode)
+        tab.click(timeout=8_000)
+        page.wait_for_timeout(300)
+        refreshed = page.locator(MODE_TABS)
+        current = None
+        for candidate_index in range(refreshed.count()):
+            candidate = refreshed.nth(candidate_index)
+            candidate_label = _safe_text(candidate.inner_text(timeout=2_000), 40)
+            if _normalise(candidate_label) == _normalise(mode):
+                current = candidate
+                break
+        if current is None:
+            raise RuntimeError("BUY_MODE_TAB_DISAPPEARED")
+        active = "active" in str(current.get_attribute("class") or "").split()
+        if not active:
+            raise RuntimeError("BUY_MODE_SWITCH_NOT_CONFIRMED")
+        controls = _inspect_visible_controls(page)
+        discovered[mode] = {
+            "active": True,
+            "controls": controls,
+            "price_field_visible": page.locator(PRICE_INPUT).count() == 1
+                and page.locator(PRICE_INPUT).first.is_visible(),
+            "quantity_field_visible": page.locator(QUANTITY_INPUT).count() == 1
+                and page.locator(QUANTITY_INPUT).first.is_visible(),
+            "submit_button_visible": page.locator(BUY_SUBMIT).count() == 1
+                and page.locator(BUY_SUBMIT).first.is_visible(),
+        }
+    if seen != set(KNOWN_MODES):
+        raise RuntimeError("ONE_OR_MORE_BUY_MODES_MISSING")
+    return {
+        "symbol": EXPECTED_SYMBOL,
+        "modes": discovered,
+        "submission_clicked": False,
+        "order_mutations": False,
+    }
+
+
+def main() -> int:
+    if os.environ.get("GITHUB_ACTIONS", "").strip().lower() != "true":
+        print("RESULT=GITHUB_ACTIONS_RUNTIME_REQUIRED")
+        return 2
+    if os.environ.get("GITHUB_REF", "") != "refs/heads/feat/weekly-ayar-dca":
+        print("RESULT=UNTRUSTED_PROBE_BRANCH_BLOCKED")
+        return 3
+    if os.environ.get("GITHUB_RUN_ATTEMPT", "1").strip() != "1":
+        print("RESULT=RERUN_BLOCKED")
+        return 4
+    username = os.environ.get("MOFID_USERNAME", "")
+    password = os.environ.get("MOFID_PASSWORD", "")
+    if not username or not password:
+        print("RESULT=MOFID_READONLY_SECRETS_MISSING")
+        return 5
+
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="chrome", headless=True)
+            try:
+                context = browser.new_context(
+                    locale="fa-IR",
+                    timezone_id="Asia/Tehran",
+                    viewport={"width": 1600, "height": 1000},
+                )
+                page = context.new_page()
+                page.set_default_timeout(15_000)
+                token = _capture_login(page, username, password)
+                symbol_name, _isin = _resolve_ayar(context, token)
+                _open_buy_ticket(page, symbol_name)
+                result = inspect_modes(page, symbol_name)
+                print("RESULT=AYAR_BUY_MODES_PROBED")
+                print("MODE_PROBE_JSON=" + json.dumps(
+                    result, ensure_ascii=False, sort_keys=True
+                ))
+                print("PRIVATE_VALUES_LOGGED=false")
+                print("ORDER_SUBMISSION_CLICKED=false")
+                return 0
+            finally:
+                browser.close()
+    except Exception as exc:
+        safe = re.sub(r"[^A-Z0-9_]+", "_", str(exc).upper()).strip("_")[:100]
+        print("RESULT=" + (safe or type(exc).__name__.upper()))
+        print("PRIVATE_VALUES_LOGGED=false")
+        print("ORDER_SUBMISSION_CLICKED=false")
+        return 10
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
