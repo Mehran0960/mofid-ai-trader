@@ -491,19 +491,41 @@ def _open_buy_ticket(page, symbol_name: str) -> None:
     search.fill(symbol_name)
 
     items = page.locator(SEARCH_ITEMS)
+    expected_data_cy = "search-item-name-" + symbol_name
     exact = []
-    for index in range(items.count()):
-        item = items.nth(index)
-        try:
-            if not item.is_visible():
+    # Mirror the prior proven order-form probe: async search suggestions can
+    # appear after the search input accepts text, so poll briefly for the exact
+    # data-cy identity rather than relying on rendered label formatting.
+    for _ in range(20):
+        exact = []
+        for index in range(items.count()):
+            item = items.nth(index)
+            try:
+                if not item.is_visible():
+                    continue
+                if (item.get_attribute("data-cy") or "") == expected_data_cy:
+                    exact.append(item)
+            except Exception:
                 continue
-            label = _safe_text(item.inner_text(timeout=3_000), 120)
-        except Exception:
-            continue
-        if _normalise(label) == _normalise(symbol_name):
-            exact.append(item)
+        if exact:
+            break
+        page.wait_for_timeout(250)
     if len(exact) != 1:
-        raise RuntimeError("EXACT_AYAR_SEARCH_RESULT_VISIBLE_COUNT_" + str(len(exact)))
+        candidates = []
+        for index in range(min(items.count(), 12)):
+            item = items.nth(index)
+            try:
+                if item.is_visible():
+                    candidates.append({
+                        "data_cy": _safe_text(item.get_attribute("data-cy"), 120),
+                        "label": _safe_text(item.inner_text(timeout=1_000), 100),
+                    })
+            except Exception:
+                continue
+        print("AYAR_SEARCH_CANDIDATES_SAFE_JSON=" + json.dumps(
+            candidates, ensure_ascii=False, sort_keys=True
+        ))
+        raise RuntimeError("EXACT_AYAR_SEARCH_DATA_CY_MATCH_COUNT_" + str(len(exact)))
     exact[0].click(timeout=8_000)
 
     _single_visible_locator(page, BUY_PANEL, "BUY_PANEL").click(timeout=8_000)
