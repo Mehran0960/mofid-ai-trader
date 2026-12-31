@@ -59,10 +59,7 @@ jobs:
           python -m unittest discover -s tests -p "test_login_form_probe.py" -v
 
   broker-preflight:
-    if: github.ref == 'refs/heads/main' && (
-      github.event_name == 'schedule' ||
-      (github.event_name == 'push' && github.actor == 'Mehran0960')
-    )
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.actor == 'Mehran0960')) }}
     needs: tests
     environment: mofid-readonly
     runs-on: ubuntu-latest
