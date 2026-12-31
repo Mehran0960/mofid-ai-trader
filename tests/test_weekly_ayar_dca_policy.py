@@ -59,7 +59,7 @@ class WeeklyAyarDcaPolicyTests(unittest.TestCase):
         self.assertFalse(is_dca_evaluation_window(dca_time(31, 11, 59)))  # Before session
         self.assertFalse(is_dca_evaluation_window(dca_time(31, 12, 4)))  # Opening buffer
         self.assertFalse(is_dca_evaluation_window(dca_time(30, 17, 56)))  # Closing buffer
-        self.assertFalse(is_dca_evaluation_window(dca_time(1, 12, 30)))  # Friday
+        self.assertFalse(is_dca_evaluation_window(dca_time(25, 12, 30)))  # Friday
 
     def test_attempt_lock_blocks_any_state_after_submit_or_unknown(self):
         now = dca_time(30)
