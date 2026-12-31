@@ -103,12 +103,12 @@ function safeOrder(row) {
   const item = parent.order && typeof parent.order === "object" ? parent.order : parent;
   const safe = {};
   const stringFields = {
-    order_id: ["orderId","id","orderNumber","orderNo"],
+    order_id: ["orderId","id","orderNumber","orderNo","draft_id","draftId"],
     symbol: ["symbolName","symbol","title"],
-    isin: ["symbolIsin","isin"],
+    isin: ["symbolIsin","isin","symbol_isin"],
     side: ["side","sideTitle","orderSide"],
-    status: ["status","orderStatus","state","statusTitle"],
-    created_at: ["createDateTime","createdAt","orderDate","date"]
+    status: ["status","orderStatus","state","statusTitle","draftState","draft_state"],
+    created_at: ["createDateTime","createdAt","orderDate","date","sent_datetime","sentDatetime"]
   };
   for (const [target, names] of Object.entries(stringFields)) {
     for (const name of names) {
@@ -117,9 +117,9 @@ function safeOrder(row) {
     }
   }
   const numericFields = {
-    quantity: ["quantity","orderQuantity"],
+    quantity: ["quantity","orderQuantity","volume"],
     price: ["price","orderPrice"],
-    filled_quantity: ["filledQuantity","executedQuantity","tradeQuantity"],
+    filled_quantity: ["filledQuantity","executedQuantity","tradeQuantity","volume_done","volumeDone"],
     remaining_quantity: ["remainingQuantity","remainQuantity"]
   };
   for (const [target, names] of Object.entries(numericFields)) {
@@ -180,6 +180,27 @@ function sanitiseAccount(payload) {
     account.orders_available = true;
     account.orders_count = orders.length;
     account.orders = orders.slice(0,100).map(safeOrder);
+  }
+  if (payload.offline_orders_available === true) {
+    const offlineOrders = Array.isArray(payload.offline_orders) ? payload.offline_orders : [];
+    account.offline_orders_available = true;
+    account.offline_orders_count = offlineOrders.length;
+    account.offline_orders = offlineOrders.slice(0,100).map(safeOrder);
+  }
+  if (payload.conditional_order_page_summary && typeof payload.conditional_order_page_summary === "object") {
+    const summary = payload.conditional_order_page_summary;
+    const knownPaths = new Set([
+      "/menu/conditional",
+      "/main-menu(sidebar-menu/conditional)"
+    ]);
+    const path = String(summary.path || "");
+    account.conditional_order_page = {
+      status: safeString(summary.status,60) || "UNKNOWN",
+      path: knownPaths.has(path) ? path : "OTHER",
+      control_count: safeNumber(summary.control_count) ?? 0,
+      link_count: safeNumber(summary.link_count) ?? 0,
+      order_item_count: safeNumber(summary.order_item_count) ?? 0
+    };
   }
   if (Array.isArray(payload.ui_navigation)) {
     const hints = payload.ui_navigation.slice(0,60).map(item => {
