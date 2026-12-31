@@ -35,6 +35,7 @@ from .broker_portfolio_probe import (
 
 TEHRAN = ZoneInfo("Asia/Tehran")
 APP_URL = "https://d.easytrader.ir/"
+LOGIN_URL = "https://login.emofid.com/Login"
 API_BASE = "https://api-mts.orbis.easytrader.ir"
 ACCOUNT_MONEY_URL = API_BASE + "/easy/api/money"
 PORTFOLIO_PERFORMANCE_URL = API_BASE + "/assetmodule/api/performance"
@@ -42,7 +43,7 @@ PRIVATE_STATE_URL = "https://mofid-private-account-state.m-hoseyni-6966.workers.
 
 USER_SELECTOR = "#user-name"
 PASSWORD_SELECTOR = "#password"
-SUBMIT_SELECTOR = "#primary_form button"
+SUBMIT_SELECTOR = 'button[type="submit"]'
 SUCCESS_SELECTOR = 'li[data-cy="mw-menu-icon"]'
 
 EXPECTED_KEYS = ("t0", "buyPowerT0", "buyPowerT1", "buyPowerT2", "block", "credit")
@@ -414,26 +415,36 @@ def main() -> int:
                         return
 
                 page.on("request", capture_authorization)
-                page.goto(APP_URL, wait_until="domcontentloaded", timeout=35_000)
-                page.locator(USER_SELECTOR).wait_for(state="visible", timeout=20_000)
-                page.locator(PASSWORD_SELECTOR).wait_for(state="visible", timeout=5_000)
-                page.locator(USER_SELECTOR).fill(username)
-                page.locator(PASSWORD_SELECTOR).fill(password)
-                page.locator(SUBMIT_SELECTOR).first.click()
-                # Allow the normal broker redirect to settle, then confirm the
-                # authenticated EasyTrader origin rather than relying only on a
-                # legacy side-menu selector.
+                # Match the proven normal broker login flow used by the
+                # Cloudflare read-only browser check.
+                page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=35_000)
+                login_host = urllib.parse.urlsplit(page.url).hostname
+                if login_host != "login.emofid.com":
+                    emit("UNTRUSTED_INITIAL_LOGIN_ORIGIN")
+                    return 8
+                username_field = page.locator(USER_SELECTOR)
+                password_field = page.locator(PASSWORD_SELECTOR)
+                submit_control = page.locator(SUBMIT_SELECTOR)
+                if (
+                    username_field.count() != 1
+                    or password_field.count() != 1
+                    or submit_control.count() != 1
+                    or not username_field.is_visible()
+                    or not password_field.is_visible()
+                    or not submit_control.is_enabled()
+                ):
+                    emit("EXPECTED_LOGIN_FORM_NOT_FOUND")
+                    return 9
+                username_field.fill(username)
+                password_field.fill(password)
+                submit_control.click(timeout=8_000)
+
+                # Do not reload the authenticated session: the first app
+                # requests are already observed by the listener above.
                 page.wait_for_timeout(2_500)
                 if not wait_for_authenticated_broker_shell(page, 27_500):
                     emit("BROKER_LOGIN_NOT_CONFIRMED")
                     return 6
-
-                # Reload once while listener is active to trigger normal
-                # application API traffic; no second login attempt is made.
-                page.goto(APP_URL, wait_until="domcontentloaded", timeout=30_000)
-                if not wait_for_authenticated_broker_shell(page, 20_000):
-                    emit("BROKER_SESSION_NOT_CONFIRMED_AFTER_RELOAD")
-                    return 7
                 try:
                     page.locator('li[data-cy="portfolio-menu-icon"]').first.wait_for(
                         state="visible", timeout=8_000
