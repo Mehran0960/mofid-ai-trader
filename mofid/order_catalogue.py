@@ -86,9 +86,26 @@ def safe_ticket_diagnostics(controls: object) -> list[dict[str, str]]:
     for item in controls[:80]:
         if not isinstance(item, dict):
             continue
-        cleaned.append({
+        cleaned_item = {
             key: str(item.get(key) or "")[:80]
             for key in allowed
             if key in item
-        })
+        }
+        # UI containers sometimes include dynamic balance/price/holding text in
+        # their rendered innerText. Only emit fixed mode/action labels.
+        fixed_labels = {
+            "عادی", "هوشمند", "آفلاین",
+            "ارسال خرید", "ارسال فروش", "پیش‌نویس",
+        }
+        button_text = str(cleaned_item.get("button_text") or "").strip()
+        cleaned_item["button_text"] = (
+            button_text if button_text in fixed_labels else ""
+        )
+        for field in ("label_text", "placeholder", "aria_label"):
+            value = str(cleaned_item.get(field) or "")
+            if any(char.isdigit() for char in value) or any(
+                char in value for char in "۰۱۲۳۴۵۶۷۸۹"
+            ):
+                cleaned_item[field] = ""
+        cleaned.append(cleaned_item)
     return cleaned
