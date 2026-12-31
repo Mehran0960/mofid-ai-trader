@@ -22,6 +22,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 from .account_schedule import in_account_snapshot_window, manual_readonly_preflight_enabled
+from .broker_auth import is_authenticated_easytrader_shell
 from .account_snapshot_security import summarise_conditional_order_page
 from .offline_order_probe import probe_offline_order_endpoints
 from .order_form_probe import get_catalogue_probe_symbol, probe_order_forms
@@ -51,6 +52,32 @@ def emit(result: str, **fields: object) -> None:
     print("RESULT=" + result)
     for key, value in fields.items():
         print(f"{key}={value}")
+
+
+def authenticated_broker_shell(page) -> bool:
+    """Confirm broker origin and absence of an active password form.
+
+    The legacy side-menu marker is still accepted, but is no longer the sole
+    authentication signal because the broker UI can change that selector.
+    """
+    try:
+        if page.locator(SUCCESS_SELECTOR).first.is_visible():
+            return True
+        password_count = page.locator('input[type="password"]').count()
+        return is_authenticated_easytrader_shell(page.url, password_count)
+    except Exception:
+        return False
+
+
+def wait_for_authenticated_broker_shell(page, timeout_ms: int) -> bool:
+    deadline = time.monotonic() + max(0, timeout_ms) / 1000
+    while True:
+        if authenticated_broker_shell(page):
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        page.wait_for_timeout(min(250, max(1, int(remaining * 1000))))
 
 
 def request_oidc_token() -> str:
@@ -347,7 +374,7 @@ def main() -> int:
     if not in_account_snapshot_window() and not manual_preflight:
         emit(
             "OUTSIDE_READONLY_ACCOUNT_SNAPSHOT_WINDOW",
-            WINDOW_TEHRAN="12:05-12:20_SAT-WED",
+            WINDOW_TEHRAN="18:10-23:55_SAT-WED",
             MANUAL_READONLY_PREFLIGHT="not_enabled",
             LIVE_ORDERS_ENABLED="false",
         )
@@ -393,12 +420,20 @@ def main() -> int:
                 page.locator(USER_SELECTOR).fill(username)
                 page.locator(PASSWORD_SELECTOR).fill(password)
                 page.locator(SUBMIT_SELECTOR).first.click()
-                page.locator(SUCCESS_SELECTOR).first.wait_for(state="visible", timeout=30_000)
+                # Allow the normal broker redirect to settle, then confirm the
+                # authenticated EasyTrader origin rather than relying only on a
+                # legacy side-menu selector.
+                page.wait_for_timeout(2_500)
+                if not wait_for_authenticated_broker_shell(page, 27_500):
+                    emit("BROKER_LOGIN_NOT_CONFIRMED")
+                    return 6
 
                 # Reload once while listener is active to trigger normal
                 # application API traffic; no second login attempt is made.
                 page.goto(APP_URL, wait_until="domcontentloaded", timeout=30_000)
-                page.locator(SUCCESS_SELECTOR).first.wait_for(state="visible", timeout=20_000)
+                if not wait_for_authenticated_broker_shell(page, 20_000):
+                    emit("BROKER_SESSION_NOT_CONFIRMED_AFTER_RELOAD")
+                    return 7
                 try:
                     page.locator('li[data-cy="portfolio-menu-icon"]').first.wait_for(
                         state="visible", timeout=8_000
