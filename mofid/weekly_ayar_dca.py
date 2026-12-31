@@ -308,7 +308,7 @@ def main() -> int:
     if os.environ.get("GITHUB_ACTIONS", "").strip().lower() != "true":
         print("RESULT=GITHUB_ACTIONS_RUNTIME_REQUIRED")
         return 2
-    if os.environ.get("GITHUB_REF", "") != "refs/heads/feat/weekly-ayar-dca":
+    if os.environ.get("GITHUB_REF", "") != "refs/heads/main":
         print("RESULT=UNTRUSTED_PROBE_BRANCH_BLOCKED")
         return 3
     if os.environ.get("GITHUB_RUN_ATTEMPT", "1").strip() != "1":
