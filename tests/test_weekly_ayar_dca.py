@@ -1,5 +1,7 @@
 import unittest
+from datetime import datetime
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
@@ -15,6 +17,14 @@ from mofid.weekly_ayar_dca import (
     _single_visible_locator,
     inspect_modes,
 )
+
+
+TEHRAN = ZoneInfo("Asia/Tehran")
+
+
+def dca_time(day, hour=12, minute=30):
+    return datetime(2026, 12, day, hour, minute, tzinfo=TEHRAN)
+
 
 
 class _FakeTab:
