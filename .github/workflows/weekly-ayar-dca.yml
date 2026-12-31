@@ -1,4 +1,4 @@
-name: Weekly AYAR DCA — broker mode probe
+name: Weekly AYAR DCA — login form probe
 
 on:
   push:
@@ -7,6 +7,8 @@ on:
     paths:
       - "mofid/weekly_ayar_dca.py"
       - "mofid/weekly_ayar_dca_policy.py"
+      - "mofid/login_form_probe.py"
+      - "tests/test_login_form_probe.py"
       - "tests/test_weekly_ayar_dca.py"
       - "tests/test_weekly_ayar_dca_policy.py"
       - ".github/workflows/weekly-ayar-dca.yml"
@@ -15,6 +17,8 @@ on:
       - main
     paths:
       - "mofid/weekly_ayar_dca.py"
+      - "mofid/login_form_probe.py"
+      - "tests/test_login_form_probe.py"
       - "tests/test_weekly_ayar_dca.py"
       - ".github/workflows/weekly-ayar-dca.yml"
 
@@ -22,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: weekly-ayar-dca-mode-probe-v2
+  group: weekly-ayar-dca-login-form-probe
   cancel-in-progress: false
 
 jobs:
@@ -43,18 +47,18 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       - name: Compile isolated DCA probe
-        run: python -m py_compile mofid/weekly_ayar_dca.py mofid/weekly_ayar_dca_policy.py tests/test_weekly_ayar_dca.py tests/test_weekly_ayar_dca_policy.py
+        run: python -m py_compile mofid/weekly_ayar_dca.py mofid/weekly_ayar_dca_policy.py mofid/login_form_probe.py tests/test_weekly_ayar_dca.py tests/test_weekly_ayar_dca_policy.py tests/test_login_form_probe.py
       - name: Run isolated DCA tests
         run: |
           python -m unittest discover -s tests -p "test_weekly_ayar_dca.py" -v
           python -m unittest discover -s tests -p "test_weekly_ayar_dca_policy.py" -v
+          python -m unittest discover -s tests -p "test_login_form_probe.py" -v
 
-  broker-mode-probe:
+  login-form-probe:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: tests
-    environment: mofid-readonly
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
     steps:
       - name: Checkout trusted branch
         uses: actions/checkout@v7
@@ -69,17 +73,5 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           python -m playwright install --with-deps chrome
-      - name: Verify configured broker secrets
-        env:
-          MOFID_USERNAME: \${{ secrets.MOFID_USERNAME }}
-          MOFID_PASSWORD: \${{ secrets.MOFID_PASSWORD }}
-        run: |
-          test -n "$MOFID_USERNAME" || { echo "::error::MOFID_USERNAME is missing"; exit 1; }
-          test -n "$MOFID_PASSWORD" || { echo "::error::MOFID_PASSWORD is missing"; exit 1; }
-          echo "BROKER_SECRET_VALUES_LOGGED=false"
-      - name: Inspect AYAR normal, smart and offline tabs (read-only)
-        env:
-          MOFID_USERNAME: \${{ secrets.MOFID_USERNAME }}
-          MOFID_PASSWORD: \${{ secrets.MOFID_PASSWORD }}
-          PYTHONUNBUFFERED: "1"
-        run: python -m mofid.weekly_ayar_dca --mode probe
+      - name: Inspect public unified-login form without credentials
+        run: python -m mofid.login_form_probe
