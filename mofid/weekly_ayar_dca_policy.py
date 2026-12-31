@@ -17,7 +17,10 @@ MAX_QUOTE_AGE_SECONDS = 10
 MAX_SPREAD_PCT = 1.0
 CASH_BUFFER_BPS = 100
 
-# Python weekday(): Monday=0 ... Sunday=6. Iran trading days: Saturday-Wednesday.
+# AYAR is a gold-commodity ETF: use its 12:00-18:00 continuous session,
+# not the morning equity session. Evaluate only within a conservative buffer
+# (12:05-17:55) on Saturday-Wednesday; Thursday commodity certificates do
+# not automatically imply a Thursday session for this ETF.
 IRAN_TRADING_WEEKDAYS = frozenset({5, 6, 0, 1, 2})
 
 
@@ -55,8 +58,9 @@ def is_dca_evaluation_window(now: datetime) -> bool:
     local = now.astimezone(TEHRAN)
     if local.weekday() not in IRAN_TRADING_WEEKDAYS:
         return False
-    # Keep a buffer after open and before close; do not rely on after-hours quotes.
-    return time(9, 15) <= local.time().replace(tzinfo=None) <= time(12, 15)
+    # Keep a buffer after AYAR's commodity-fund open and before its close.
+    # This intentionally excludes pre-open, the final minutes and Thursdays.
+    return time(12, 5) <= local.time().replace(tzinfo=None) <= time(17, 55)
 
 
 def weekly_attempt_is_blocked(
