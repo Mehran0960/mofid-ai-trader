@@ -24,7 +24,7 @@ from playwright.sync_api import sync_playwright
 from .account_schedule import in_account_snapshot_window, manual_readonly_preflight_enabled
 from .broker_auth import is_authenticated_easytrader_shell
 from .account_snapshot_security import summarise_conditional_order_page
-from .offline_order_probe import probe_offline_order_endpoints
+from .offline_order_probe import probe_offline_order_endpoints, read_active_offline_order_rows
 from .order_form_probe import get_catalogue_probe_symbol, probe_order_forms
 from .order_catalogue import load_active_probe_symbols, safe_ticket_diagnostics
 from .offline_frontend_probe import inspect_conditional_orders_page, scan_offline_frontend_routes
@@ -470,6 +470,16 @@ def main() -> int:
                 network_path_hints = collect_network_path_hints(page)
                 # Read only the active offline-order lists; no order mutation is possible here.
                 offline_order_diagnostics = probe_offline_order_endpoints(context.request, token)
+                offline_orders_available = False
+                offline_order_rows: list[dict] = []
+                offline_order_error_code = "none"
+                try:
+                    offline_order_rows = read_active_offline_order_rows(context.request, token)[:100]
+                    offline_orders_available = True
+                except Exception as exc:
+                    offline_order_error_code = re.sub(
+                        r"[^A-Z0-9_]+", "_", str(exc).upper()
+                    ).strip("_")[:80] or type(exc).__name__.upper()
                 response = context.request.get(
                     ACCOUNT_MONEY_URL,
                     headers={
@@ -561,6 +571,10 @@ def main() -> int:
                 money["orders_available"] = orders_available
                 if orders_available:
                     money["orders"] = safe_orders
+                money["offline_orders_available"] = offline_orders_available
+                if offline_orders_available:
+                    money["offline_orders"] = offline_order_rows
+                money["conditional_order_page_summary"] = conditional_order_summary
 
                 oidc = request_oidc_token()
                 delivery = deliver_private_snapshot(oidc, money)
@@ -571,6 +585,10 @@ def main() -> int:
                     STORED_FIELDS=delivery.get("stored_fields", 0),
                     ORDER_LIST_AVAILABLE=str(orders_available).lower(),
                     ORDER_COUNT=len(safe_orders) if orders_available else "unknown",
+                    OFFLINE_ORDER_LIST_AVAILABLE=str(offline_orders_available).lower(),
+                    OFFLINE_ORDER_COUNT=len(offline_order_rows) if offline_orders_available else "unknown",
+                    OFFLINE_ORDER_READ_ERROR=offline_order_error_code,
+                    OFFLINE_ORDER_DETAILS_LOGGED="false",
                     NAVIGATION_HINT_COUNT=len(ui_navigation_hints),
                     NETWORK_PATH_HINT_COUNT=len(network_path_hints),
                     PORTFOLIO_STRUCTURE_AVAILABLE=str(bool(portfolio_structure.get("available"))).lower(),
