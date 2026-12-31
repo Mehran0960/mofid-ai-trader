@@ -1,4 +1,4 @@
-name: Mofid read-only private account snapshot
+name: Mofid read-only private account snapshot — DCA credential recheck
 
 on:
   schedule:
