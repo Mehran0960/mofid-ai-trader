@@ -220,6 +220,39 @@ class MofidOrderLedgerClient:
             {"reason_code": reason_code},
         )
 
+    def authorize_one_shot_order(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Reserve one exact user-authorized broker order without arming global execution."""
+        return self._request("POST", "/v1/one-shot/authorize", request)
+
+    def begin_one_shot_order(
+        self, request_id: str, idempotency_key: str, fingerprint: str
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/v1/one-shot/begin",
+            {
+                "request_id": request_id,
+                "idempotency_key": idempotency_key,
+                "fingerprint": fingerprint,
+            },
+        )
+
+    def record_one_shot_order_result(
+        self,
+        request_id: str,
+        to_status: str,
+        reason_code: str,
+        broker_order_id: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "request_id": request_id,
+            "to_status": to_status,
+            "reason_code": reason_code,
+        }
+        if broker_order_id is not None:
+            body["broker_order_id"] = broker_order_id
+        return self._request("POST", "/v1/one-shot/result", body)
+
     def begin_submission(self, intent_id: str, idempotency_key: str) -> dict[str, Any]:
         return self._request(
             "POST",
