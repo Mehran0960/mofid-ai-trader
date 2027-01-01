@@ -197,6 +197,52 @@ class MofidOrderLedgerClient:
     def get_intent(self, intent_id: str) -> dict[str, Any]:
         return self._request("GET", "/v1/intents/" + intent_id)
 
+    def enable_continuous_automation(
+        self, profile_id: str, version: int, *, reason: str, confirm: bool
+    ) -> dict[str, Any]:
+        """Enable persistent scheduling only; this does not arm live execution."""
+        if not confirm:
+            raise OrderLedgerError("Explicit confirmation is required to enable continuous automation")
+        return self._request(
+            "POST",
+            "/v1/automation/enable",
+            {
+                "profile_id": profile_id,
+                "profile_version": version,
+                "reason": reason,
+                "confirmation": "ENABLE_CONTINUOUS_MOFID_AUTOMATION",
+            },
+        )
+
+    def disable_continuous_automation(
+        self, *, reason: str, confirm: bool
+    ) -> dict[str, Any]:
+        """Fail-safe stop: disable persistence, clear the lease and re-enable the kill switch."""
+        if not confirm:
+            raise OrderLedgerError("Explicit confirmation is required to disable continuous automation")
+        return self._request(
+            "POST",
+            "/v1/automation/disable",
+            {
+                "reason": reason,
+                "confirmation": "DISABLE_CONTINUOUS_MOFID_AUTOMATION",
+            },
+        )
+
+    def renew_continuous_execution_lease(
+        self, profile_id: str, version: int, *, workflow_run_id: str = ""
+    ) -> dict[str, Any]:
+        """Renew one 10-minute execution lease only while persistent automation is enabled."""
+        return self._request(
+            "POST",
+            "/v1/automation/renew",
+            {
+                "profile_id": profile_id,
+                "profile_version": version,
+                "workflow_run_id": workflow_run_id,
+            },
+        )
+
     def arm_execution(
         self, profile_id: str, version: int, *, reason: str, confirm: bool
     ) -> dict[str, Any]:
