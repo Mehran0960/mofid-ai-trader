@@ -21,11 +21,39 @@ class MarketSessionTests(unittest.TestCase):
         dec_27_after_close = self.tehran(2026, 12, 27, 12, 31)
         dec_29_open = self.tehran(2026, 12, 29, 9, 0)
         dec_29_extended = self.tehran(2026, 12, 29, 12, 45)
+        dec_29_at_close = self.tehran(2026, 12, 29, 13, 0)
         dec_29_after_close = self.tehran(2026, 12, 29, 13, 1)
         self.assertEqual(market_state("equity", dec_27_open), "OPEN")
         self.assertEqual(market_state("equity", dec_27_after_close), "CLOSED")
         self.assertEqual(market_state("equity", dec_29_extended), "OPEN")
+        self.assertEqual(market_state("equity", dec_29_at_close), "OPEN")
         self.assertEqual(market_state("equity", dec_29_after_close), "CLOSED")
+
+    def test_selected_equity_tal_is_a_separate_non_continuous_phase(self):
+        old_tal = self.tehran(2026, 12, 27, 12, 50)
+        new_tal = self.tehran(2026, 12, 29, 13, 20)
+        outside_tal = self.tehran(2026, 12, 29, 13, 10)
+        self.assertEqual(market_state("equity", old_tal), "CLOSED")
+        self.assertEqual(
+            market_state("equity", old_tal, closing_auction_eligible=True),
+            "CLOSING_AUCTION",
+        )
+        self.assertEqual(market_state("equity", new_tal), "CLOSED")
+        self.assertEqual(
+            market_state("equity", new_tal, closing_auction_eligible=True),
+            "CLOSING_AUCTION",
+        )
+        self.assertEqual(
+            market_state("equity", outside_tal, closing_auction_eligible=True),
+            "CLOSED",
+        )
+        self.assertEqual(
+            market_state(
+                "equity", self.tehran(2026, 12, 29, 13, 20),
+                closing_auction_eligible=False,
+            ),
+            "CLOSED",
+        )
 
     def test_fixed_income_and_other_extended_funds_have_different_openings(self):
         at_0827 = self.tehran(2026, 12, 27, 8, 27)
@@ -94,7 +122,19 @@ class MarketSessionTests(unittest.TestCase):
     def test_energy_instruments_and_physical_market_are_not_conflated(self):
         self.assertEqual(
             market_state("energy_instruments", self.tehran(2026, 12, 27, 8, 56)),
+            "PREOPEN",
+        )
+        self.assertEqual(
+            market_state("energy_instruments", self.tehran(2026, 12, 27, 9, 0)),
             "OPEN",
+        )
+        self.assertEqual(
+            market_state("energy_instruments", self.tehran(2026, 12, 27, 15, 0)),
+            "OPEN",
+        )
+        self.assertEqual(
+            market_state("energy_instruments", self.tehran(2026, 12, 27, 15, 1)),
+            "CLOSED",
         )
         self.assertEqual(
             market_state("energy_physical", self.tehran(2026, 12, 27, 8, 59)),
@@ -103,6 +143,18 @@ class MarketSessionTests(unittest.TestCase):
         self.assertEqual(
             market_state("energy_physical", self.tehran(2026, 12, 27, 9, 0)),
             "OPEN",
+        )
+        self.assertEqual(
+            market_state("energy_physical", self.tehran(2026, 12, 27, 15, 0)),
+            "OPEN",
+        )
+        self.assertEqual(
+            market_state("energy_physical", self.tehran(2026, 12, 27, 15, 1)),
+            "CLOSED",
+        )
+        self.assertEqual(
+            market_state("energy_instruments", self.tehran(2026, 12, 31, 10, 0)),
+            "CLOSED",
         )
 
     def test_instrument_classifier_splits_important_asset_classes(self):
@@ -116,6 +168,9 @@ class MarketSessionTests(unittest.TestCase):
         self.assertEqual(classify_instrument("گواهی سپرده زعفران"), "instrument_specific")
         self.assertEqual(classify_instrument("گواهی سپرده گندم"), "agriculture")
         self.assertEqual(classify_instrument("صندوق سهامی"), "equity")
+        self.assertEqual(classify_instrument("بازار فیزیکی برق"), "energy_physical")
+        self.assertEqual(classify_instrument("قرارداد سلف موازی استاندارد برق"), "energy_instruments")
+        self.assertEqual(classify_instrument("گواهی ظرفیت بورس انرژی"), "energy_instruments")
         self.assertEqual(classify_instrument("ضفنقره11031", "نقره"), "option")
         self.assertEqual(classify_instrument("طبان10001"), "option")
         self.assertEqual(classify_instrument("قرارداد اختیار خرید فولاد"), "option")

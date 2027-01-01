@@ -15,6 +15,11 @@ SAT_TO_WED = frozenset({5, 6, 0, 1, 2})
 SAT_TO_THU = frozenset({5, 6, 0, 1, 2, 3})
 THURSDAY = 3
 EQUITY_EXTENDED_FROM = date(2026, 12, 29)  # 1405/10/08
+EQUITY_TAL_FROM = date(2026, 12, 29)  # TAL moved from 12:45-13:00 to 13:15-13:30
+EQUITY_TAL_OLD_START = time(12, 45)
+EQUITY_TAL_OLD_END = time(13, 0)
+EQUITY_TAL_START = time(13, 15)
+EQUITY_TAL_END = time(13, 30)
 
 
 @dataclass(frozen=True)
@@ -56,9 +61,11 @@ SCHEDULES = {
         thursday_open_start=time(11, 45),
         thursday_preopen_start=time(11, 30),
     ),
-    # Energy derivatives, listed ETFs, certificates and warehouse receipts:
-    # 08:55-15:00. Physical-market session is a separate 09:00-15:00 class.
-    "energy_instruments": MarketSchedule(None, time(8, 55), time(15, 0)),
+    # Energy financial/derivative instruments: pre-open 08:55-09:00,
+    # continuous trading 09:00-15:00. Trading weekdays default to Sat-Wed.
+    "energy_instruments": MarketSchedule(time(8, 55), time(9, 0), time(15, 0)),
+    # Energy physical markets (electricity, oil, gas and other carriers):
+    # no pre-open in the published baseline; continuous trading 09:00-15:00.
     "energy_physical": MarketSchedule(None, time(9, 0), time(15, 0)),
 }
 
@@ -132,13 +139,15 @@ def classify_instrument(name: str = "", metadata: str = "") -> str:
         "گندم", "جو", "ذرت", "پسته", "کشمش", "محصولات کشاورزی",
     )):
         return "agriculture"
+    if "بازار فیزیکی" in text and any(token in text for token in (
+        "انرژی", "برق", "نفت", "گاز", "حامل",
+    )):
+        return "energy_physical"
     if any(token in text for token in (
-        "صندوق انرژی", "گواهی صرفه جویی انرژی", "گواهی ظرفیت",
-        "قرارداد سلف موازی", "بازار مشتقه انرژی",
+        "صندوق انرژی", "بورس انرژی", "گواهی صرفه جویی انرژی",
+        "گواهی ظرفیت", "قرارداد سلف موازی", "بازار مشتقه انرژی",
     )):
         return "energy_instruments"
-    if "بازار فیزیکی انرژی" in text:
-        return "energy_physical"
     if any(token in text for token in (
         "سهام", "حق تقدم", "بورس", "فرابورس", "equity", "stock",
         "صندوق سهامی", "صندوق مختلط",
@@ -150,8 +159,15 @@ def classify_instrument(name: str = "", metadata: str = "") -> str:
 def market_state(
     instrument_class: str,
     now: datetime | None = None,
+    *,
+    closing_auction_eligible: bool = False,
 ) -> str:
-    """Return PREOPEN, OPEN, CLOSED or INSTRUMENT_SPECIFIC."""
+    """Return PREOPEN, OPEN, CLOSING_AUCTION, CLOSED or INSTRUMENT_SPECIFIC.
+
+    Set closing_auction_eligible only when the exact symbol is confirmed to
+    belong to a market segment that runs TAL; auction windows are never treated
+    as continuous-trading OPEN time.
+    """
     schedule = SCHEDULES.get(instrument_class)
     if schedule is None:
         return "INSTRUMENT_SPECIFIC"
@@ -172,6 +188,14 @@ def market_state(
 
     if instrument_class == "equity" and current.date() >= EQUITY_EXTENDED_FROM:
         close_time = time(13, 0)
+
+    if instrument_class == "equity" and closing_auction_eligible:
+        if current.date() >= EQUITY_TAL_FROM:
+            tal_start, tal_end = EQUITY_TAL_START, EQUITY_TAL_END
+        else:
+            tal_start, tal_end = EQUITY_TAL_OLD_START, EQUITY_TAL_OLD_END
+        if tal_start <= clock < tal_end:
+            return "CLOSING_AUCTION"
 
     if preopen_start and preopen_start <= clock < open_start:
         return "PREOPEN"
