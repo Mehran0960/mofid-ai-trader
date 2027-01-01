@@ -5,6 +5,7 @@ from email.utils import format_datetime
 from mofid.auto_order_broker_snapshot import (
     BrokerSnapshotError,
     parse_market_data_row,
+    minimum_notional_for_instrument,
     parse_online_orders,
     parse_offline_orders,
 )
@@ -58,6 +59,38 @@ class BrokerSnapshotParserTests(unittest.TestCase):
                 headers={},
                 now=self.now,
             )
+
+    def test_bounded_offline_market_data_age_and_instrument_minimums(self):
+        stale_headers = {
+            "date": format_datetime(self.now - timedelta(hours=12), usegmt=True),
+            "age": "0",
+        }
+        result = parse_market_data_row(
+            self.market_payload(),
+            isin="IRO3AYAR0001",
+            headers=stale_headers,
+            now=self.now,
+            max_age_seconds=72 * 60 * 60,
+            minimum_notional_rial=1_000_000,
+        )
+        self.assertEqual(1_000_000, result["minimum_notional_rial"])
+        with self.assertRaisesRegex(BrokerSnapshotError, "BROKER_QUOTE_STALE_OR_FUTURE"):
+            parse_market_data_row(
+                self.market_payload(),
+                isin="IRO3AYAR0001",
+                headers=stale_headers,
+                now=self.now,
+                max_age_seconds=15,
+            )
+
+    def test_market_class_specific_minimum_notional(self):
+        self.assertEqual(1_000_000, minimum_notional_for_instrument("gold_silver"))
+        self.assertEqual(1_000_000, minimum_notional_for_instrument("fixed_income"))
+        self.assertEqual(5_000_000, minimum_notional_for_instrument("equity"))
+        self.assertEqual(
+            50_000_000,
+            minimum_notional_for_instrument("equity", "بازار پایه فرابورس"),
+        )
 
     def test_duplicate_or_unknown_instrument_rows_block(self):
         with self.assertRaisesRegex(BrokerSnapshotError, "BROKER_MARKETDATA_INSTRUMENT_NOT_UNIQUE"):

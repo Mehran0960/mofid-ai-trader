@@ -12,7 +12,9 @@ import hashlib
 import json
 from typing import Any, Mapping, Sequence
 
-from .auto_order_profile import AutoOrderProfile, evaluate_candidate
+from .auto_order_profile import (
+    AutoOrderProfile, evaluate_candidate, OFFLINE_REFERENCE_MAX_AGE_SECONDS,
+)
 
 
 OPEN_STATES = frozenset({
@@ -145,16 +147,25 @@ def plan_candidate_order(
     if broker.get("offline_order_book_verified") is not True:
         return _fail("OFFLINE_ORDER_BOOK_NOT_VERIFIED")
 
+    channel = _select_channel(profile, broker)
+    if channel is None:
+        return _fail("NO_VERIFIED_ORDER_CHANNEL_AVAILABLE")
+
     broker_as_of = _aware_timestamp(broker.get("observed_at"))
     if broker_as_of is None:
         return _fail("BROKER_SNAPSHOT_TIMESTAMP_INVALID")
     age = (current.astimezone(timezone.utc) - broker_as_of).total_seconds()
-    if age < 0 or age > profile.risk.quote_max_age_seconds:
+    offline_snapshot = (
+        channel == "offline" and broker.get("market_state") == "CLOSED"
+    )
+    maximum_snapshot_age = (
+        OFFLINE_REFERENCE_MAX_AGE_SECONDS
+        if offline_snapshot else profile.risk.quote_max_age_seconds
+    )
+    if age < 0 or age > maximum_snapshot_age:
         return _fail("BROKER_SNAPSHOT_STALE_OR_FUTURE")
-
-    channel = _select_channel(profile, broker)
-    if channel is None:
-        return _fail("NO_VERIFIED_ORDER_CHANNEL_AVAILABLE")
+    if offline_snapshot and not _positive_int(broker.get("broker_prefilled_price_rial")):
+        return _fail("ORDER_PRICE_UNAVAILABLE")
 
     isin = str(candidate.get("isin") or "").strip().upper()
     symbol = str(candidate.get("symbol") or "").strip()
