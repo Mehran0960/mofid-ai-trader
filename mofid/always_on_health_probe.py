@@ -153,7 +153,7 @@ def _write_recovery_output(required: bool) -> None:
         return
     try:
         with open(output_path, "a", encoding="utf-8") as output:
-            output.write("recovery_required=" + ("true" if required else "false") + "\\n")
+            output.write("recovery_required=" + ("true" if required else "false") + "\n")
     except OSError:
         return
 
