@@ -8,6 +8,13 @@ on:
       - ".github/workflows/deploy-mofid-broker-market-feed.yml"
       - "cloudflare/mofid-broker-market-feed/**"
       - "tests/test_broker_market_feed_worker.mjs"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "cloudflare/mofid-broker-market-feed/**"
+      - "tests/test_broker_market_feed_worker.mjs"
+      - ".github/workflows/deploy-mofid-broker-market-feed.yml"
   workflow_dispatch:
 
 permissions:

@@ -513,7 +513,7 @@ export default {
     if (request.method !== "GET") return json({error:"METHOD_NOT_ALLOWED"},405);
     if (url.pathname === "/health") {
       const row = await env.DB.prepare(
-        "SELECT COUNT(*) AS rows,MAX(captured_at_ms) AS latest_ms,COUNT(DISTINCT isin) AS instruments FROM broker_market_snapshots"
+        "SELECT COUNT(*) AS rows,MAX(captured_at_ms) AS latest_ms,COUNT(DISTINCT isin) AS instruments FROM broker_market_snapshots WHERE snapshot_slot_ms = (SELECT MAX(snapshot_slot_ms) FROM broker_market_snapshots)"
       ).first();
       return json({service:"mofid-broker-market-feed",mode:"public-market-data-only",
         live_orders_enabled:false,rows:row?.rows||0,instruments:row?.instruments||0,

@@ -501,6 +501,10 @@ class MofidBrokerSession:
                 timezone_id="Asia/Tehran",
                 viewport={"width": 1600, "height": 1000},
             )
+            self._stage = "attach_context_request_listener"
+            # Capture authenticated API requests from the whole browser context,
+            # including requests initiated by nested app frames during login.
+            self.context.on("request", self._capture_authorization)
             self._stage = "page_create"
             self.page = self.context.new_page()
             self.page.set_default_timeout(15_000)

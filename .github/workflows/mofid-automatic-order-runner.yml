@@ -10,13 +10,10 @@ on:
       - "mofid/auto_order_supervisor.py"
       - "cloudflare/mofid-order-ledger/index.mjs"
       - "mofid/order_ledger_client.py"
-  # Iran market sessions: Sat-Wed 08:20-18:05 and Thu 11:40-15:05 (Asia/Tehran).
-  # GitHub cron is UTC; the Python runner performs an exact local-session guard.
+  # 24/7 watchdog cadence. The job checks the Durable Object ledger every 5m,
+  # but starts Chrome and the broker session only inside approved Tehran windows.
   schedule:
-    - cron: "*/5 4-14 * * 0-3,6"
-    - cron: "*/5 8-11 * * 4"
-    - cron: "*/5 14-20 * * 0-3,6"
-    - cron: "*/5 11-20 * * 4"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -29,7 +26,7 @@ concurrency:
 
 jobs:
   automatic-order-supervisor:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.actor == 'Mehran0960'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.actor == 'Mehran0960') || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]'))
     environment: mofid-live
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -44,7 +41,43 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Read-only execution-ledger heartbeat (every 5 minutes)
+        env:
+          ORDER_LEDGER_BASE_URL: https://mofid-order-ledger.m-hoseyni-6966.workers.dev
+        run: |
+          python - <<'PY'
+          from mofid.order_ledger_client import MofidOrderLedgerClient
+
+          state = MofidOrderLedgerClient().diagnostic()
+          profile = state.get("active_filter_profile")
+          print("LEDGER_HEALTH=OK")
+          print("LIVE_SUBMISSION_ENABLED=" + str(state.get("live_submission_enabled") is True).lower())
+          print("GLOBAL_KILL_SWITCH_ACTIVE=" + str(state.get("global_kill_switch_active") is True).lower())
+          print("ACTIVE_PROFILE_PRESENT=" + str(isinstance(profile, dict)).lower())
+          print("ACTIVE_PROFILE_ENABLED=" + str(bool(profile and profile.get("enabled") is True)).lower())
+          print("EXECUTION_CAPABILITY=" + str(state.get("execution_capability") or "UNKNOWN"))
+          PY
+
+      - name: Check approved Tehran order window
+        id: window
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          from mofid.market_sessions import in_runner_window, in_offline_order_window, runner_window
+
+          now = datetime.now(ZoneInfo("Asia/Tehran"))
+          online_or_session = in_runner_window(now)
+          offline_window = in_offline_order_window(now)
+          allowed = online_or_session or offline_window
+          active = runner_window(now)
+          print("allowed=" + ("true" if allowed else "false"))
+          print("window=" + (active[2] if active else ("OFFLINE_ORDER" if offline_window else "CLOSED")))
+          print("tehran_time=" + now.isoformat(timespec="seconds"))
+          PY
+
       - name: Install stable Chrome and Playwright system dependencies
+        if: steps.window.outputs.allowed == 'true'
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
@@ -68,6 +101,7 @@ jobs:
             mofid/order_ledger_client.py
 
       - name: Run one guarded automatic-order cycle
+        if: steps.window.outputs.allowed == 'true'
         env:
           MOFID_USERNAME: ${{ secrets.MOFID_USERNAME }}
           MOFID_PASSWORD: ${{ secrets.MOFID_PASSWORD }}
@@ -82,3 +116,5 @@ jobs:
           echo "BROKER_CREDENTIALS_LOGGED=false"
           echo "BROKER_AUTH_TOKENS_PERSISTED=false"
           echo "AUTOMATIC_ORDER_RESULT_CONTAINS_PRIVATE_ACCOUNT_DATA=false"
+          echo "BROKER_SESSION_STARTED=${{ steps.window.outputs.allowed || 'false' }}"
+          echo "SCHEDULED_WATCHDOG_24X7=true"
