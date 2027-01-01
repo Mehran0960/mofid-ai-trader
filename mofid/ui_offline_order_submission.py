@@ -184,77 +184,14 @@ def _prepare_offline_order_form(
 
 
 def submit_offline_order_once(
-    page,
-    draft: OrderDraft,
-    decision: OrderDecision,
-    release: AutonomousReleaseContext,
-    *,
-    before_draft_ids: Sequence[str],
-    reconcile: Callable[[object], dict],
-    timeout_ms: int = 8_000,
+    page, draft: OrderDraft, decision: OrderDecision,
+    release: AutonomousReleaseContext, *, before_draft_ids: Sequence[str],
+    reconcile: Callable[[object], dict], timeout_ms: int = 8_000,
 ) -> OfflineOrderSubmissionResult:
-    """Submit one offline limit order and verify its unique new broker draft ID."""
-    gate = evaluate_autonomous_release(release)
-    if not gate.allowed:
-        return OfflineOrderSubmissionResult("BLOCKED", reason=",".join(gate.reasons))
-    if release.mode != "live" or release.channel != "offline":
-        return OfflineOrderSubmissionResult("BLOCKED", reason="LIVE_OFFLINE_CHANNEL_REQUIRED")
-
-    before = {str(value).strip() for value in before_draft_ids if str(value).strip()}
-    if not before:
-        return OfflineOrderSubmissionResult(
-            "BLOCKED", reason="FRESH_OFFLINE_DRAFT_ID_SNAPSHOT_REQUIRED"
-        )
-
-    try:
-        submit_selector = _prepare_offline_order_form(
-            page, draft, decision, timeout_ms=timeout_ms
-        )
-    except OfflineOrderPreparationError as exc:
-        return OfflineOrderSubmissionResult("BLOCKED", reason=str(exc))
-
-    # Exactly one click. Any exception from this point is an uncertain broker
-    # outcome; callers must reconcile manually and must never retry automatically.
-    try:
-        submit = page.locator(submit_selector)
-        if submit.count() != 1 or not submit.first.is_visible() or not submit.first.is_enabled():
-            return OfflineOrderSubmissionResult("BLOCKED", reason="OFFLINE_SUBMIT_CONTROL_NOT_UNIQUE")
-        submit.first.click(timeout=timeout_ms)
-    except Exception as exc:
-        raise OrderSubmissionUncertain("OFFLINE_UI_SUBMIT_OUTCOME_UNCERTAIN_NO_RETRY") from exc
-
-    try:
-        observed = reconcile(page)
-    except Exception as exc:
-        raise OrderSubmissionUncertain(
-            "OFFLINE_ORDER_RECONCILIATION_FAILED_AFTER_CLICK_NO_RETRY"
-        ) from exc
-    if not isinstance(observed, dict) or observed.get("status") != "OFFLINE_ORDER_LIST_READY":
-        raise OrderSubmissionUncertain("OFFLINE_ORDER_LIST_UNCERTAIN_AFTER_CLICK_NO_RETRY")
-
-    expected_side_code = 0 if str(draft.side).upper() == "BUY" else 1
-    matches = []
-    for row in observed.get("rows", []):
-        if not isinstance(row, Mapping):
-            continue
-        draft_id = str(row.get("draft_id") or "").strip()
-        if (
-            draft_id and draft_id not in before
-            and normalise_label(row.get("symbol_isin")) == normalise_label(draft.isin)
-            and _side_code(row.get("side")) == expected_side_code
-            and row.get("volume") == int(decision.quantity)
-            and row.get("price") == int(draft.price)
-        ):
-            matches.append(row)
-
-    if len(matches) != 1:
-        raise OrderSubmissionUncertain(
-            "NEW_OFFLINE_BROKER_ORDER_NOT_UNIQUELY_VERIFIED_NO_RETRY"
-        )
+    """Retired offline submit entrypoint; performs no browser or broker actions."""
     return OfflineOrderSubmissionResult(
-        "BROKER_OFFLINE_ORDER_VISIBLE",
-        draft_id=str(matches[0]["draft_id"]),
-        reason=str(matches[0].get("state") or matches[0].get("draft_state") or ""),
+        "BLOCKED",
+        reason="LEGACY_OFFLINE_SUBMIT_DISABLED_USE_UNIFIED_ORDER_ENGINE",
     )
 
 

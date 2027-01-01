@@ -480,43 +480,10 @@ def submit_manual_offline_once(
 
 
 def main() -> int:
-    """Compatibility entrypoint used by the existing protected GitHub workflow.
+    """Retired production entrypoint. No legacy manual order can be submitted."""
+    return emit("LEGACY_MANUAL_OFFLINE_ORDER_DISABLED", 3)
 
-    The legacy workflow's confirmation checkbox and fixed input guards remain
-    mandatory, but order price/quantity are no longer used as order parameters.
-    The actual order price is read from Mofid's prefilled offline UI ticket and
-    quantity is budget-sized in ayar_offline_submit.
-    """
-    if os.environ.get("MOFID_CONFIRM_ORDER", "").strip().lower() != "true":
-        return emit("CONFIRM_ORDER_CHECKBOX_NOT_SELECTED", 2)
-    if os.environ.get("GITHUB_ACTIONS", "").strip().lower() != "true":
-        return emit("GITHUB_ACTIONS_RUNTIME_REQUIRED", 3)
-    if os.environ.get("GITHUB_ACTOR", "").strip() != "Mehran0960":
-        return emit("UNTRUSTED_GITHUB_ACTOR_BLOCKED", 4)
-    if os.environ.get("GITHUB_RUN_ATTEMPT", "1").strip() != "1":
-        return emit("RERUN_BLOCKED_TO_PREVENT_DUPLICATE_ORDER", 5)
-    if os.environ.get("GITHUB_REF", "") != "refs/heads/main":
-        return emit("UNTRUSTED_BRANCH_BLOCKED", 6)
 
-    try:
-        # The existing workflow exposes these legacy fields. Keep its explicit
-        # validation gate, but never use either value to size or price the order.
-        quantity = int(os.environ.get("MOFID_OFFLINE_ORDER_QUANTITY", "0"))
-        entered_price = int(os.environ.get("MOFID_OFFLINE_ORDER_PRICE_RIAL", "0"))
-        if quantity != EXPECTED_QUANTITY:
-            return emit("LEGACY_CONFIRMATION_QUANTITY_GATE_FAILED", 6)
-        if not 500_000 <= entered_price <= 800_000:
-            return emit("LEGACY_CONFIRMATION_PRICE_GATE_FAILED", 6)
-    except (TypeError, ValueError):
-        return emit("LEGACY_CONFIRMATION_INPUTS_INVALID", 6)
-
-    # Convert the already-validated legacy workflow confirmation into the
-    # dedicated one-shot path. The typed-in legacy price is explicitly ignored.
-    os.environ["MOFID_ORDER_CONFIRMATION_PHRASE"] = "REGISTER_ONE_AYAR_OFFLINE_TEST_ORDER"
-    os.environ["MOFID_AYAR_OFFLINE_BUDGET_TOMAN"] = str(200_000)
-    from .ayar_offline_submit import main as submit_prefilled_price_order
-
-    return submit_prefilled_price_order()
 
 
 if __name__ == "__main__":
