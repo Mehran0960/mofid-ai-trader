@@ -92,6 +92,10 @@ class ShortHorizonScalperTests(unittest.TestCase):
         )
         self.assertEqual(90, result.quantity)
 
+    def test_equity_fund_published_round_trip_fee_estimate(self):
+        from mofid.short_horizon_scalper import ROUND_TRIP_FEES_PCT
+        self.assertAlmostEqual(0.4695, ROUND_TRIP_FEES_PCT["equity_fund"])
+
     def test_equity_fund_uses_broker_specific_round_trip_commission_override(self):
         q = self.series([101.4])
         result = self.evaluate(
