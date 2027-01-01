@@ -411,7 +411,7 @@ export class MofidOrderLedger extends DurableObject {
           price_policy TEXT NOT NULL CHECK (price_policy = 'broker_prefilled'),
           evidence_sha256 TEXT NOT NULL,
           fingerprint TEXT NOT NULL,
-          status TEXT NOT NULL CHECK (status IN ('AUTHORIZED','SUBMITTING','ACKNOWLEDGED','UNKNOWN','REJECTED','FAILED_SAFE','EXPIRED','BLOCKED')),
+          status TEXT NOT NULL CHECK (status IN ('AUTHORIZED','SUBMITTING','ACKNOWLEDGED','OPEN','PARTIALLY_FILLED','FILLED','UNKNOWN','REJECTED','CANCELLED','EXPIRED','FAILED_SAFE','BLOCKED')),
           created_at TEXT NOT NULL,
           expires_at TEXT NOT NULL,
           updated_at TEXT NOT NULL,
@@ -420,7 +420,7 @@ export class MofidOrderLedger extends DurableObject {
         );
         CREATE UNIQUE INDEX IF NOT EXISTS one_active_one_shot_request
           ON one_shot_orders(status)
-          WHERE status IN ('AUTHORIZED','SUBMITTING','UNKNOWN');
+          WHERE status IN ('AUTHORIZED','SUBMITTING','ACKNOWLEDGED','OPEN','PARTIALLY_FILLED','UNKNOWN');
         CREATE INDEX IF NOT EXISTS one_shot_orders_created_at
           ON one_shot_orders(created_at DESC);
 
@@ -742,7 +742,7 @@ export class MofidOrderLedger extends DurableObject {
       if (byId) return { ok: false, error: "ONE_SHOT_REQUEST_ID_ALREADY_USED" };
 
       const pending = this.sql().exec(
-        "SELECT request_id FROM one_shot_orders WHERE status IN ('AUTHORIZED','SUBMITTING','UNKNOWN') LIMIT 1"
+        "SELECT request_id FROM one_shot_orders WHERE status IN ('AUTHORIZED','SUBMITTING','ACKNOWLEDGED','OPEN','PARTIALLY_FILLED','UNKNOWN') LIMIT 1"
       ).toArray()[0];
       if (pending) return { ok: false, error: "UNRESOLVED_ONE_SHOT_ORDER_ALREADY_EXISTS" };
 
@@ -773,6 +773,7 @@ export class MofidOrderLedger extends DurableObject {
         duplicate: false,
         request_id: request.request_id,
         status: "AUTHORIZED",
+        fingerprint,
         global_kill_switch_unchanged: true,
       };
     });
@@ -829,7 +830,10 @@ export class MofidOrderLedger extends DurableObject {
       typeof input.reason_code !== "string" ||
       !/^[A-Z0-9_]{3,80}$/.test(input.reason_code)
     ) return { ok: false, error: "ONE_SHOT_RESULT_BODY_INVALID" };
-    const allowed = new Set(["ACKNOWLEDGED","UNKNOWN","REJECTED","FAILED_SAFE"]);
+    const allowed = new Set([
+      "ACKNOWLEDGED","OPEN","PARTIALLY_FILLED","FILLED","UNKNOWN",
+      "REJECTED","CANCELLED","EXPIRED","FAILED_SAFE",
+    ]);
     if (!allowed.has(input.to_status)) return { ok: false, error: "ONE_SHOT_RESULT_STATUS_INVALID" };
     const brokerOrderId = input.broker_order_id == null ? null : String(input.broker_order_id).trim();
     if (brokerOrderId != null && !/^[A-Za-z0-9_-]{1,120}$/.test(brokerOrderId)) {
@@ -848,8 +852,15 @@ export class MofidOrderLedger extends DurableObject {
         input.request_id
       ).toArray()[0];
       if (!row) return { ok: false, error: "ONE_SHOT_REQUEST_NOT_FOUND" };
-      if (row.status !== "SUBMITTING" && !(row.status === input.to_status && input.to_status === "UNKNOWN")) {
-        return { ok: false, error: "ONE_SHOT_REQUEST_NOT_SUBMITTING", current_status: row.status };
+      const transitions = {
+        SUBMITTING: new Set(["ACKNOWLEDGED","UNKNOWN","REJECTED","FAILED_SAFE"]),
+        ACKNOWLEDGED: new Set(["OPEN","PARTIALLY_FILLED","FILLED","UNKNOWN","REJECTED","CANCELLED","EXPIRED"]),
+        OPEN: new Set(["PARTIALLY_FILLED","FILLED","UNKNOWN","CANCELLED","EXPIRED"]),
+        PARTIALLY_FILLED: new Set(["FILLED","UNKNOWN","CANCELLED","EXPIRED"]),
+        UNKNOWN: new Set(["ACKNOWLEDGED","OPEN","PARTIALLY_FILLED","FILLED","REJECTED","CANCELLED","EXPIRED"]),
+      };
+      if (!transitions[row.status]?.has(input.to_status)) {
+        return { ok: false, error: "ONE_SHOT_INVALID_STATUS_TRANSITION", current_status: row.status };
       }
       this.sql().exec(
         "UPDATE one_shot_orders SET status = ?, updated_at = ?, broker_order_id = ?, reason_code = ? WHERE request_id = ?",
