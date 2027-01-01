@@ -97,7 +97,13 @@ class MofidOrderLedgerClient:
             raw_body = exc.read().decode("utf-8", errors="replace")
             try:
                 payload = json.loads(raw_body)
-                code = payload.get("error", "HTTP_ERROR") if isinstance(payload, dict) else "HTTP_ERROR"
+                if isinstance(payload, dict):
+                    code = payload.get("error", "HTTP_ERROR")
+                    diagnostic = payload.get("diagnostic")
+                    if isinstance(diagnostic, str) and re.fullmatch(r"[A-Z0-9_]{3,80}", diagnostic):
+                        code = f"{code}:{diagnostic}"
+                else:
+                    code = "HTTP_ERROR"
             except (ValueError, AttributeError):
                 title = re.search(r"<title[^>]*>(.*?)</title>", raw_body, flags=re.IGNORECASE | re.DOTALL)
                 detail = html.unescape(title.group(1).strip()) if title else re.sub(r"<[^>]+>", " ", raw_body)
