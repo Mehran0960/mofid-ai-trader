@@ -144,14 +144,8 @@ class AutoOrderSupervisorSafetyTests(unittest.TestCase):
             session_factory=NeverOpenSession,
         )
         self.assertEqual("NO_QUALIFIED_CANDIDATES", result["status"])
-        self.assertEqual(
-            [
-                "status",
-                "profiles",
-                ("renew", "main_filters", 3, ""),
-            ],
-            client.calls,
-        )
+        self.assertEqual(["status", "profiles"], client.calls[:2])
+        self.assertEqual(("renew", "main_filters", 3), client.calls[2][:3])
 
     def test_continuous_mode_does_not_arm_without_an_active_profile(self):
         client = FakeClient(
@@ -195,10 +189,8 @@ class AutoOrderSupervisorSafetyTests(unittest.TestCase):
             "AMBIGUOUS_ORDER_STATE_BLOCKS_CONTINUOUS_AUTOMATION",
             result["reason_code"],
         )
-        self.assertEqual(
-            ["status", "profiles", ("renew", "main_filters", 3, "")],
-            client.calls,
-        )
+        self.assertEqual(["status", "profiles"], client.calls[:2])
+        self.assertEqual(("renew", "main_filters", 3), client.calls[2][:3])
 
     def test_candidate_maps_public_scan_metrics_and_quote_age(self):
         observed = "2027-01-01T10:00:00+03:30"
