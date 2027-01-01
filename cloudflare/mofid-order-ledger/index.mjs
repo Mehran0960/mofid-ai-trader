@@ -14,6 +14,7 @@ const EXPECTED = Object.freeze({
   workflowRefs: new Set([
     "Mehran0960/mofid-ai-trader/.github/workflows/mofid-order-ledger-check.yml@refs/heads/main",
     "Mehran0960/mofid-ai-trader/.github/workflows/mofid-automatic-order-runner.yml@refs/heads/main",
+    "Mehran0960/mofid-ai-trader/.github/workflows/mofid-one-shot-order.yml@refs/heads/main",
   ]),
   eventNames: new Set(["workflow_dispatch", "push", "schedule"]),
 });
@@ -134,6 +135,14 @@ async function verifyGithubActionsToken(request) {
   if (!EXPECTED.eventNames.has(claims.event_name)) identityMismatches.push("EVENT_NAME");
   if (identityMismatches.length) {
     return "WORKFLOW_IDENTITY_CLAIM_MISMATCH:" + identityMismatches.join("_");
+  }
+
+  const oneShotWorkflowRef = "Mehran0960/mofid-ai-trader/.github/workflows/mofid-one-shot-order.yml@refs/heads/main";
+  if (
+    claims.workflow_ref === oneShotWorkflowRef &&
+    (claims.event_name !== "workflow_dispatch" || claims.actor !== "Mehran0960")
+  ) {
+    return "ONE_SHOT_WORKFLOW_REQUIRES_OWNER_MANUAL_DISPATCH";
   }
 
   let jwk;
@@ -257,6 +266,63 @@ function normalizeIntent(input, now = Date.now()) {
   };
 }
 
+
+function normalizeOneShotOrder(input, now = Date.now()) {
+  if (!isRecord(input)) return { error: "ONE_SHOT_BODY_INVALID" };
+  if (typeof input.request_id !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(input.request_id)) {
+    return { error: "ONE_SHOT_REQUEST_ID_INVALID" };
+  }
+  if (typeof input.idempotency_key !== "string" || !/^[A-Za-z0-9:_-]{16,128}$/.test(input.idempotency_key)) {
+    return { error: "ONE_SHOT_IDEMPOTENCY_KEY_INVALID" };
+  }
+  if (typeof input.symbol !== "string" || !input.symbol.trim() || input.symbol.length > 80) {
+    return { error: "ONE_SHOT_SYMBOL_INVALID" };
+  }
+  if (typeof input.isin !== "string" || !/^[A-Z]{2}[A-Z0-9]{10}$/.test(input.isin)) {
+    return { error: "ONE_SHOT_ISIN_INVALID" };
+  }
+  if (input.side !== "BUY") return { error: "ONE_SHOT_SIDE_NOT_ENABLED" };
+  if (!["online", "offline"].includes(input.channel)) return { error: "ONE_SHOT_CHANNEL_NOT_ENABLED" };
+  if (!Number.isSafeInteger(input.limit_price) || input.limit_price <= 0) {
+    return { error: "ONE_SHOT_PRICE_INVALID" };
+  }
+  if (!Number.isSafeInteger(input.quantity) || input.quantity <= 0 || input.quantity > 100000000) {
+    return { error: "ONE_SHOT_QUANTITY_INVALID" };
+  }
+  if (input.price_policy !== "broker_prefilled") return { error: "ONE_SHOT_PRICE_MUST_BE_BROKER_PREFILLED" };
+  if (input.confirmation !== "AUTHORIZE_EXACTLY_ONE_MOFID_ORDER") {
+    return { error: "ONE_SHOT_EXPLICIT_CONFIRMATION_REQUIRED" };
+  }
+  if (typeof input.evidence_sha256 !== "string" || !/^[a-f0-9]{64}$/i.test(input.evidence_sha256)) {
+    return { error: "ONE_SHOT_EVIDENCE_HASH_REQUIRED" };
+  }
+  const created = Date.parse(input.created_at);
+  const expires = Date.parse(input.expires_at);
+  if (!Number.isFinite(created) || !Number.isFinite(expires)) {
+    return { error: "ONE_SHOT_TIMESTAMPS_INVALID" };
+  }
+  if (created > now + 30000) return { error: "ONE_SHOT_CREATED_IN_FUTURE" };
+  if (expires <= now || expires <= created || expires - created > 5 * 60 * 1000) {
+    return { error: "ONE_SHOT_EXPIRY_MUST_BE_WITHIN_FIVE_MINUTES" };
+  }
+  return {
+    value: {
+      request_id: input.request_id,
+      idempotency_key: input.idempotency_key,
+      symbol: input.symbol.trim(),
+      isin: input.isin,
+      side: input.side,
+      channel: input.channel,
+      limit_price: input.limit_price,
+      quantity: input.quantity,
+      price_policy: input.price_policy,
+      evidence_sha256: input.evidence_sha256.toLowerCase(),
+      created_at: new Date(created).toISOString(),
+      expires_at: new Date(expires).toISOString(),
+    },
+  };
+}
+
 export class MofidOrderLedger extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -332,6 +398,49 @@ export class MofidOrderLedger extends DurableObject {
         CREATE INDEX IF NOT EXISTS order_events_intent
           ON order_events(intent_id, occurred_at);
 
+
+        CREATE TABLE IF NOT EXISTS one_shot_orders (
+          request_id TEXT PRIMARY KEY,
+          idempotency_key TEXT NOT NULL UNIQUE,
+          symbol TEXT NOT NULL,
+          isin TEXT NOT NULL,
+          side TEXT NOT NULL CHECK (side = 'BUY'),
+          channel TEXT NOT NULL CHECK (channel IN ('online','offline')),
+          limit_price INTEGER NOT NULL CHECK (limit_price > 0),
+          quantity INTEGER NOT NULL CHECK (quantity > 0),
+          price_policy TEXT NOT NULL CHECK (price_policy = 'broker_prefilled'),
+          evidence_sha256 TEXT NOT NULL,
+          fingerprint TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('AUTHORIZED','SUBMITTING','ACKNOWLEDGED','UNKNOWN','REJECTED','FAILED_SAFE','EXPIRED','BLOCKED')),
+          created_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          broker_order_id TEXT,
+          reason_code TEXT
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS one_active_one_shot_request
+          ON one_shot_orders(status)
+          WHERE status IN ('AUTHORIZED','SUBMITTING','UNKNOWN');
+        CREATE INDEX IF NOT EXISTS one_shot_orders_created_at
+          ON one_shot_orders(created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS one_shot_order_events (
+          event_id TEXT PRIMARY KEY,
+          request_id TEXT NOT NULL,
+          from_status TEXT,
+          to_status TEXT NOT NULL,
+          reason_code TEXT NOT NULL,
+          occurred_at TEXT NOT NULL,
+          details_sha256 TEXT NOT NULL,
+          FOREIGN KEY(request_id) REFERENCES one_shot_orders(request_id)
+        );
+        CREATE TRIGGER IF NOT EXISTS one_shot_events_no_update
+          BEFORE UPDATE ON one_shot_order_events
+          BEGIN SELECT RAISE(ABORT, 'ONE_SHOT_EVENT_LOG_IS_APPEND_ONLY'); END;
+        CREATE TRIGGER IF NOT EXISTS one_shot_events_no_delete
+          BEFORE DELETE ON one_shot_order_events
+          BEGIN SELECT RAISE(ABORT, 'ONE_SHOT_EVENT_LOG_IS_APPEND_ONLY'); END;
+
         CREATE TRIGGER IF NOT EXISTS order_events_no_update
           BEFORE UPDATE ON order_events
           BEGIN SELECT RAISE(ABORT, 'ORDER_EVENT_LOG_IS_APPEND_ONLY'); END;
@@ -388,6 +497,21 @@ export class MofidOrderLedger extends DurableObject {
           crypto.randomUUID(), row.intent_id, now, detailsHash
         );
       }
+      const staleOneShot = this.sql().exec(
+        "SELECT request_id FROM one_shot_orders WHERE status = 'AUTHORIZED' AND expires_at <= ?",
+        now
+      ).toArray();
+      for (const row of staleOneShot) {
+        const oneShotHash = await sha256({ reason_code: "ONE_SHOT_AUTHORIZATION_EXPIRED", broker_operation: "none" });
+        this.sql().exec(
+          "UPDATE one_shot_orders SET status = 'EXPIRED', updated_at = ?, reason_code = 'ONE_SHOT_AUTHORIZATION_EXPIRED' WHERE request_id = ? AND status = 'AUTHORIZED'",
+          now, row.request_id
+        );
+        this.sql().exec(
+          "INSERT INTO one_shot_order_events (event_id, request_id, from_status, to_status, reason_code, occurred_at, details_sha256) VALUES (?, ?, 'AUTHORIZED', 'EXPIRED', 'ONE_SHOT_AUTHORIZATION_EXPIRED', ?, ?)",
+          crypto.randomUUID(), row.request_id, now, oneShotHash
+        );
+      }
       const control = this.sql().exec(
         "SELECT live_submission_enabled, global_kill_switch_active, active_profile_id, active_profile_version, live_until FROM system_control WHERE singleton = 1"
       ).one();
@@ -413,10 +537,13 @@ export class MofidOrderLedger extends DurableObject {
     const row = this.sql().exec(
       "SELECT MIN(expires_at) AS next_expiry FROM order_intents WHERE status = 'PREPARED_NOT_SUBMITTED'"
     ).toArray()[0];
+    const oneShot = this.sql().exec(
+      "SELECT MIN(expires_at) AS next_expiry FROM one_shot_orders WHERE status = 'AUTHORIZED'"
+    ).toArray()[0];
     const control = this.sql().exec(
       "SELECT live_until FROM system_control WHERE singleton = 1"
     ).one();
-    const candidates = [row?.next_expiry, control?.live_until]
+    const candidates = [row?.next_expiry, oneShot?.next_expiry, control?.live_until]
       .filter((value) => typeof value === "string")
       .map((value) => Date.parse(value))
       .filter((value) => Number.isFinite(value));
@@ -583,6 +710,159 @@ export class MofidOrderLedger extends DurableObject {
     if (result.ok && !result.duplicate) await this.scheduleNextExpiry();
     return result;
   }
+
+
+  async authorizeOneShotOrder(input) {
+    const parsed = normalizeOneShotOrder(input);
+    if (parsed.error) return { ok: false, error: parsed.error };
+    const request = parsed.value;
+    const fingerprint = await sha256(request);
+    const now = new Date().toISOString();
+    const eventHash = await sha256({
+      event_type: "ONE_SHOT_ORDER_AUTHORIZED",
+      request_id: request.request_id,
+      evidence_sha256: request.evidence_sha256,
+    });
+    return this.ctx.storage.transactionSync(() => {
+      const byKey = this.sql().exec(
+        "SELECT request_id, fingerprint, status FROM one_shot_orders WHERE idempotency_key = ?",
+        request.idempotency_key
+      ).toArray()[0];
+      if (byKey) {
+        if (byKey.fingerprint !== fingerprint) {
+          return { ok: false, error: "ONE_SHOT_IDEMPOTENCY_KEY_REUSED" };
+        }
+        return { ok: true, duplicate: true, request_id: byKey.request_id, status: byKey.status };
+      }
+
+      const byId = this.sql().exec(
+        "SELECT request_id, fingerprint, status FROM one_shot_orders WHERE request_id = ?",
+        request.request_id
+      ).toArray()[0];
+      if (byId) return { ok: false, error: "ONE_SHOT_REQUEST_ID_ALREADY_USED" };
+
+      const pending = this.sql().exec(
+        "SELECT request_id FROM one_shot_orders WHERE status IN ('AUTHORIZED','SUBMITTING','UNKNOWN') LIMIT 1"
+      ).toArray()[0];
+      if (pending) return { ok: false, error: "UNRESOLVED_ONE_SHOT_ORDER_ALREADY_EXISTS" };
+
+      const ambiguous = this.sql().exec(
+        "SELECT intent_id FROM order_intents WHERE status IN ('SUBMITTING','UNKNOWN') LIMIT 1"
+      ).toArray()[0];
+      if (ambiguous) return { ok: false, error: "AMBIGUOUS_AUTOMATIC_ORDER_STATE_BLOCKS_ONE_SHOT" };
+
+      const sameSymbol = this.sql().exec(
+        "SELECT intent_id FROM order_intents WHERE isin = ? AND status IN ('PREPARED_NOT_SUBMITTED','SUBMITTING','ACKNOWLEDGED','UNKNOWN','OPEN','PARTIALLY_FILLED','CANCEL_PENDING') LIMIT 1",
+        request.isin
+      ).toArray()[0];
+      if (sameSymbol) return { ok: false, error: "ACTIVE_LEDGER_ORDER_FOR_SYMBOL_EXISTS" };
+
+      this.sql().exec(
+        "INSERT INTO one_shot_orders (request_id, idempotency_key, symbol, isin, side, channel, limit_price, quantity, price_policy, evidence_sha256, fingerprint, status, created_at, expires_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'AUTHORIZED', ?, ?, ?)",
+        request.request_id, request.idempotency_key, request.symbol, request.isin,
+        request.side, request.channel, request.limit_price, request.quantity,
+        request.price_policy, request.evidence_sha256, fingerprint,
+        request.created_at, request.expires_at, now
+      );
+      this.sql().exec(
+        "INSERT INTO one_shot_order_events (event_id, request_id, from_status, to_status, reason_code, occurred_at, details_sha256) VALUES (?, ?, NULL, 'AUTHORIZED', 'EXACT_ONE_ORDER_AUTHORIZED', ?, ?)",
+        crypto.randomUUID(), request.request_id, now, eventHash
+      );
+      return {
+        ok: true,
+        duplicate: false,
+        request_id: request.request_id,
+        status: "AUTHORIZED",
+        global_kill_switch_unchanged: true,
+      };
+    });
+  }
+
+  async beginOneShotOrder(input) {
+    if (
+      !isRecord(input) ||
+      typeof input.request_id !== "string" ||
+      !/^[A-Za-z0-9_-]{8,64}$/.test(input.request_id) ||
+      typeof input.idempotency_key !== "string" ||
+      !/^[A-Za-z0-9:_-]{16,128}$/.test(input.idempotency_key) ||
+      typeof input.fingerprint !== "string" ||
+      !/^[a-f0-9]{64}$/i.test(input.fingerprint)
+    ) return { ok: false, error: "ONE_SHOT_BEGIN_BODY_INVALID" };
+
+    const now = new Date().toISOString();
+    const eventHash = await sha256({ event_type: "ONE_SHOT_BROKER_SUBMISSION_STARTED", request_id: input.request_id });
+    return this.ctx.storage.transactionSync(() => {
+      const row = this.sql().exec(
+        "SELECT request_id, idempotency_key, fingerprint, status, expires_at FROM one_shot_orders WHERE request_id = ?",
+        input.request_id
+      ).toArray()[0];
+      if (!row) return { ok: false, error: "ONE_SHOT_REQUEST_NOT_FOUND" };
+      if (row.idempotency_key !== input.idempotency_key || row.fingerprint !== input.fingerprint) {
+        return { ok: false, error: "ONE_SHOT_REQUEST_FINGERPRINT_MISMATCH" };
+      }
+      if (row.status !== "AUTHORIZED") return { ok: false, error: "ONE_SHOT_REQUEST_NOT_AUTHORIZED" };
+      if (Date.parse(row.expires_at) <= Date.parse(now)) {
+        this.sql().exec(
+          "UPDATE one_shot_orders SET status = 'EXPIRED', updated_at = ?, reason_code = 'ONE_SHOT_AUTHORIZATION_EXPIRED' WHERE request_id = ?",
+          now, input.request_id
+        );
+        return { ok: false, error: "ONE_SHOT_AUTHORIZATION_EXPIRED" };
+      }
+      this.sql().exec(
+        "UPDATE one_shot_orders SET status = 'SUBMITTING', updated_at = ? WHERE request_id = ? AND status = 'AUTHORIZED'",
+        now, input.request_id
+      );
+      this.sql().exec(
+        "INSERT INTO one_shot_order_events (event_id, request_id, from_status, to_status, reason_code, occurred_at, details_sha256) VALUES (?, ?, 'AUTHORIZED', 'SUBMITTING', 'ONE_SHOT_SUBMISSION_STARTED', ?, ?)",
+        crypto.randomUUID(), input.request_id, now, eventHash
+      );
+      return { ok: true, duplicate: false, request_id: input.request_id, status: "SUBMITTING" };
+    });
+  }
+
+  async recordOneShotOrderResult(input) {
+    if (
+      !isRecord(input) ||
+      typeof input.request_id !== "string" ||
+      !/^[A-Za-z0-9_-]{8,64}$/.test(input.request_id) ||
+      typeof input.to_status !== "string" ||
+      typeof input.reason_code !== "string" ||
+      !/^[A-Z0-9_]{3,80}$/.test(input.reason_code)
+    ) return { ok: false, error: "ONE_SHOT_RESULT_BODY_INVALID" };
+    const allowed = new Set(["ACKNOWLEDGED","UNKNOWN","REJECTED","FAILED_SAFE"]);
+    if (!allowed.has(input.to_status)) return { ok: false, error: "ONE_SHOT_RESULT_STATUS_INVALID" };
+    const brokerOrderId = input.broker_order_id == null ? null : String(input.broker_order_id).trim();
+    if (brokerOrderId != null && !/^[A-Za-z0-9_-]{1,120}$/.test(brokerOrderId)) {
+      return { ok: false, error: "ONE_SHOT_BROKER_ORDER_ID_INVALID" };
+    }
+    const now = new Date().toISOString();
+    const detailsHash = await sha256({
+      request_id: input.request_id,
+      to_status: input.to_status,
+      reason_code: input.reason_code,
+      broker_order_id: brokerOrderId,
+    });
+    return this.ctx.storage.transactionSync(() => {
+      const row = this.sql().exec(
+        "SELECT status FROM one_shot_orders WHERE request_id = ?",
+        input.request_id
+      ).toArray()[0];
+      if (!row) return { ok: false, error: "ONE_SHOT_REQUEST_NOT_FOUND" };
+      if (row.status !== "SUBMITTING" && !(row.status === input.to_status && input.to_status === "UNKNOWN")) {
+        return { ok: false, error: "ONE_SHOT_REQUEST_NOT_SUBMITTING", current_status: row.status };
+      }
+      this.sql().exec(
+        "UPDATE one_shot_orders SET status = ?, updated_at = ?, broker_order_id = ?, reason_code = ? WHERE request_id = ?",
+        input.to_status, now, brokerOrderId, input.reason_code, input.request_id
+      );
+      this.sql().exec(
+        "INSERT INTO one_shot_order_events (event_id, request_id, from_status, to_status, reason_code, occurred_at, details_sha256) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        crypto.randomUUID(), input.request_id, row.status, input.to_status, input.reason_code, now, detailsHash
+      );
+      return { ok: true, request_id: input.request_id, status: input.to_status };
+    });
+  }
+
 
   async getIntent(intentId) {
     if (typeof intentId !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(intentId)) {
@@ -917,6 +1197,9 @@ export default {
         else if (url.pathname === "/v1/intents/begin-submission") result = await ledger.beginSubmission(body.value);
         else if (url.pathname === "/v1/intents/broker-result") result = await ledger.recordBrokerResult(body.value);
         else if (url.pathname === "/v1/intents/transition") result = await ledger.transitionIntent(body.value);
+        else if (url.pathname === "/v1/one-shot/authorize") result = await ledger.authorizeOneShotOrder(body.value);
+        else if (url.pathname === "/v1/one-shot/begin") result = await ledger.beginOneShotOrder(body.value);
+        else if (url.pathname === "/v1/one-shot/result") result = await ledger.recordOneShotOrderResult(body.value);
         else return json({ ok: false, error: "NOT_FOUND" }, 404);
 
         return json(result, result.ok ? 200 : 409);
