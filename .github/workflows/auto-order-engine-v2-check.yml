@@ -18,6 +18,7 @@ on:
       - "mofid/order_ledger_callbacks.py"
       - "mofid/auto_order_supervisor.py"
       - "mofid/auto_order_control.py"
+      - "tests/test_auto_order_control.py"
       - ".github/workflows/mofid-automatic-order-runner.yml"
       - "mofid/opportunity_scan.py"
       - "tests/test_order_ledger_callbacks.py"
