@@ -359,24 +359,24 @@ async function ensureHotMarketTable(env) {
   ).run();
 }
 
-function hotPointSql() {
+function hotPointSql(prefix="excluded") {
   return "json_object(" +
-    "'snapshot_slot_ms',excluded.snapshot_slot_ms," +
-    "'captured_at_ms',excluded.captured_at_ms," +
-    "'trade_date',excluded.trade_date," +
-    "'isin',excluded.isin," +
-    "'symbol',excluded.symbol," +
-    "'market_class',excluded.market_class," +
-    "'last_price',excluded.last_price," +
-    "'close_price',excluded.close_price," +
-    "'traded_value_rial',excluded.traded_value_rial," +
-    "'traded_shares',excluded.traded_shares," +
-    "'best_bid',excluded.best_bid," +
-    "'best_ask',excluded.best_ask," +
-    "'spread_pct',excluded.spread_pct," +
-    "'tsetmc_event_date',excluded.tsetmc_event_date," +
-    "'tsetmc_event_time',excluded.tsetmc_event_time," +
-    "'market_watch_age_seconds',excluded.market_watch_age_seconds" +
+    "'snapshot_slot_ms'," + prefix + ".snapshot_slot_ms," +
+    "'captured_at_ms'," + prefix + ".captured_at_ms," +
+    "'trade_date'," + prefix + ".trade_date," +
+    "'isin'," + prefix + ".isin," +
+    "'symbol'," + prefix + ".symbol," +
+    "'market_class'," + prefix + ".market_class," +
+    "'last_price'," + prefix + ".last_price," +
+    "'close_price'," + prefix + ".close_price," +
+    "'traded_value_rial'," + prefix + ".traded_value_rial," +
+    "'traded_shares'," + prefix + ".traded_shares," +
+    "'best_bid'," + prefix + ".best_bid," +
+    "'best_ask'," + prefix + ".best_ask," +
+    "'spread_pct'," + prefix + ".spread_pct," +
+    "'tsetmc_event_date'," + prefix + ".tsetmc_event_date," +
+    "'tsetmc_event_time'," + prefix + ".tsetmc_event_time," +
+    "'market_watch_age_seconds'," + prefix + ".market_watch_age_seconds" +
   ")";
 }
 
@@ -395,14 +395,15 @@ function hotHistoryUpdateSql(point) {
 }
 
 async function updateHotMarketTable(env, quotes, slot, capturedAt, tradeDate) {
-  const point = hotPointSql();
-  const historyUpdate = hotHistoryUpdateSql(point);
+  const updatePoint = hotPointSql("excluded");
+  const insertPoint = hotPointSql("?");
+  const historyUpdate = hotHistoryUpdateSql(updatePoint);
   const statement =
     "INSERT INTO broker_market_hot (" +
     "isin,snapshot_slot_ms,captured_at_ms,trade_date,symbol,tsetmc_ins_code,market_class," +
     "last_price,close_price,traded_value_rial,traded_shares,best_bid,best_ask,spread_pct," +
     "tsetmc_event_date,tsetmc_event_time,market_watch_age_seconds,history_json" +
-    ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,json_array(" + point + ")) " +
+    ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,json_array(" + insertPoint + ")) " +
     "ON CONFLICT(isin) DO UPDATE SET " +
     "snapshot_slot_ms=excluded.snapshot_slot_ms," +
     "captured_at_ms=excluded.captured_at_ms," +
@@ -421,33 +422,40 @@ async function updateHotMarketTable(env, quotes, slot, capturedAt, tradeDate) {
     "tsetmc_event_time=excluded.tsetmc_event_time," +
     "market_watch_age_seconds=excluded.market_watch_age_seconds," +
     "history_json=CASE WHEN excluded.trade_date > broker_market_hot.trade_date " +
-      "THEN json_array(" + point + ") " +
+      "THEN json_array(" + updatePoint + ") " +
       "WHEN json_extract(broker_market_hot.history_json,'$[#-1].snapshot_slot_ms') = excluded.snapshot_slot_ms " +
-        "THEN " + historyUpdate + " " +
+        "THEN json_set(broker_market_hot.history_json,'$[#-1]'," + updatePoint + ") " +
       "WHEN excluded.captured_at_ms > broker_market_hot.captured_at_ms " +
-        "THEN " + historyUpdate + " " +
+        "THEN CASE WHEN json_array_length(broker_market_hot.history_json) >= " + HOT_HISTORY_LIMIT +
+          " THEN json_remove(json_insert(broker_market_hot.history_json,'$[#]'," + updatePoint + "),'$[0]') " +
+          "ELSE json_insert(broker_market_hot.history_json,'$[#]'," + updatePoint + ") END " +
       "ELSE broker_market_hot.history_json END " +
     "WHERE excluded.trade_date > broker_market_hot.trade_date " +
       "OR (excluded.trade_date = broker_market_hot.trade_date " +
       "AND excluded.captured_at_ms >= broker_market_hot.captured_at_ms)";
 
-  const statements = quotes.map(q => env.DB.prepare(statement).bind(
-    q.isin, slot, capturedAt, tradeDate, q.symbol, q.tsetmc_ins_code, q.market_class,
-    q.last_price, q.close_price, q.traded_value_rial, q.traded_shares,
-    q.best_bid, q.best_ask, q.spread_pct, q.tsetmc_event_date,
-    q.tsetmc_event_time, q.market_watch_age_seconds,
-    // These arguments feed the initial json_array(point); point itself uses
-    // the INSERT's excluded columns, so no additional private fields are stored.
-    slot, capturedAt, tradeDate, q.isin, q.symbol, q.market_class,
-    q.last_price, q.close_price, q.traded_value_rial, q.traded_shares,
-    q.best_bid, q.best_ask, q.spread_pct, q.tsetmc_event_date,
-    q.tsetmc_event_time, q.market_watch_age_seconds
-  ));
+  const statements = quotes.map(q => {
+    const values = [
+      slot,capturedAt,tradeDate,q.isin,q.symbol,q.market_class,q.last_price,q.close_price,
+      q.traded_value_rial,q.traded_shares,q.best_bid,q.best_ask,q.spread_pct,
+      q.tsetmc_event_date,q.tsetmc_event_time,q.market_watch_age_seconds
+    ];
+    // INSERT's history_json is built from the same public quote fields; UPDATE
+    // uses excluded.*. The repeated arguments are only the initial JSON sample.
+    return env.DB.prepare(statement).bind(
+      q.isin, slot, capturedAt, tradeDate, q.symbol, q.tsetmc_ins_code, q.market_class,
+      q.last_price, q.close_price, q.traded_value_rial, q.traded_shares,
+      q.best_bid, q.best_ask, q.spread_pct, q.tsetmc_event_date,
+      q.tsetmc_event_time, q.market_watch_age_seconds,
+      slot, capturedAt, tradeDate, q.isin, q.symbol, q.market_class, q.last_price,
+      q.close_price, q.traded_value_rial, q.traded_shares, q.best_bid, q.best_ask,
+      q.spread_pct, q.tsetmc_event_date, q.tsetmc_event_time, q.market_watch_age_seconds
+    );
+  });
   for (let offset=0;offset<statements.length;offset+=50) {
     await env.DB.batch(statements.slice(offset,offset+50));
   }
 }
-
 async function ingest(request, env) {
   const auth = request.headers.get("authorization") || "";
   const match = auth.match(/^Bearer ([A-Za-z0-9._-]+)$/);
@@ -653,6 +661,7 @@ export default {
     }
     if (url.pathname === "/ready") {
       try {
+        await ensureHotMarketTable(env);
         const row = await env.DB.prepare(
           "SELECT COUNT(*) AS instruments,MAX(captured_at_ms) AS latest_ms FROM broker_market_hot"
         ).first();
@@ -673,6 +682,7 @@ export default {
     }
     if (url.pathname === "/identities") {
       const limit = Math.max(1,Math.min(1000,Number(url.searchParams.get("limit"))||500));
+      await ensureHotMarketTable(env);
       // Public instrument identity crosswalk only; this endpoint never returns account or order data.
       const rows = await env.DB.prepare(
         "SELECT tsetmc_ins_code,isin,symbol,market_class,captured_at_ms FROM broker_market_hot WHERE tsetmc_ins_code IS NOT NULL ORDER BY captured_at_ms DESC LIMIT ?"
@@ -681,6 +691,7 @@ export default {
     }
     if (url.pathname === "/latest") {
       const limit = Math.max(1,Math.min(1000,Number(url.searchParams.get("limit"))||500));
+      await ensureHotMarketTable(env);
       const freshness = Math.max(60,Math.min(1800,Number(url.searchParams.get("freshness_seconds"))||900));
       const cutoff = Date.now()-freshness*1000;
       const rows = await env.DB.prepare(
@@ -727,10 +738,26 @@ export default {
       const samples = Math.max(6, Math.min(HOT_HISTORY_LIMIT, Number(url.searchParams.get("samples")) || 20));
       // One hot row per ISIN; history samples are packed in a bounded JSON array.
       // This avoids scanning or ranking the multi-day archive on every 5-minute run.
+      await ensureHotMarketTable(env);
+      const rotationSlot = Math.floor(Date.now() / 180_000);
       const result = await env.DB.prepare(
-        "SELECT isin,trade_date,traded_value_rial,captured_at_ms,history_json " +
-        "FROM broker_market_hot ORDER BY traded_value_rial DESC,captured_at_ms DESC LIMIT ?"
-      ).bind(symbolLimit).all();
+        "WITH class_ranked AS (" +
+          "SELECT isin,market_class,trade_date,traded_value_rial,captured_at_ms,history_json," +
+          "ROW_NUMBER() OVER (PARTITION BY market_class ORDER BY traded_value_rial DESC,captured_at_ms DESC,isin) AS class_rank," +
+          "COUNT(*) OVER (PARTITION BY market_class) AS class_count," +
+          "ROW_NUMBER() OVER (ORDER BY traded_value_rial DESC,captured_at_ms DESC,isin) AS global_rank " +
+          "FROM broker_market_hot" +
+        "), quota_rows AS (" +
+          "SELECT *,CASE market_class WHEN 'equity' THEN 130 WHEN 'gold_silver' THEN 60 " +
+          "WHEN 'fixed_income' THEN 80 WHEN 'agriculture' THEN 20 ELSE 10 END AS class_quota " +
+          "FROM class_ranked" +
+        "), rotated_rows AS (" +
+          "SELECT *,CASE WHEN class_count<=class_quota THEN class_rank ELSE " +
+          "((class_rank-1-((?*class_quota)%class_count)+class_count)%class_count)+1 END AS rotated_class_rank " +
+          "FROM quota_rows" +
+        ") SELECT isin,market_class,trade_date,traded_value_rial,captured_at_ms,history_json " +
+        "FROM rotated_rows ORDER BY CASE WHEN rotated_class_rank<=class_quota THEN 0 ELSE 1 END,global_rank LIMIT ?"
+      ).bind(rotationSlot,symbolLimit).all();
       const selected = result.results || [];
       const rows = [];
       let latestTradeDate = null;
