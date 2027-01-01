@@ -1,0 +1,56 @@
+name: Automatic Mofid order engine v2 checks
+
+on:
+  push:
+    branches: [feat/automatic-order-system-v2, main]
+    paths:
+      - "mofid/auto_order_profile.py"
+      - "mofid/auto_order_planner.py"
+      - "mofid/auto_order_ui_executor.py"
+      - "tests/test_auto_order_profile.py"
+      - "tests/test_auto_order_planner.py"
+      - "tests/test_auto_order_ui_executor.py"
+      - ".github/workflows/auto-order-engine-v2-check.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "mofid/auto_order_profile.py"
+      - "mofid/auto_order_planner.py"
+      - "mofid/auto_order_ui_executor.py"
+      - "tests/test_auto_order_profile.py"
+      - "tests/test_auto_order_planner.py"
+      - "tests/test_auto_order_ui_executor.py"
+      - ".github/workflows/auto-order-engine-v2-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-order-engine-v2-check
+  cancel-in-progress: false
+
+jobs:
+  deterministic-safety-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install project dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Compile the new automatic-order path
+        run: |
+          python -m py_compile             mofid/auto_order_profile.py             mofid/auto_order_planner.py             mofid/auto_order_ui_executor.py
+      - name: Test declarative filter profiles
+        run: python -m unittest discover -s tests -p "test_auto_order_profile.py" -v
+      - name: Test deterministic order planning
+        run: python -m unittest discover -s tests -p "test_auto_order_planner.py" -v
+      - name: Test one-click offline UI execution and reconciliation
+        run: python -m unittest discover -s tests -p "test_auto_order_ui_executor.py" -v
