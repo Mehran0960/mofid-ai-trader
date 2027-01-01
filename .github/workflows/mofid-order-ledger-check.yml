@@ -1,0 +1,69 @@
+name: Mofid order-ledger verification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "cloudflare/mofid-order-ledger/**"
+      - "mofid/order_ledger_rules.mjs"
+      - "mofid/order_ledger_client.py"
+      - "tests/order_ledger_rules.test.mjs"
+      - "tests/test_order_ledger_client.py"
+      - ".github/workflows/mofid-order-ledger-check.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "cloudflare/mofid-order-ledger/**"
+      - "mofid/order_ledger_rules.mjs"
+      - "mofid/order_ledger_client.py"
+      - "tests/order_ledger_rules.test.mjs"
+      - "tests/test_order_ledger_client.py"
+      - ".github/workflows/mofid-order-ledger-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofid-order-ledger-check
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Check Worker JavaScript syntax
+        run: node --check cloudflare/mofid-order-ledger/index.mjs
+      - name: Test shared order lifecycle rules
+        run: node --test tests/order_ledger_rules.test.mjs
+      - name: Test OIDC client
+        run: python -m unittest discover -s tests -p "test_order_ledger_client.py" -v
+
+  deployed-ledger-smoke:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ORDER_LEDGER_BASE_URL: https://mofid-order-ledger.m-hoseyni-6966.workers.dev
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Verify the deployed ledger with a short-lived GitHub OIDC identity
+        run: python -m mofid.order_ledger_client status
