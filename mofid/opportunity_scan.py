@@ -16,7 +16,7 @@ from .native_quote_signals import DEFAULT_NATIVE_POLICIES, qualify_native_quote_
 TEHRAN=ZoneInfo("Asia/Tehran")
 DEFAULT_FEED_URL="https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
 DEFAULT_CENTRAL_INTELLIGENCE_URL="https://mofid-cross-asset-watch.m-hoseyni-6966.workers.dev"
-LOOKBACK_HOURS=72
+INTRADAY_HISTORY_HOURS=12
 SYMBOL_LIMIT=300
 DISCOVERY_CANDIDATE_LIMIT=100
 SAMPLES_PER_SYMBOL=40
@@ -24,7 +24,7 @@ MAX_QUOTE_AGE_SECONDS=20*60
 
 
 def fetch_opportunity_history(*, base_url: str=DEFAULT_FEED_URL, opener: Callable=urlopen) -> dict:
-    query=urlencode({"hours":LOOKBACK_HOURS,"symbols":SYMBOL_LIMIT,"samples":SAMPLES_PER_SYMBOL})
+    query=urlencode({"session":"latest","symbols":SYMBOL_LIMIT,"samples":SAMPLES_PER_SYMBOL})
     request=Request(base_url.rstrip("/")+"/opportunity-history?"+query,
         headers={"Accept":"application/json","User-Agent":"mofid-intraday-opportunity-watch/1.0"},method="GET")
     try:
@@ -40,6 +40,8 @@ def fetch_opportunity_history(*, base_url: str=DEFAULT_FEED_URL, opener: Callabl
         or payload.get("purpose")!="PUBLIC_PRICE_HISTORY_FOR_OPPORTUNITY_WATCH_ONLY"
         or payload.get("execution_authorized") is not False
         or payload.get("live_orders_enabled") is not False
+        or not isinstance(payload.get("trade_date"), int)
+        or payload.get("trade_date") < 20100101
         or not isinstance(payload.get("rows"),list)
         or len(payload["rows"])>SYMBOL_LIMIT*SAMPLES_PER_SYMBOL):
         raise RuntimeError("OPPORTUNITY_HISTORY_SCHEMA_OR_CAPABILITY_REJECTED")
@@ -117,14 +119,28 @@ def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: dateti
         # ض/ط-prefixed numeric option contracts from every cash-market signal.
         if symbol.startswith(("ض","ط")) and any(char.isdigit() for char in symbol):
             rejected+=1; continue
-        if (timestamp<=0 or timestamp>now_epoch+60 or now_epoch-timestamp>LOOKBACK_HOURS*3600 or not isin or not symbol):
+        market_class=str(source.get("market_class") or "instrument_specific")
+        state=market_state(market_class,current)
+        trade_date=source.get("trade_date")
+        try:
+            trade_date=int(str(trade_date).strip())
+            observed_date=int(datetime.fromtimestamp(timestamp,TEHRAN).strftime("%Y%m%d"))
+        except (TypeError,ValueError,OverflowError,OSError):
+            rejected+=1; continue
+        offline_reference=state=="CLOSED"
+        if (
+            timestamp<=0 or timestamp>now_epoch+60 or not isin or not symbol
+            or trade_date!=observed_date
+            or (offline_reference and trade_date>int(current.strftime("%Y%m%d")))
+            or (not offline_reference and now_epoch-timestamp>INTRADAY_HISTORY_HOURS*3600)
+        ):
             rejected+=1; continue
         row=dict(source)
         row["best_buy_price"]=source.get("best_bid")
         row["best_sell_price"]=source.get("best_ask")
         grouped[timestamp].append(row); isins.add(isin)
 
-    engine=LiveOpportunityEngine(max_history_seconds=LOOKBACK_HOURS*3600,
+    engine=LiveOpportunityEngine(max_history_seconds=INTRADAY_HISTORY_HOURS*3600,
         max_quote_age_seconds=MAX_QUOTE_AGE_SECONDS,max_samples_per_symbol=SAMPLES_PER_SYMBOL)
     accepted=0
     for timestamp in sorted(grouped):
@@ -133,14 +149,13 @@ def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: dateti
         now=now_epoch,
         limit=SYMBOL_LIMIT,
         allow_closed_market_reference=True,
-        max_offline_reference_age_seconds=LOOKBACK_HOURS*3600,
     )
     classes=("equity","fixed_income","extended_fund","gold_silver","agriculture")
     states={name:market_state(name,current) for name in classes}
     open_classes=[name for name,state in states.items() if state=="OPEN"]
-    # Closed-market candidates may use the last persisted market session,
-    # including non-trading weekdays, for up to 72 hours. Mofid's current
-    # offline ticket and allowed price band are re-read before submission.
+    # Closed-market candidates use the last actual trade session returned by
+    # the feed. Its reference remains valid until a newer session is ingested;
+    # every order still rechecks the live Mofid offline ticket and price band.
     candidate_classes=[
         name for name,state in states.items() if state in {"OPEN","CLOSED"}
     ]
@@ -197,8 +212,8 @@ def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: dateti
         "source":"BROKER_MARKET_FEED_PERSISTED_HISTORY",
         "private_account_data_used":False,
         "status":status,
-        "lookback_hours":LOOKBACK_HOURS,"symbol_limit":SYMBOL_LIMIT,
-        "offline_reference_max_age_seconds":LOOKBACK_HOURS*3600,
+        "intraday_history_hours":INTRADAY_HISTORY_HOURS,"symbol_limit":SYMBOL_LIMIT,
+        "offline_reference_valid_until":"NEXT_TRADE_SESSION",
         "samples_per_symbol_limit":SAMPLES_PER_SYMBOL,"rows_received":len(rows),
         "rows_accepted":sum(len(v) for v in grouped.values()),"rows_rejected":rejected,
         "instruments_restored":len(isins),"samples_replayed":accepted,
