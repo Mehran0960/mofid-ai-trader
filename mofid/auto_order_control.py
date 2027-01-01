@@ -12,6 +12,7 @@ import re
 import sys
 from typing import Any, Mapping
 
+from .auto_order_profile import parse_profile_config
 from .order_ledger_client import MofidOrderLedgerClient, OrderLedgerError
 
 
@@ -70,6 +71,26 @@ def run_control(
                 or active.get("version") != version
             ):
                 raise AutomationControlError("REQUESTED_PROFILE_IS_NOT_ACTIVE")
+            profiles_response = selected_client.profiles()
+            profiles = profiles_response.get("profiles") if isinstance(profiles_response, Mapping) else None
+            matches = [
+                item for item in profiles
+                if isinstance(item, Mapping)
+                and item.get("profile_id") == profile_id
+                and item.get("version") == version
+                and item.get("status") == "ACTIVE"
+            ] if isinstance(profiles, list) else []
+            if len(matches) != 1:
+                raise AutomationControlError("REQUESTED_PROFILE_DEFINITION_NOT_UNIQUE")
+            try:
+                profile = parse_profile_config(
+                    profile_id, version, str(matches[0].get("name") or ""),
+                    matches[0].get("config"),
+                )
+            except Exception as exc:
+                raise AutomationControlError("REQUESTED_PROFILE_SCHEMA_INVALID_" + type(exc).__name__) from None
+            if profile.enabled is not True or "BUY" not in profile.sides:
+                raise AutomationControlError("REQUESTED_PROFILE_NOT_ENABLED_FOR_BUY")
             result = selected_client.enable_continuous_automation(
                 profile_id,
                 version,
