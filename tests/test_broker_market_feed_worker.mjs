@@ -76,7 +76,7 @@ function mockEnv(){
  assert.equal(b.trade_date,20261230);
  assert.equal(b.reference_mode,"LATEST_TRADE_SESSION_PER_INSTRUMENT_UNTIL_ITS_NEXT_SESSION");
  assert.equal(b.symbol_limit,200);
- assert.equal(b.samples_per_symbol,20);
+ assert.equal(b.samples_per_symbol,40);
  assert.equal(env.calls.length,3);
  const query=env.calls[2];
  assert.match(query.sql,/FROM broker_market_hot/);
