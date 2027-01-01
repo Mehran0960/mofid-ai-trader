@@ -1,13 +1,12 @@
-name: Mofid automatic-order runner (login preflight only)
+name: Mofid automatic order runner
 
 on:
+  # Iran market sessions: Sat-Wed 08:20-18:05 and Thu 11:40-15:05 (Asia/Tehran).
+  # GitHub cron is UTC; the Python runner performs an exact local-session guard.
+  schedule:
+    - cron: "*/5 4-14 * * 0-3,6"
+    - cron: "*/5 8-11 * * 4"
   workflow_dispatch:
-    inputs:
-      confirm_login_preflight:
-        description: "Run one fresh, read-only EasyTrader login check; no account orders are read or written"
-        required: true
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -18,9 +17,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  fresh-ui-login-preflight:
-    if: github.ref == 'refs/heads/main' && github.actor == 'Mehran0960' && inputs.confirm_login_preflight == true
-    environment: mofid-readonly
+  automatic-order-supervisor:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.actor == 'Mehran0960'))
+    environment: mofid-live
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -40,20 +39,29 @@ jobs:
           pip install -r requirements.txt
           python -m playwright install --with-deps chrome
 
-      - name: Compile isolated current-UI login probe
-        run: python -m py_compile mofid/ui_login_probe.py
+      - name: Compile the automatic order pipeline
+        run: |
+          python -m py_compile \
+            mofid/auto_order_profile.py \
+            mofid/auto_order_planner.py \
+            mofid/auto_order_broker_snapshot.py \
+            mofid/auto_order_ui_executor.py \
+            mofid/auto_order_online_executor.py \
+            mofid/auto_order_supervisor.py \
+            mofid/order_ledger_client.py
 
-      - name: Verify the current EasyTrader UI login only
+      - name: Run one guarded automatic-order cycle
         env:
           MOFID_USERNAME: ${{ secrets.MOFID_USERNAME }}
           MOFID_PASSWORD: ${{ secrets.MOFID_PASSWORD }}
+          ORDER_LEDGER_BASE_URL: https://mofid-order-ledger.m-hoseyni-6966.workers.dev
+          MOFID_MARKET_FEED_URL: https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev
           PYTHONUNBUFFERED: "1"
-        run: python -m mofid.ui_login_probe
+        run: python -m mofid.auto_order_supervisor
 
-      - name: State the strict no-order boundary
+      - name: Emit non-sensitive execution boundary
         if: always()
         run: |
-          echo "BROKER_ORDER_SUBMISSION_ATTEMPTED=false"
-          echo "BROKER_ORDER_CREATED=false"
-          echo "ACCOUNT_DATA_UPLOADED=false"
-          echo "COOKIES_OR_TOKENS_PERSISTED=false"
+          echo "BROKER_CREDENTIALS_LOGGED=false"
+          echo "BROKER_AUTH_TOKENS_PERSISTED=false"
+          echo "AUTOMATIC_ORDER_RESULT_CONTAINS_PRIVATE_ACCOUNT_DATA=false"
