@@ -15,8 +15,8 @@ from typing import Any, Mapping, Sequence
 PROFILE_SCHEMA_VERSION = 1
 ISIN_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{10}$")
 ALLOWED_MARKET_CLASSES = frozenset({
-    "equity", "fixed_income", "gold_silver", "agriculture",
-    "instrument_specific",
+    "equity", "fixed_income", "extended_fund", "gold_silver",
+    "agriculture", "instrument_specific",
 })
 ALLOWED_METRICS = frozenset({
     "score",
