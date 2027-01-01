@@ -37,6 +37,7 @@ SUBMIT_SELECTOR = "#primary_form button"
 SUCCESS_SELECTOR = 'li[data-cy="mw-menu-icon"]'
 CLOCK_SELECTOR = "#easy-clock-id"
 MAX_QUOTE_AGE_SECONDS = 15
+MINIMUM_PARTIAL_SELL_NOTIONAL_RIAL = 5_000_000  # 500,000 toman
 PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
 
@@ -264,6 +265,7 @@ def parse_market_data_row(
         "max_quantity": maximum,
         "price_tick_size_rial": tick,
         "minimum_notional_rial": minimum_notional_rial,
+        "minimum_partial_sell_notional_rial": MINIMUM_PARTIAL_SELL_NOTIONAL_RIAL,
         "observed_at": observed.isoformat(),
         "quote_age_seconds": max(0, int(quote_age)),
         "broker_reference_buy_price_rial": (
@@ -897,6 +899,7 @@ class MofidBrokerSession:
             "min_quantity": quote["min_quantity"],
             "max_quantity": quote["max_quantity"],
             "minimum_notional_rial": quote["minimum_notional_rial"],
+            "minimum_partial_sell_notional_rial": quote["minimum_partial_sell_notional_rial"],
             "held_in_portfolio": held_in_portfolio,
             "total_holding_quantity": holding_quantity,
             "broker_reference_buy_price_rial": quote["broker_reference_buy_price_rial"],
