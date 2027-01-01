@@ -2,6 +2,8 @@ name: Mofid read-only private account snapshot — DCA credential recheck
 
 # Owner reconciliation: a push to this workflow file can trigger a fresh, read-only
 # account/order snapshot. This workflow never creates, edits, or cancels broker orders.
+# 2027-01-01: Trigger a fresh read-only snapshot to validate current portfolio mapping
+# and account-session behavior after the auto-order probe could not observe API auth.
 
 on:
   schedule:
