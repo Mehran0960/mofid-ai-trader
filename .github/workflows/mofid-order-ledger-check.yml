@@ -71,6 +71,7 @@ jobs:
       - name: Check Worker JavaScript syntax
         run: node --check cloudflare/mofid-order-ledger/index.mjs
       - name: Validate Wrangler deployment configuration without deploying
+        working-directory: cloudflare/mofid-order-ledger
         run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/mofid-order-ledger-dry-run
       - name: Test shared order lifecycle rules
         run: node --test tests/order_ledger_rules.test.mjs
