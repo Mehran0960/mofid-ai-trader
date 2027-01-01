@@ -56,9 +56,10 @@ jobs:
           fi
       - name: Deploy existing Worker
         if: steps.credential.outputs.available == 'true'
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: "10dc992b8d84b77f509975e21ce5499d"
           workingDirectory: "cloudflare/mofid-broker-market-feed"
+          wranglerVersion: "4.177.0"
           command: "deploy"
