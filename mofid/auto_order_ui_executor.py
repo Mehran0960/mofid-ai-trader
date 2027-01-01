@@ -99,7 +99,7 @@ def execute_offline_buy_once(
     authority: ExecutionAuthority,
     *,
     begin_submission: Callable[[str, str], bool],
-    record_result: Callable[[str, str, str], Any],
+    record_result: Callable[..., Any],
     timeout_ms: int = 8_000,
     reconcile_attempts: int = 8,
     reconcile_interval_seconds: float = 0.5,
@@ -299,7 +299,9 @@ def execute_offline_buy_once(
         )
 
     try:
-        record_result(intent_id, "ACKNOWLEDGED", "BROKER_OFFLINE_DRAFT_RECONCILED")
+        record_result(
+            intent_id, "ACKNOWLEDGED", "BROKER_OFFLINE_DRAFT_RECONCILED", draft_id
+        )
     except Exception:
         return UiExecutionResult(
             "ACKNOWLEDGED_LEDGER_UPDATE_PENDING", "BROKER_DRAFT_FOUND_LEDGER_UPDATE_FAILED",

@@ -104,7 +104,7 @@ class AutoOrderUiExecutorTests(unittest.TestCase):
             result = execute_offline_buy_once(
                 page, object(), "token", plan(), limits(), [], authority(),
                 begin_submission=lambda i, k: events.append(("begin", i, k)) or True,
-                record_result=lambda i, s, r: events.append((s, r)),
+                record_result=lambda i, s, r, *extra: events.append((s, r, *extra)),
                 sleeper=lambda _seconds: None,
             )
         self.assertEqual("ACKNOWLEDGED", result.status)
@@ -112,6 +112,7 @@ class AutoOrderUiExecutorTests(unittest.TestCase):
         self.assertEqual(1, page.button.clicked)
         self.assertEqual("begin", events[0][0])
         self.assertEqual("ACKNOWLEDGED", events[-1][0])
+        self.assertEqual("draft-new-1", events[-1][2])
         self.assertFalse(result.retry_allowed)
 
     def test_authority_failure_never_clicks(self):
@@ -166,7 +167,7 @@ class AutoOrderUiExecutorTests(unittest.TestCase):
             result = execute_offline_buy_once(
                 page, object(), "token", plan(), limits(), [], authority(),
                 begin_submission=lambda *_: True,
-                record_result=lambda i, s, r: events.append((s, r)),
+                record_result=lambda i, s, r, *extra: events.append((s, r, *extra)),
                 reconcile_attempts=3,
                 sleeper=lambda _seconds: None,
             )

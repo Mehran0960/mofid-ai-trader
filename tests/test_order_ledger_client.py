@@ -64,6 +64,68 @@ class OrderLedgerClientTests(unittest.TestCase):
             MofidOrderLedgerClient("http://insecure.example.test", token="x")
 
     @patch("mofid.order_ledger_client.urlopen")
+    def test_begin_submission_uses_atomic_transition_route(self, mocked):
+        mocked.return_value = FakeResponse({"ok": True, "status": "SUBMITTING"})
+        client = MofidOrderLedgerClient("https://ledger.example.test", token="oidc.jwt")
+        result = client.begin_submission("intent_00000001", "a" * 64)
+        self.assertEqual("SUBMITTING", result["status"])
+        request = mocked.call_args.args[0]
+        self.assertEqual("POST", request.method)
+        self.assertEqual(
+            "https://ledger.example.test/v1/intents/begin-submission",
+            request.full_url,
+        )
+        self.assertEqual(
+            {"intent_id": "intent_00000001", "idempotency_key": "a" * 64},
+            json.loads(request.data.decode()),
+        )
+
+    @patch("mofid.order_ledger_client.urlopen")
+    def test_arm_requires_explicit_confirmation_and_uses_fixed_ten_minute_phrase(self, mocked):
+        mocked.return_value = FakeResponse({"ok": True, "live_until": "2027-01-01T10:10:00Z"})
+        client = MofidOrderLedgerClient("https://ledger.example.test", token="oidc.jwt")
+        with self.assertRaises(OrderLedgerError):
+            client.arm_execution("gold_rules_01", 1, reason="Owner approved testing", confirm=False)
+        result = client.arm_execution(
+            "gold_rules_01", 1, reason="Owner approved testing", confirm=True
+        )
+        self.assertTrue(result["ok"])
+        request = mocked.call_args.args[0]
+        self.assertEqual("https://ledger.example.test/v1/execution/arm", request.full_url)
+        self.assertEqual(
+            {
+                "profile_id": "gold_rules_01",
+                "profile_version": 1,
+                "reason": "Owner approved testing",
+                "confirmation": "ARM_LIVE_MOFID_ORDERS_FOR_10_MINUTES",
+            },
+            json.loads(request.data.decode()),
+        )
+
+    @patch("mofid.order_ledger_client.urlopen")
+    def test_record_broker_result_can_include_reconciled_order_id(self, mocked):
+        mocked.return_value = FakeResponse({"ok": True, "status": "ACKNOWLEDGED"})
+        client = MofidOrderLedgerClient("https://ledger.example.test", token="oidc.jwt")
+        client.record_broker_result(
+            "intent_00000001", "ACKNOWLEDGED", "BROKER_OFFLINE_DRAFT_RECONCILED",
+            "draft-123",
+        )
+        request = mocked.call_args.args[0]
+        self.assertEqual(
+            "https://ledger.example.test/v1/intents/broker-result",
+            request.full_url,
+        )
+        self.assertEqual(
+            {
+                "intent_id": "intent_00000001",
+                "to_status": "ACKNOWLEDGED",
+                "reason_code": "BROKER_OFFLINE_DRAFT_RECONCILED",
+                "broker_order_id": "draft-123",
+            },
+            json.loads(request.data.decode()),
+        )
+
+    @patch("mofid.order_ledger_client.urlopen")
     def test_profile_and_intent_requests_are_json_posts(self, mocked):
         mocked.return_value = FakeResponse({"ok": True})
         client = MofidOrderLedgerClient("https://ledger.example.test", token="oidc.jwt")
