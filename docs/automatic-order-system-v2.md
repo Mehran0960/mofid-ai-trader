@@ -12,6 +12,10 @@ boundary.
 
 ## New modules
 
+- `mofid/auto_order_broker_snapshot.py`: disposable EasyTrader browser session,
+  current UI login verification, in-memory bearer capture, and read-only exact
+  instrument, fresh quote, T+0 buying-power, online-order-book and offline-draft
+  readers. It stores no browser tokens and fails closed on unknown order rows.
 - `mofid/auto_order_profile.py`: strict versioned profile schema and AND-based
   numeric filter evaluation. Unknown keys, unsupported metrics, missing
   metrics, stale timestamps, ambiguous ISINs and empty enabled filters fail
@@ -51,9 +55,10 @@ The new executor requires all of the following before the final click:
 
 The initial adapters cover online BUY/SELL and offline BUY. Offline SELL,
 cancellation, amendment and partial-fill lifecycle automation remain separate
-capabilities and must not silently fall back to another route. The online and
-offline adapters both require a real pre-submit revalidation callback; the
-production broker-read callback is not connected yet.
+capabilities and must not silently fall back to another route. The online and offline adapters can use the live session's read-only
+`MofidBrokerSession.revalidate(plan)` method for a fresh pre-submit check.
+The current production workflow still performs login preflight only; the
+candidate-to-order supervisor is not yet scheduled or enabled.
 
 ## Profile shape
 

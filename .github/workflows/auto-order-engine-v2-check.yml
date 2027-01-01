@@ -4,12 +4,14 @@ on:
   push:
     branches: [feat/automatic-order-system-v2, main]
     paths:
+      - "mofid/auto_order_broker_snapshot.py"
       - "mofid/auto_order_profile.py"
       - "mofid/auto_order_planner.py"
       - "mofid/auto_order_ui_executor.py"
       - "mofid/auto_order_online_executor.py"
       - "mofid/order_ledger_callbacks.py"
       - "tests/test_order_ledger_callbacks.py"
+      - "tests/test_auto_order_broker_snapshot.py"
       - "tests/test_auto_order_profile.py"
       - "tests/test_auto_order_planner.py"
       - "tests/test_auto_order_ui_executor.py"
@@ -18,12 +20,14 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - "mofid/auto_order_broker_snapshot.py"
       - "mofid/auto_order_profile.py"
       - "mofid/auto_order_planner.py"
       - "mofid/auto_order_ui_executor.py"
       - "mofid/auto_order_online_executor.py"
       - "mofid/order_ledger_callbacks.py"
       - "tests/test_order_ledger_callbacks.py"
+      - "tests/test_auto_order_broker_snapshot.py"
       - "tests/test_auto_order_profile.py"
       - "tests/test_auto_order_planner.py"
       - "tests/test_auto_order_ui_executor.py"
@@ -56,11 +60,14 @@ jobs:
       - name: Compile the new automatic-order path
         run: |
           python -m py_compile \
+            mofid/auto_order_broker_snapshot.py \
             mofid/auto_order_profile.py \
             mofid/auto_order_planner.py \
             mofid/auto_order_ui_executor.py \
             mofid/auto_order_online_executor.py \
             mofid/order_ledger_callbacks.py
+      - name: Test read-only broker snapshot parsers
+        run: python -m unittest discover -s tests -p "test_auto_order_broker_snapshot.py" -v
       - name: Test declarative filter profiles
         run: python -m unittest discover -s tests -p "test_auto_order_profile.py" -v
       - name: Test deterministic order planning
