@@ -305,7 +305,7 @@ def open_order_form_with_prefilled_price(
         confirmed = []
         for index in range(tabs.count()):
             candidate = tabs.nth(index)
-            if candidate.is_visible() and (candidate.inner_text(timeout=1_000) or "").strip() == "آفلاین":
+            if candidate.is_visible() and (candidate.inner_text(timeout=1_000) or "").strip() == mode_label:
                 confirmed.append(candidate)
         if len(confirmed) != 1:
             raise OfflineOrderPreparationError("ORDER_MODE_TAB_NOT_UNIQUE_AFTER_SWITCH")
