@@ -549,6 +549,11 @@ class MofidBrokerSession:
 
     def _confirmed_shell(self) -> bool:
         try:
+            # Match the proven account_snapshot.py contract: accept the
+            # authenticated side-menu marker when present, otherwise fall back
+            # to the HTTPS EasyTrader origin with no active password field.
+            if _visible(self.page, SUCCESS_SELECTOR):
+                return True
             password_count = self.page.locator('input[type="password"]').count()
             return is_authenticated_easytrader_shell(self.page.url, password_count)
         except Exception:
