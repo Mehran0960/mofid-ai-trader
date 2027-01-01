@@ -301,8 +301,8 @@ def run_supervisor(
                     )
                     result = execute_offline_buy_once(
                         session.page,
-                        session.context.request,
-                        session._token,
+                        session.broker_request_context,
+                        session.bearer_token,
                         plan,
                         {
                             "low_allowed_price": broker.get("low_allowed_price_rial"),
