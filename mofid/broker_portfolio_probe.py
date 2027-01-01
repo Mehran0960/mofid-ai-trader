@@ -222,6 +222,70 @@ def summarise_portfolio_holdings_against_catalogue(
     }
 
 
+def first_held_portfolio_symbol(portfolio_structure: object) -> str | None:
+    """Return one positive holding's displayed symbol for a read-only UI probe.
+
+    This returns a private, in-memory symbol name only. It never logs or
+    persists quantities, and it refuses ambiguous portfolio-grid layouts.
+    """
+    if not isinstance(portfolio_structure, Mapping):
+        return None
+    tables = portfolio_structure.get("tables")
+    if not isinstance(tables, list):
+        return None
+
+    candidates: list[tuple[list[str], list[object], int, int]] = []
+    for table in tables:
+        if not isinstance(table, Mapping):
+            continue
+        headers = table.get("headers")
+        rows = table.get("rows")
+        if not isinstance(headers, list) or not isinstance(rows, list) or not headers:
+            continue
+        labels = [_normalise_text(value) for value in headers]
+        if len(labels) % 2 == 0:
+            half = len(labels) // 2
+            if labels[:half] == labels[half:]:
+                labels = labels[:half]
+        symbol_indexes = [
+            i for i, label in enumerate(labels)
+            if label == "نماد" or label.startswith("نماد ")
+        ]
+        quantity_indexes = [
+            i for i, label in enumerate(labels) if label == "تعداد"
+        ]
+        if len(symbol_indexes) == 1 and len(quantity_indexes) == 1:
+            candidates.append((labels, rows, symbol_indexes[0], quantity_indexes[0]))
+
+    if len(candidates) != 1:
+        return None
+
+    labels, rows, symbol_index, quantity_index = candidates[0]
+    seen: dict[str, int] = {}
+    for raw_row in rows:
+        if not isinstance(raw_row, list):
+            continue
+        row = raw_row
+        if len(row) == 2 * len(labels):
+            half = len(labels)
+            if row[:half] != row[half:]:
+                return None
+            row = row[:half]
+        elif len(row) != len(labels):
+            continue
+        symbol = str(row[symbol_index] or "").strip()
+        quantity = _quantity(row[quantity_index])
+        if not symbol or quantity is None:
+            continue
+        prior = seen.get(_normalise_text(symbol))
+        if prior is not None and prior != quantity:
+            return None
+        seen[_normalise_text(symbol)] = quantity
+        if quantity > 0:
+            return symbol[:80]
+    return None
+
+
 def verify_portfolio_asset_crosscheck(
     performance_rows: object,
     portfolio_structure: object,
