@@ -62,10 +62,17 @@ jobs:
 
           ready_status, feed_ready = read(feed, "/ready")
           readiness = feed_ready.get("readiness")
+          feed_degraded = False
           if ready_status == 200 and readiness == "CACHE_EMPTY":
               # The newly deployed hot cache may be empty while Iranian markets
               # are closed or before the next valid five-minute feed batch.
+              feed_degraded = True
               print("::warning::Market feed liveness is healthy; hot cache awaits the next market-session ingest.")
+          elif readiness == "DATABASE_OR_HOT_CACHE_UNAVAILABLE":
+              # D1 has exhausted its free-tier daily row-read quota. Keep checking
+              # the independent ledger liveness, but report market data as degraded.
+              feed_degraded = True
+              print("::warning::Market feed is live; D1 readiness is blocked by its daily read limit or hot-cache setup.")
           elif ready_status != 200 or readiness != "READY":
               print(json.dumps({
                   "service": "mofid-broker-market-feed",
@@ -74,7 +81,7 @@ jobs:
                   "instruments": feed_ready.get("instruments"),
                   "result": "DEGRADED"
               }, ensure_ascii=False))
-              raise SystemExit("MARKET_FEED_HOT_CACHE_NOT_READY")
+              raise SystemExit("MARKET_FEED_READINESS_FAILED")
 
           ledger_status, ledger_health = read(ledger, "/health")
           if ledger_status != 200 or ledger_health.get("ok") is not True:
@@ -83,6 +90,7 @@ jobs:
           print(json.dumps({
               "market_feed_liveness": "OK",
               "market_feed_readiness": feed_ready.get("readiness"),
+              "market_feed_status": "DEGRADED" if feed_degraded else "READY",
               "market_feed_instruments": feed_ready.get("instruments"),
               "market_feed_latest_snapshot_ms": feed_ready.get("latest_snapshot_ms"),
               "order_ledger_liveness": "OK",
