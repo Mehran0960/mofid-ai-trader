@@ -93,9 +93,15 @@ class AutoOrderPlannerTests(unittest.TestCase):
         self.assertIn("ORDER_PRICE_UNAVAILABLE", result.reason_codes)
 
     def test_cash_reserve_is_preserved(self):
+        fixed_config = profile_config(
+            sizing={"mode": "fixed_quantity", "value": 9}
+        )
+        fixed_profile = parse_profile_config(
+            "gold-rules-01", 1, "Gold rules", fixed_config
+        )
         broker = dict(self.broker, available_cash_toman=100000)
         result = plan_candidate_order(
-            self.profile, self.candidate, broker, side="BUY", now=self.now
+            fixed_profile, self.candidate, broker, side="BUY", now=self.now
         )
         self.assertEqual("BLOCKED", result.status)
         self.assertIn("ORDER_WOULD_BREACH_CASH_RESERVE", result.reason_codes)
