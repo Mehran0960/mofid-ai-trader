@@ -332,6 +332,7 @@ export class MofidOrderLedger extends DurableObject {
           singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
           live_submission_enabled INTEGER NOT NULL CHECK (live_submission_enabled IN (0,1)),
           global_kill_switch_active INTEGER NOT NULL CHECK (global_kill_switch_active IN (0,1)),
+          continuous_automation_enabled INTEGER NOT NULL DEFAULT 0 CHECK (continuous_automation_enabled IN (0,1)),
           active_profile_id TEXT,
           active_profile_version INTEGER,
           created_at TEXT NOT NULL,
@@ -467,6 +468,11 @@ export class MofidOrderLedger extends DurableObject {
       if (!controlColumns.some((column) => column.name === "live_until")) {
         this.ctx.storage.sql.exec("ALTER TABLE system_control ADD COLUMN live_until TEXT");
       }
+      if (!controlColumns.some((column) => column.name === "continuous_automation_enabled")) {
+        this.ctx.storage.sql.exec(
+          "ALTER TABLE system_control ADD COLUMN continuous_automation_enabled INTEGER NOT NULL DEFAULT 0 CHECK (continuous_automation_enabled IN (0,1))"
+        );
+      }
       const intentColumns = this.ctx.storage.sql.exec("PRAGMA table_info(order_intents)").toArray();
       if (!intentColumns.some((column) => column.name === "broker_order_id")) {
         this.ctx.storage.sql.exec("ALTER TABLE order_intents ADD COLUMN broker_order_id TEXT");
@@ -513,7 +519,7 @@ export class MofidOrderLedger extends DurableObject {
         );
       }
       const control = this.sql().exec(
-        "SELECT live_submission_enabled, global_kill_switch_active, active_profile_id, active_profile_version, live_until FROM system_control WHERE singleton = 1"
+        "SELECT live_submission_enabled, global_kill_switch_active, continuous_automation_enabled, active_profile_id, active_profile_version, live_until FROM system_control WHERE singleton = 1"
       ).one();
       if (
         control.live_submission_enabled === 1 &&
@@ -521,7 +527,7 @@ export class MofidOrderLedger extends DurableObject {
         Date.parse(control.live_until) <= Date.parse(now)
       ) {
         this.sql().exec(
-          "UPDATE system_control SET live_submission_enabled = 0, global_kill_switch_active = 1, live_until = NULL, updated_at = ? WHERE singleton = 1",
+          "UPDATE system_control SET live_submission_enabled = 0, global_kill_switch_active = 1, continuous_automation_enabled = 0, live_until = NULL, updated_at = ? WHERE singleton = 1",
           now
         );
         this.sql().exec(
@@ -574,6 +580,7 @@ export class MofidOrderLedger extends DurableObject {
     return {
       live_submission_enabled: control.live_submission_enabled === 1,
       global_kill_switch_active: control.global_kill_switch_active === 1,
+      continuous_automation_enabled: control.continuous_automation_enabled === 1,
       live_until: control.live_until,
       active_filter_profile: control.active_profile_id ? {
         profile_id: control.active_profile_id,
@@ -644,7 +651,7 @@ export class MofidOrderLedger extends DurableObject {
         now, input.profile_id, input.version
       );
       this.sql().exec(
-        "UPDATE system_control SET active_profile_id = ?, active_profile_version = ?, updated_at = ? WHERE singleton = 1",
+        "UPDATE system_control SET active_profile_id = ?, active_profile_version = ?, continuous_automation_enabled = 0, live_submission_enabled = 0, global_kill_switch_active = 1, live_until = NULL, updated_at = ? WHERE singleton = 1",
         input.profile_id, input.version, now
       );
       this.sql().exec(
@@ -923,6 +930,222 @@ export class MofidOrderLedger extends DurableObject {
   }
 
 
+  async enableContinuousAutomation(input) {
+    if (
+      !isRecord(input) ||
+      input.confirmation !== "ENABLE_CONTINUOUS_MOFID_AUTOMATION" ||
+      typeof input.profile_id !== "string" ||
+      !/^[A-Za-z0-9_-]{8,64}$/.test(input.profile_id) ||
+      !Number.isSafeInteger(input.profile_version) ||
+      input.profile_version < 1 ||
+      typeof input.reason !== "string" ||
+      input.reason.trim().length < 8 ||
+      input.reason.length > 200
+    ) return { ok: false, error: "CONTINUOUS_AUTOMATION_EXPLICIT_CONFIRMATION_REQUIRED" };
+
+    const now = new Date().toISOString();
+    const auditHash = await sha256({
+      event_type: "CONTINUOUS_AUTOMATION_ENABLED",
+      profile_id: input.profile_id,
+      profile_version: input.profile_version,
+      reason: input.reason.trim(),
+      live_submission_enabled: false,
+      global_kill_switch_active: true,
+    });
+    const result = this.ctx.storage.transactionSync(() => {
+      const control = this.sql().exec(
+        "SELECT active_profile_id, active_profile_version, live_submission_enabled, global_kill_switch_active FROM system_control WHERE singleton = 1"
+      ).one();
+      if (
+        control.active_profile_id !== input.profile_id ||
+        control.active_profile_version !== input.profile_version
+      ) return { ok: false, error: "ACTIVE_FILTER_PROFILE_MISMATCH" };
+      if (
+        control.live_submission_enabled !== 0 ||
+        control.global_kill_switch_active !== 1
+      ) return { ok: false, error: "DISARM_BEFORE_ENABLING_CONTINUOUS_AUTOMATION" };
+
+      const activeProfile = this.sql().exec(
+        "SELECT config_json FROM filter_profiles WHERE profile_id = ? AND version = ? AND status = 'ACTIVE'",
+        input.profile_id, input.profile_version
+      ).toArray()[0];
+      if (!activeProfile) return { ok: false, error: "ACTIVE_FILTER_PROFILE_NOT_FOUND" };
+      let config;
+      try { config = JSON.parse(activeProfile.config_json); } catch { config = null; }
+      if (
+        !isRecord(config) ||
+        config.enabled !== true ||
+        config.schema_version !== 1 ||
+        !Array.isArray(config.filters) ||
+        config.filters.length < 1 ||
+        !Array.isArray(config.sides) ||
+        !config.sides.includes("BUY") ||
+        !["auto", "online", "offline"].includes(config.channel_policy) ||
+        !["broker_prefilled", "route_aware"].includes(config.price_policy) ||
+        !isRecord(config.sizing) ||
+        !isRecord(config.risk)
+      ) return { ok: false, error: "ACTIVE_FILTER_PROFILE_NOT_CONTINUOUS_ORDER_READY" };
+
+      const ambiguous = this.sql().exec(
+        "SELECT intent_id FROM order_intents WHERE status IN ('SUBMITTING','UNKNOWN') LIMIT 1"
+      ).toArray()[0];
+      if (ambiguous) return { ok: false, error: "AMBIGUOUS_ORDER_STATE_BLOCKS_CONTINUOUS_AUTOMATION" };
+      const oneShot = this.sql().exec(
+        "SELECT request_id FROM one_shot_orders WHERE status IN ('AUTHORIZED','SUBMITTING','ACKNOWLEDGED','OPEN','PARTIALLY_FILLED','UNKNOWN') LIMIT 1"
+      ).toArray()[0];
+      if (oneShot) return { ok: false, error: "UNRESOLVED_ONE_SHOT_ORDER_BLOCKS_CONTINUOUS_AUTOMATION" };
+
+      const alreadyEnabled = this.sql().exec(
+        "SELECT continuous_automation_enabled FROM system_control WHERE singleton = 1"
+      ).one().continuous_automation_enabled === 1;
+      if (!alreadyEnabled) {
+        this.sql().exec(
+          "UPDATE system_control SET continuous_automation_enabled = 1, live_submission_enabled = 0, global_kill_switch_active = 1, live_until = NULL, updated_at = ? WHERE singleton = 1",
+          now
+        );
+        this.sql().exec(
+          "INSERT INTO system_events (event_id, event_type, profile_id, profile_version, occurred_at, details_sha256) VALUES (?, 'CONTINUOUS_AUTOMATION_ENABLED', ?, ?, ?, ?)",
+          crypto.randomUUID(), input.profile_id, input.profile_version, now, auditHash
+        );
+      }
+      return {
+        ok: true,
+        continuous_automation_enabled: true,
+        live_submission_enabled: false,
+        global_kill_switch_active: true,
+        profile_id: input.profile_id,
+        profile_version: input.profile_version,
+        first_order_not_submitted: true,
+      };
+    });
+    await this.scheduleNextExpiry();
+    return result;
+  }
+
+  async disableContinuousAutomation(input) {
+    if (
+      !isRecord(input) ||
+      input.confirmation !== "DISABLE_CONTINUOUS_MOFID_AUTOMATION" ||
+      typeof input.reason !== "string" ||
+      input.reason.trim().length < 4 ||
+      input.reason.length > 200
+    ) return { ok: false, error: "CONTINUOUS_AUTOMATION_DISABLE_CONFIRMATION_REQUIRED" };
+
+    const now = new Date().toISOString();
+    const auditHash = await sha256({
+      event_type: "CONTINUOUS_AUTOMATION_DISABLED",
+      reason: input.reason.trim(),
+      broker_operation: "none",
+    });
+    const wasEnabled = this.ctx.storage.transactionSync(() => {
+      const row = this.sql().exec(
+        "SELECT continuous_automation_enabled FROM system_control WHERE singleton = 1"
+      ).one();
+      this.sql().exec(
+        "UPDATE system_control SET continuous_automation_enabled = 0, live_submission_enabled = 0, global_kill_switch_active = 1, live_until = NULL, updated_at = ? WHERE singleton = 1",
+        now
+      );
+      this.sql().exec(
+        "INSERT INTO system_events (event_id, event_type, occurred_at, details_sha256) VALUES (?, 'CONTINUOUS_AUTOMATION_DISABLED', ?, ?)",
+        crypto.randomUUID(), now, auditHash
+      );
+      return row.continuous_automation_enabled === 1;
+    });
+    await this.scheduleNextExpiry();
+    return {
+      ok: true,
+      was_enabled: wasEnabled,
+      continuous_automation_enabled: false,
+      live_submission_enabled: false,
+      global_kill_switch_active: true,
+      broker_orders_cancelled: false,
+    };
+  }
+
+  async armContinuousExecution(input) {
+    if (
+      !isRecord(input) ||
+      typeof input.profile_id !== "string" ||
+      !/^[A-Za-z0-9_-]{8,64}$/.test(input.profile_id) ||
+      !Number.isSafeInteger(input.profile_version) ||
+      input.profile_version < 1
+    ) return { ok: false, error: "CONTINUOUS_ARM_PROFILE_REFERENCE_INVALID" };
+
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const liveUntil = new Date(nowMs + 10 * 60 * 1000).toISOString();
+    const auditHash = await sha256({
+      event_type: "CONTINUOUS_EXECUTION_LEASE_RENEWED",
+      profile_id: input.profile_id,
+      profile_version: input.profile_version,
+      live_until: liveUntil,
+      workflow_run_id: String(input.workflow_run_id || "").slice(0, 40),
+    });
+    const result = this.ctx.storage.transactionSync(() => {
+      const control = this.sql().exec(
+        "SELECT active_profile_id, active_profile_version, continuous_automation_enabled, live_submission_enabled, global_kill_switch_active FROM system_control WHERE singleton = 1"
+      ).one();
+      if (control.continuous_automation_enabled !== 1) {
+        return { ok: false, error: "CONTINUOUS_AUTOMATION_NOT_ENABLED" };
+      }
+      if (
+        control.active_profile_id !== input.profile_id ||
+        control.active_profile_version !== input.profile_version
+      ) return { ok: false, error: "ACTIVE_FILTER_PROFILE_MISMATCH" };
+
+      const activeProfile = this.sql().exec(
+        "SELECT config_json FROM filter_profiles WHERE profile_id = ? AND version = ? AND status = 'ACTIVE'",
+        input.profile_id, input.profile_version
+      ).toArray()[0];
+      if (!activeProfile) return { ok: false, error: "ACTIVE_FILTER_PROFILE_NOT_FOUND" };
+      let config;
+      try { config = JSON.parse(activeProfile.config_json); } catch { config = null; }
+      if (
+        !isRecord(config) ||
+        config.enabled !== true ||
+        config.schema_version !== 1 ||
+        !Array.isArray(config.filters) ||
+        config.filters.length < 1 ||
+        !Array.isArray(config.sides) ||
+        !config.sides.includes("BUY") ||
+        !["auto", "online", "offline"].includes(config.channel_policy) ||
+        !["broker_prefilled", "route_aware"].includes(config.price_policy) ||
+        !isRecord(config.sizing) ||
+        !isRecord(config.risk)
+      ) return { ok: false, error: "ACTIVE_FILTER_PROFILE_NOT_CONTINUOUS_ORDER_READY" };
+
+      const ambiguous = this.sql().exec(
+        "SELECT intent_id FROM order_intents WHERE status IN ('SUBMITTING','UNKNOWN') LIMIT 1"
+      ).toArray()[0];
+      if (ambiguous) return { ok: false, error: "AMBIGUOUS_ORDER_STATE_BLOCKS_CONTINUOUS_AUTOMATION" };
+      const oneShot = this.sql().exec(
+        "SELECT request_id FROM one_shot_orders WHERE status IN ('AUTHORIZED','SUBMITTING','ACKNOWLEDGED','OPEN','PARTIALLY_FILLED','UNKNOWN') LIMIT 1"
+      ).toArray()[0];
+      if (oneShot) return { ok: false, error: "UNRESOLVED_ONE_SHOT_ORDER_BLOCKS_CONTINUOUS_AUTOMATION" };
+
+      this.sql().exec(
+        "UPDATE system_control SET live_submission_enabled = 1, global_kill_switch_active = 0, live_until = ?, updated_at = ? WHERE singleton = 1",
+        liveUntil, now
+      );
+      this.sql().exec(
+        "INSERT INTO system_events (event_id, event_type, profile_id, profile_version, occurred_at, details_sha256) VALUES (?, 'CONTINUOUS_EXECUTION_LEASE_RENEWED', ?, ?, ?, ?)",
+        crypto.randomUUID(), input.profile_id, input.profile_version, now, auditHash
+      );
+      return {
+        ok: true,
+        duplicate: false,
+        continuous_automation_enabled: true,
+        live_submission_enabled: true,
+        global_kill_switch_active: false,
+        live_until: liveUntil,
+        profile_id: input.profile_id,
+        profile_version: input.profile_version,
+      };
+    });
+    if (result.ok) await this.scheduleNextExpiry();
+    return result;
+  }
+
   async armExecution(input) {
     if (
       !isRecord(input) ||
@@ -946,12 +1169,15 @@ export class MofidOrderLedger extends DurableObject {
     });
     const result = this.ctx.storage.transactionSync(() => {
       const control = this.sql().exec(
-        "SELECT active_profile_id, active_profile_version, live_submission_enabled, global_kill_switch_active FROM system_control WHERE singleton = 1"
+        "SELECT active_profile_id, active_profile_version, live_submission_enabled, global_kill_switch_active, continuous_automation_enabled FROM system_control WHERE singleton = 1"
       ).one();
       if (
         control.active_profile_id !== input.profile_id ||
         control.active_profile_version !== input.profile_version
       ) return { ok: false, error: "ACTIVE_FILTER_PROFILE_MISMATCH" };
+      if (control.continuous_automation_enabled === 1) {
+        return { ok: false, error: "CONTINUOUS_AUTOMATION_ENABLED_USE_LEASE_RENEWAL" };
+      }
       if (control.live_submission_enabled === 1 || control.global_kill_switch_active === 0) {
         return { ok: false, error: "EXECUTION_ALREADY_ARMED_DISARM_FIRST" };
       }
@@ -1240,6 +1466,9 @@ export default {
         else if (url.pathname === "/v1/profiles/activate") result = await ledger.activateProfile(body.value);
         else if (url.pathname === "/v1/execution/arm") result = await ledger.armExecution(body.value);
         else if (url.pathname === "/v1/execution/disarm") result = await ledger.disarmExecution(body.value);
+        else if (url.pathname === "/v1/automation/enable") result = await ledger.enableContinuousAutomation(body.value);
+        else if (url.pathname === "/v1/automation/disable") result = await ledger.disableContinuousAutomation(body.value);
+        else if (url.pathname === "/v1/automation/renew") result = await ledger.armContinuousExecution(body.value);
         else if (url.pathname === "/v1/intents/reserve") result = await ledger.reserveIntent(body.value);
         else if (url.pathname === "/v1/intents/begin-submission") result = await ledger.beginSubmission(body.value);
         else if (url.pathname === "/v1/intents/broker-result") result = await ledger.recordBrokerResult(body.value);
