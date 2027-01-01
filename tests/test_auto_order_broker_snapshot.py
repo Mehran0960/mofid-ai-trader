@@ -4,6 +4,7 @@ from email.utils import format_datetime
 
 from mofid.auto_order_broker_snapshot import (
     BrokerSnapshotError,
+    MofidBrokerSession,
     parse_market_data_row,
     minimum_notional_for_instrument,
     parse_portfolio_holding_quantities,
@@ -211,6 +212,38 @@ class BrokerSnapshotParserTests(unittest.TestCase):
         self.assertEqual(3, result["rows"][0]["remaining_quantity"])
         with self.assertRaisesRegex(BrokerSnapshotError, "OFFLINE_ORDER_BOOK_IDENTITY_UNCERTAIN"):
             parse_offline_orders([{"draft_id": "draft-2", "side": "0"}])
+
+
+class BrokerAuthorizationCaptureTests(unittest.TestCase):
+    class Request:
+        def __init__(self, url, authorization):
+            self.url = url
+            self.headers = {"authorization": authorization}
+
+    def test_context_listener_captures_broker_bearer_only_in_memory(self):
+        token = "x" * 650
+        session = MofidBrokerSession("user", "password")
+        session._capture_authorization(
+            self.Request(
+                "https://api-mts.orbis.easytrader.ir/easy/api/money",
+                "Bearer " + token,
+            )
+        )
+        self.assertEqual(token, session._token)
+
+    def test_context_listener_ignores_other_hosts_and_short_values(self):
+        session = MofidBrokerSession("user", "password")
+        session._capture_authorization(
+            self.Request("https://example.com/api", "Bearer " + "x" * 650)
+        )
+        self.assertIsNone(session._token)
+        session._capture_authorization(
+            self.Request(
+                "https://api-mts.orbis.easytrader.ir/api",
+                "Bearer short",
+            )
+        )
+        self.assertIsNone(session._token)
 
 
 if __name__ == "__main__":
