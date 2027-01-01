@@ -2,6 +2,25 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const source=await readFile(new URL("../cloudflare/mofid-broker-market-feed/index.js",import.meta.url),"utf8");
 const worker=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
+
+{
+ const calls=[];
+ const env={DB:{prepare(sql){calls.push(sql);return {
+  first:async()=>({rows:500,latest_ms:1800000000000,instruments:500})
+ }}}};
+ const response=await worker.default.fetch(new Request("https://worker.test/health"),env);
+ const body=await response.json();
+ assert.equal(response.status,200);
+ assert.equal(body.service,"mofid-broker-market-feed");
+ assert.equal(body.mode,"public-market-data-only");
+ assert.equal(body.live_orders_enabled,false);
+ assert.equal(body.rows,500);
+ assert.equal(body.instruments,500);
+ assert.equal(body.latest_snapshot_ms,1800000000000);
+ assert.equal(calls.length,1);
+ assert.match(calls[0],/WHERE snapshot_slot_ms = \(SELECT MAX\(snapshot_slot_ms\) FROM broker_market_snapshots\)/);
+}
+
 const sampleRows=[
  {isin:"ISIN1",market_class:"equity",trade_date:20261230,captured_at_ms:1000},
  {isin:"ISIN1",market_class:"equity",trade_date:20261230,captured_at_ms:2000},
