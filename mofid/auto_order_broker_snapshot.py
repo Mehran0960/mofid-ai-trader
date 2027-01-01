@@ -12,6 +12,7 @@ from email.utils import parsedate_to_datetime
 import json
 import math
 import re
+import unicodedata
 from typing import Any, Mapping
 from urllib.parse import urlparse
 
@@ -50,16 +51,23 @@ class BrokerInstrument:
     active: bool
 
 
-def minimum_notional_for_instrument(market_class: str, metadata: str = "") -> int:
-    """Conservative minimum order value in rial by Mofid instrument class.
+def minimum_notional_for_instrument(
+    market_class: str,
+    metadata: str = "",
+    *,
+    held_in_portfolio: bool = False,
+) -> int:
+    """Return the broker-specific floor in rial.
 
-    Recognized ETF/fund classes use the 100,000 toman floor. Ordinary listed
-    equities retain 500,000 toman; base-market securities retain 5,000,000.
-    The live order ticket and broker rejection remain authoritative.
+    The user's currently held instruments are treated as eligible for the
+    confirmed 100,000-toman buy minimum. Base-market rules remain stricter.
+    Unheld ordinary shares retain the standard 500,000-toman minimum.
     """
     description = str(metadata or "").casefold()
     if any(token in description for token in ("بازار پایه", "پایه فرابورس", "base market")):
         return 50_000_000
+    if held_in_portfolio:
+        return 1_000_000
     explicit_fund = any(
         token in description
         for token in ("صندوق", "etf", "investment fund", "fund unit")
@@ -69,6 +77,59 @@ def minimum_notional_for_instrument(market_class: str, metadata: str = "") -> in
     }:
         return 1_000_000
     return MIN_NOTIONAL_RIAL
+
+
+def _normalise_symbol_name(value: object) -> str:
+    text = unicodedata.normalize("NFKC", str(value or "")).translate(PERSIAN_DIGITS)
+    text = text.replace("ي", "ی").replace("ك", "ک").replace("\u200c", "")
+    return re.sub(r"\s+", "", text).casefold()
+
+
+def parse_portfolio_holding_quantities(
+    payload: object,
+    catalogue_rows: object,
+) -> dict[str, int]:
+    """Map positive Mofid portfolio asset quantities to unique catalogue ISINs.
+
+    This is total custody quantity only; it never claims that those units are
+    currently sellable. Ambiguous symbols or unparseable positive rows fail
+    closed instead of being guessed.
+    """
+    items = payload.get("items") if isinstance(payload, Mapping) else None
+    if not isinstance(items, list):
+        raise BrokerSnapshotError("PORTFOLIO_PERFORMANCE_SCHEMA_INVALID")
+    if not isinstance(catalogue_rows, list):
+        raise BrokerSnapshotError("PORTFOLIO_CATALOGUE_SCHEMA_INVALID")
+    by_name: dict[str, set[str]] = {}
+    for row in catalogue_rows:
+        if not isinstance(row, Mapping):
+            raise BrokerSnapshotError("PORTFOLIO_CATALOGUE_ROW_INVALID")
+        isin = str(row.get("symbolIsin") or "").strip().upper()
+        if len(isin) != 12:
+            continue
+        for key in ("symbolName", "symbolTitle"):
+            name = _normalise_symbol_name(row.get(key))
+            if name:
+                by_name.setdefault(name, set()).add(isin)
+
+    holdings: dict[str, int] = {}
+    for row in items:
+        if not isinstance(row, Mapping):
+            raise BrokerSnapshotError("PORTFOLIO_PERFORMANCE_ROW_INVALID")
+        quantity = _number(row.get("asset"))
+        if quantity is None:
+            continue
+        isin = str(row.get("symbolIsin") or row.get("isin") or "").strip().upper()
+        if len(isin) != 12:
+            symbol = _normalise_symbol_name(row.get("symbolName"))
+            matches = by_name.get(symbol, set())
+            if len(matches) != 1:
+                raise BrokerSnapshotError("PORTFOLIO_SYMBOL_TO_ISIN_NOT_UNIQUE")
+            isin = next(iter(matches))
+        if isin in holdings:
+            raise BrokerSnapshotError("PORTFOLIO_DUPLICATE_ISIN")
+        holdings[isin] = quantity
+    return holdings
 
 
 def _number(value: object) -> int | None:
@@ -403,6 +464,7 @@ class MofidBrokerSession:
         self.page = None
         self._token: str | None = None
         self._catalogue_cache: list[Mapping[str, Any]] | None = None
+        self._portfolio_holdings_cache: dict[str, int] | None = None
 
     def __enter__(self) -> "MofidBrokerSession":
         try:
@@ -582,11 +644,32 @@ class MofidBrokerSession:
             active=active,
         )
 
+    def _portfolio_holdings(self, *, refresh: bool = False) -> dict[str, int]:
+        if self._portfolio_holdings_cache is not None and not refresh:
+            return dict(self._portfolio_holdings_cache)
+        response = self.context.request.get(
+            API_BASE + "/assetmodule/api/performance",
+            headers=self._request_headers(),
+            timeout=15_000,
+        )
+        if int(response.status) != 200:
+            raise BrokerSnapshotError("BROKER_PORTFOLIO_HTTP_" + str(response.status))
+        try:
+            payload = response.json()
+        except Exception:
+            raise BrokerSnapshotError("BROKER_PORTFOLIO_JSON_INVALID") from None
+        holdings = parse_portfolio_holding_quantities(
+            payload, self._all_catalogue_rows()
+        )
+        self._portfolio_holdings_cache = holdings
+        return dict(holdings)
+
     def _market_limits(
         self,
         instrument: BrokerInstrument,
         *,
         max_age_seconds: int | None = MAX_QUOTE_AGE_SECONDS,
+        held_in_portfolio: bool = False,
     ) -> dict[str, Any]:
         response = self.context.request.post(
             API_BASE + "/symbols/api/marketdata/v2",
@@ -602,7 +685,9 @@ class MofidBrokerSession:
             headers=response.headers,
             max_age_seconds=max_age_seconds,
             minimum_notional_rial=minimum_notional_for_instrument(
-                instrument.market_class, instrument.metadata
+                instrument.market_class,
+                instrument.metadata,
+                held_in_portfolio=held_in_portfolio,
             ),
         )
 
@@ -706,8 +791,13 @@ class MofidBrokerSession:
         quote_age_limit = (
             None if instrument_state == "CLOSED" else MAX_QUOTE_AGE_SECONDS
         )
+        portfolio_holdings = self._portfolio_holdings()
+        holding_quantity = portfolio_holdings.get(instrument.isin)
+        held_in_portfolio = isinstance(holding_quantity, int) and holding_quantity > 0
         quote = self._market_limits(
-            instrument, max_age_seconds=quote_age_limit
+            instrument,
+            max_age_seconds=quote_age_limit,
+            held_in_portfolio=held_in_portfolio,
         )
         money = self._money()
         online = self._online_order_book(now=now)
@@ -747,6 +837,8 @@ class MofidBrokerSession:
             "min_quantity": quote["min_quantity"],
             "max_quantity": quote["max_quantity"],
             "minimum_notional_rial": quote["minimum_notional_rial"],
+            "held_in_portfolio": held_in_portfolio,
+            "total_holding_quantity": holding_quantity,
             "broker_reference_buy_price_rial": quote["broker_reference_buy_price_rial"],
             "broker_reference_sell_price_rial": quote["broker_reference_sell_price_rial"],
             "broker_prefilled_price_rial": prefilled_price,
@@ -815,14 +907,22 @@ class MofidBrokerSession:
                 quote_age_limit = MAX_QUOTE_AGE_SECONDS
             else:
                 return False
+            portfolio_holdings = self._portfolio_holdings(refresh=True)
+            holding_quantity = portfolio_holdings.get(instrument.isin)
+            held_in_portfolio = isinstance(holding_quantity, int) and holding_quantity > 0
             quote = self._market_limits(
-                instrument, max_age_seconds=quote_age_limit
+                instrument,
+                max_age_seconds=quote_age_limit,
+                held_in_portfolio=held_in_portfolio,
             )
             money = self._money()
             online = self._online_order_book(now=current)
             offline = self._offline_order_book()
             if (
-                quote["quote_age_seconds"] > quote_age_limit
+                (
+                    quote_age_limit is not None
+                    and quote["quote_age_seconds"] > quote_age_limit
+                )
                 or quote["low_allowed_price_rial"] > int(plan.price_rial)
                 or quote["high_allowed_price_rial"] < int(plan.price_rial)
                 or int(plan.price_rial) % quote["price_tick_size_rial"] != 0
@@ -854,7 +954,8 @@ class MofidBrokerSession:
                 if required_toman > money["available_cash_toman"] * reserve_factor:
                     return False
             elif side == "SELL":
-                # Total holdings do not prove sellable quantity; do not infer it.
+                # The performance API reports total custody, not free-to-sell
+                # quantity after T+ settlement and open sell orders.
                 return False
             else:
                 return False
