@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "observed_at_tehran": "2027-01-01T12:21:35+03:30",
+  "observed_at_tehran": "2027-01-01T17:31:27+03:30",
   "source": "BROKER_MARKET_FEED_PERSISTED_HISTORY",
   "private_account_data_used": false,
   "status": "NO_HISTORY",
@@ -20,7 +20,43 @@
     "gold_silver": "CLOSED",
     "agriculture": "CLOSED"
   },
-  "class_diagnostics": {},
+  "class_diagnostics": {
+    "equity": {
+      "status": "BLOCKED_INSUFFICIENT_NATIVE_UNIVERSE",
+      "universe_count": 0,
+      "positive_count": 0,
+      "positive_breadth": 0.0,
+      "candidate_count": 0
+    },
+    "fixed_income": {
+      "status": "BLOCKED_INSUFFICIENT_NATIVE_UNIVERSE",
+      "universe_count": 0,
+      "positive_count": 0,
+      "positive_breadth": 0.0,
+      "candidate_count": 0
+    },
+    "extended_fund": {
+      "status": "BLOCKED_INSUFFICIENT_NATIVE_UNIVERSE",
+      "universe_count": 0,
+      "positive_count": 0,
+      "positive_breadth": 0.0,
+      "candidate_count": 0
+    },
+    "gold_silver": {
+      "status": "BLOCKED_INSUFFICIENT_NATIVE_UNIVERSE",
+      "universe_count": 0,
+      "positive_count": 0,
+      "positive_breadth": 0.0,
+      "candidate_count": 0
+    },
+    "agriculture": {
+      "status": "BLOCKED_INSUFFICIENT_NATIVE_UNIVERSE",
+      "universe_count": 0,
+      "positive_count": 0,
+      "positive_breadth": 0.0,
+      "candidate_count": 0
+    }
+  },
   "watchlist": [],
   "discovery_candidates": [],
   "qualified_opportunities": [],
@@ -28,6 +64,8 @@
   "candidate_summary": {
     "discovery_candidates": 0,
     "qualified_watch_candidates": 0,
+    "online_watch_candidates": 0,
+    "offline_watch_candidates": 0,
     "paper_eligible": 0,
     "execution_eligible": 0,
     "candidate_rank_is_not_success_probability": true
@@ -45,7 +83,7 @@
   "live_orders_enabled": false,
   "universe_selection": {
     "policy": "CLASS_STRATIFIED_ROTATING_TURNOVER",
-    "rotation_slot": 9993297,
+    "rotation_slot": 9993400,
     "selected_class_symbol_counts": {},
     "selected_symbols": 0,
     "symbol_limit": 300
