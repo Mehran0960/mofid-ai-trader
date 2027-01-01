@@ -34,9 +34,7 @@ function mockEnv(){
      },
      bind(...args){
       calls.push({sql,args,method:"bind"});
-      return {
-       all:async()=>({results:hotRows})
-      };
+      return {all:async()=>({results:hotRows})};
      }
     };
    }
@@ -62,7 +60,7 @@ function mockEnv(){
  assert.equal(b.readiness,"READY");
  assert.equal(b.instruments,2);
  assert.equal(b.live_orders_enabled,false);
- assert.equal(env.calls.length,3,"readiness performs only schema guards and one bounded cache query");
+ assert.equal(env.calls.length,3,"readiness performs schema guards and one bounded cache query");
  assert.match(env.calls[2].sql,/broker_market_hot/);
 }
 {
@@ -114,7 +112,7 @@ function mockEnv(){
 assert.match(source,/CREATE TABLE IF NOT EXISTS broker_market_hot/);
 assert.match(source,/json_array_length\(broker_market_hot\.history_json\)/);
 assert.match(source,/history_json TEXT NOT NULL/);
-assert.match(source,/trade_date < \(SELECT COALESCE\(MAX\(newer\.trade_date\),0\) FROM broker_market_snapshots newer WHERE newer\.isin = broker_market_snapshots\.isin\)/);
+assert.match(source,/trade_date < \(SELECT COALESCE\(MAX\(newer.trade_date\),0\) FROM broker_market_snapshots newer WHERE newer.isin = broker_market_snapshots.isin\)/);
 {
  const originalFetch = globalThis.fetch;
  const requestedPaths = [];
