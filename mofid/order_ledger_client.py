@@ -6,8 +6,10 @@ stores credentials and contains no broker submission or cancellation methods.
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
+import re
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -82,6 +84,7 @@ class MofidOrderLedgerClient:
         headers = {
             "Authorization": f"Bearer {self.token}",
             "Accept": "application/json",
+            "User-Agent": "mofid-order-ledger-client/1.0",
         }
         if data is not None:
             headers["Content-Type"] = "application/json"
@@ -91,11 +94,15 @@ class MofidOrderLedgerClient:
                 raw = response.read()
                 result = json.loads(raw.decode("utf-8")) if raw else {}
         except HTTPError as exc:
+            raw_body = exc.read().decode("utf-8", errors="replace")
             try:
-                payload = json.loads(exc.read().decode("utf-8"))
+                payload = json.loads(raw_body)
                 code = payload.get("error", "HTTP_ERROR") if isinstance(payload, dict) else "HTTP_ERROR"
             except (ValueError, AttributeError):
-                code = "HTTP_ERROR"
+                title = re.search(r"<title[^>]*>(.*?)</title>", raw_body, flags=re.IGNORECASE | re.DOTALL)
+                detail = html.unescape(title.group(1).strip()) if title else re.sub(r"<[^>]+>", " ", raw_body)
+                detail = " ".join(detail.split())[:160]
+                code = detail or "HTTP_ERROR"
             raise OrderLedgerError(f"Order ledger request failed: {code} (HTTP {exc.code})") from exc
         except (URLError, TimeoutError, ValueError) as exc:
             raise OrderLedgerError("Order ledger request failed; outcome must be checked before retrying") from exc
