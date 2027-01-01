@@ -121,7 +121,8 @@ def _string_list(
     for item in value:
         if not isinstance(item, str) or not item.strip():
             raise ProfileValidationError(field + "_ITEM_INVALID")
-        normalised = item.strip().upper() if isin_list else item.strip().lower()
+        allowed_is_upper = bool(allowed) and all(value == value.upper() for value in allowed)
+        normalised = item.strip().upper() if isin_list or allowed_is_upper else item.strip().lower()
         if allowed is not None and normalised not in allowed:
             raise ProfileValidationError(field + "_ITEM_UNSUPPORTED")
         if isin_list and not ISIN_RE.fullmatch(normalised):
