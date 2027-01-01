@@ -54,6 +54,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - name: Install Python project dependencies
+        run: python -m pip install -r requirements.txt
       - name: Check Worker JavaScript syntax
         run: node --check cloudflare/mofid-order-ledger/index.mjs
       - name: Test shared order lifecycle rules
