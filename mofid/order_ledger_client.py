@@ -100,7 +100,7 @@ class MofidOrderLedgerClient:
                 if isinstance(payload, dict):
                     code = payload.get("error", "HTTP_ERROR")
                     diagnostic = payload.get("diagnostic")
-                    if isinstance(diagnostic, str) and re.fullmatch(r"[A-Z0-9_]{3,80}", diagnostic):
+                    if isinstance(diagnostic, str) and re.fullmatch(r"[A-Z0-9_]{3,80}(?::[A-Z0-9_]{3,80})?", diagnostic):
                         code = f"{code}:{diagnostic}"
                 else:
                     code = "HTTP_ERROR"
