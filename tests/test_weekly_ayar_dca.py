@@ -10,6 +10,7 @@ from mofid.weekly_ayar_dca import (
     _normalise,
     _evaluate_dca_policy,
     _inspect_visible_controls,
+    _response_age_seconds,
     _request_with_retries,
     _resolve_ayar,
     _search_control_diagnostics,
@@ -89,12 +90,16 @@ class _FakeTabs:
 
 
 class _FakeResponse:
-    def __init__(self, status=200, payload=None):
+    def __init__(self, status=200, payload=None, headers=None):
         self.status = status
         self.payload = payload
+        self.headers = headers or {}
 
     def json(self):
         return self.payload
+
+    def header_value(self, name):
+        return self.headers.get(name.lower())
 
 
 class _RequestSequence:
@@ -351,14 +356,30 @@ class StaticControlSanitisationTests(unittest.TestCase):
         self.assertNotIn("۰ سهم", serialized)
 
 
+class QuoteResponseFreshnessTests(unittest.TestCase):
+    def test_http_date_and_age_header_measure_response_age(self):
+        response = _FakeResponse(headers={
+            "date": "Wed, 30 Dec 2026 09:00:00 GMT",
+            "age": "3",
+        })
+        age = _response_age_seconds(response, dca_time(30, 12, 30, 5))
+        self.assertEqual(age, 5.0)
+
+    def test_unknown_http_date_fails_closed(self):
+        response = _FakeResponse(headers={"age": "0"})
+        self.assertIsNone(_response_age_seconds(response, dca_time(30)))
+
+
 class DcaPolicyPreflightTests(unittest.TestCase):
-    def _valid_quote(self, timestamp="2026-12-30T12:29:58"):
+    def _valid_quote(self, timestamp="2026-12-29T17:59:59"):
         return {
             "stateCode": "A",
             "symbolState": "A",
             "lastTradedDateTime": timestamp,
             "bestSellPrice": 100_000,
             "bestBuyPrice": 99_800,
+            "bestBuyQuantity": 500,
+            "bestSellQuantity": 600,
             "lowAllowedPrice": 90_000,
             "highAllowedPrice": 110_000,
             "priceTickSize": 100,
@@ -366,10 +387,11 @@ class DcaPolicyPreflightTests(unittest.TestCase):
             "maxValidBuyVolume": 1000,
         }
 
-    def test_passes_without_exposing_calculated_private_values(self):
+    def test_passes_with_yesterdays_last_trade_when_http_orderbook_response_is_fresh(self):
         result = _evaluate_dca_policy(
             self._valid_quote(),
             {"buyPowerT0": 6_000_000},
+            quote_response_age_seconds=2,
             now=dca_time(30),
         )
         self.assertEqual(result, {
@@ -378,28 +400,34 @@ class DcaPolicyPreflightTests(unittest.TestCase):
         })
         self.assertEqual(set(result), {"status", "reason"})
 
-    def test_blocks_stale_trade_timestamp(self):
+    def test_blocks_stale_http_quote_response_not_old_last_trade(self):
         result = _evaluate_dca_policy(
-            self._valid_quote("2026-12-30T12:29:40"),
+            self._valid_quote("2026-12-29T17:59:59"),
             {"buyPowerT0": 6_000_000},
+            quote_response_age_seconds=11,
             now=dca_time(30),
         )
         self.assertEqual(result["status"], "BLOCKED")
-        self.assertEqual(result["reason"], "STALE_BROKER_QUOTE")
+        self.assertEqual(result["reason"], "STALE_BROKER_RESPONSE")
 
-    def test_blocks_unknown_timestamp_or_unverified_symbol_state(self):
-        unknown_time = self._valid_quote("")
+    def test_blocks_unknown_http_response_timestamp_or_unverified_symbol_state(self):
         self.assertEqual(
             _evaluate_dca_policy(
-                unknown_time, {"buyPowerT0": 6_000_000}, now=dca_time(30)
+                self._valid_quote(),
+                {"buyPowerT0": 6_000_000},
+                quote_response_age_seconds=None,
+                now=dca_time(30),
             )["reason"],
-            "BROKER_QUOTE_TIMESTAMP_UNKNOWN",
+            "BROKER_QUOTE_RESPONSE_TIMESTAMP_UNKNOWN",
         )
         inactive = self._valid_quote()
         inactive["symbolState"] = "S"
         self.assertEqual(
             _evaluate_dca_policy(
-                inactive, {"buyPowerT0": 6_000_000}, now=dca_time(30)
+                inactive,
+                {"buyPowerT0": 6_000_000},
+                quote_response_age_seconds=2,
+                now=dca_time(30),
             )["reason"],
             "BROKER_SYMBOL_NOT_ACTIVE",
         )
@@ -407,7 +435,9 @@ class DcaPolicyPreflightTests(unittest.TestCase):
     def test_blocks_missing_cash_and_incomplete_quote_fields(self):
         self.assertEqual(
             _evaluate_dca_policy(
-                self._valid_quote(), {}, now=dca_time(30)
+                self._valid_quote(), {},
+                quote_response_age_seconds=2,
+                now=dca_time(30)
             )["reason"],
             "AVAILABLE_BUYING_POWER_UNKNOWN",
         )
@@ -415,11 +445,24 @@ class DcaPolicyPreflightTests(unittest.TestCase):
         del incomplete["bestSellPrice"]
         self.assertEqual(
             _evaluate_dca_policy(
-                incomplete, {"buyPowerT0": 6_000_000}, now=dca_time(30)
+                incomplete, {"buyPowerT0": 6_000_000},
+                quote_response_age_seconds=2,
+                now=dca_time(30)
             )["reason"],
             "BROKER_QUOTE_FIELDS_INCOMPLETE",
         )
 
+    def test_blocks_missing_live_orderbook_depth(self):
+        quote = self._valid_quote()
+        quote["bestSellQuantity"] = 0
+        self.assertEqual(
+            _evaluate_dca_policy(
+                quote, {"buyPowerT0": 6_000_000},
+                quote_response_age_seconds=2,
+                now=dca_time(30)
+            )["reason"],
+            "LIVE_ORDERBOOK_DEPTH_UNAVAILABLE",
+        )
 
 class WeeklyAyarDcaProbeTests(unittest.TestCase):
     def test_normalise_handles_persian_arabic_letters_and_zero_width(self):
