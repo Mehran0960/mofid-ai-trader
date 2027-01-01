@@ -591,6 +591,50 @@ def main() -> int:
                     money["offline_orders"] = offline_order_rows
                 money["conditional_order_page_summary"] = conditional_order_summary
 
+                # Emit safe, aggregate sell-form diagnostics before the optional
+                # private snapshot write. A storage Worker failure must not
+                # hide whether the actual held position exposed a SELL ticket.
+                sell_controls = [
+                    item for item in order_form_probe.visible_ticket_controls
+                    if item.get("side") == "SELL"
+                ]
+                sell_control_text = " ".join(
+                    str(item.get(key) or "")
+                    for item in sell_controls
+                    for key in ("name", "data_cy", "placeholder", "aria_label", "label_text", "button_text")
+                ).casefold()
+                sell_form_diagnostics = {
+                    "sell_form_ready": bool(order_form_probe.sell_form_ready),
+                    "probe_source": probe_symbol_source,
+                    "held_portfolio_probe": probe_symbol_source == "PORTFOLIO_HOLDING",
+                    "sell_price_field_present": any(
+                        "price" in (str(item.get("name") or "") + " " + str(item.get("data_cy") or "")).casefold()
+                        for item in sell_controls
+                    ),
+                    "sell_quantity_field_present": any(
+                        "quantity" in (str(item.get("name") or "") + " " + str(item.get("data_cy") or "")).casefold()
+                        or "volume" in (str(item.get("name") or "") + " " + str(item.get("data_cy") or "")).casefold()
+                        for item in sell_controls
+                    ),
+                    "sellable_hint_visible": any(
+                        token in sell_control_text
+                        for token in ("قابل فروش", "قابل‌فروش", "sellable", "available quantity")
+                    ),
+                    "online_sell_mode_confirmed": bool(order_form_probe.online_sell_mode_confirmed),
+                    "offline_sell_mode_probed": any(
+                        item.get("side") == "SELL" and item.get("status") == "TOGGLED_FOR_INSPECTION"
+                        for item in order_form_probe.offline_toggle_diagnostics
+                    ),
+                }
+                emit(
+                    "READONLY_HELD_SELL_FORM_DIAGNOSTICS",
+                    **{key.upper(): str(value).lower() if isinstance(value, bool) else value
+                       for key, value in sell_form_diagnostics.items()},
+                    SELLABLE_QUANTITY_VERIFIED="false",
+                    BROKER_ORDER_WRITES="false",
+                    PRIVATE_ACCOUNT_VALUES_LOGGED="false",
+                )
+
                 oidc = request_oidc_token()
                 delivery = deliver_private_snapshot(oidc, money)
 
