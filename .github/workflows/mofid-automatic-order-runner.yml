@@ -1,6 +1,12 @@
 name: Mofid automatic order runner
 
 on:
+  # A workflow-file-only push permits a single safe OIDC smoke check when its
+  # configuration changes; ordinary repository pushes do not launch broker sessions.
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/mofid-automatic-order-runner.yml"
   # Iran market sessions: Sat-Wed 08:20-18:05 and Thu 11:40-15:05 (Asia/Tehran).
   # GitHub cron is UTC; the Python runner performs an exact local-session guard.
   schedule:
@@ -18,7 +24,7 @@ concurrency:
 
 jobs:
   automatic-order-supervisor:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.actor == 'Mehran0960'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.actor == 'Mehran0960'))
     environment: mofid-live
     runs-on: ubuntu-latest
     timeout-minutes: 12
