@@ -372,6 +372,7 @@ class MofidBrokerSession:
         self.context = None
         self.page = None
         self._token: str | None = None
+        self._catalogue_cache: list[Mapping[str, Any]] | None = None
 
     def __enter__(self) -> "MofidBrokerSession":
         try:
@@ -487,7 +488,9 @@ class MofidBrokerSession:
             raise BrokerSnapshotError("BROKER_AUTH_TOKEN_UNAVAILABLE")
         return _broker_headers(self._token)
 
-    def _catalogue_instrument(self, isin: str) -> BrokerInstrument:
+    def _all_catalogue_rows(self) -> list[Mapping[str, Any]]:
+        if self._catalogue_cache is not None:
+            return self._catalogue_cache
         response = self.context.request.post(
             API_BASE + "/symbols/api/symbols/all",
             data=json.dumps({"hash": "null"}),
@@ -498,12 +501,20 @@ class MofidBrokerSession:
             raise BrokerSnapshotError("BROKER_CATALOGUE_HTTP_" + str(response.status))
         payload = response.json()
         rows = payload.get("symbols") if isinstance(payload, Mapping) else None
-        if not isinstance(rows, list):
+        if not isinstance(rows, list) or not rows or any(not isinstance(row, Mapping) for row in rows):
             raise BrokerSnapshotError("BROKER_CATALOGUE_SCHEMA_INVALID")
+        self._catalogue_cache = list(rows)
+        return self._catalogue_cache
+
+    def catalogue_rows(self) -> list[dict[str, Any]]:
+        """Return broker catalogue rows for strict visible order-book reconciliation."""
+        return [dict(row) for row in self._all_catalogue_rows()]
+
+    def _catalogue_instrument(self, isin: str) -> BrokerInstrument:
+        rows = self._all_catalogue_rows()
         matches = [
             row for row in rows
-            if isinstance(row, Mapping)
-            and str(row.get("symbolIsin") or "").strip().upper() == isin.upper()
+            if str(row.get("symbolIsin") or "").strip().upper() == isin.upper()
         ]
         if len(matches) != 1:
             raise BrokerSnapshotError("BROKER_ISIN_NOT_UNIQUE_IN_CATALOGUE")
@@ -576,6 +587,30 @@ class MofidBrokerSession:
     def _offline_order_book(self) -> dict[str, Any]:
         rows = read_active_offline_order_rows(self.context.request, self._token)
         return parse_offline_orders(rows)
+
+    def offline_order_rows(self) -> list[dict[str, Any]]:
+        """Return strict active offline-order rows for baseline and reconciliation."""
+        if not self._token:
+            raise BrokerSnapshotError("BROKER_AUTH_TOKEN_UNAVAILABLE")
+        rows = read_active_offline_order_rows(self.context.request, self._token)
+        if not isinstance(rows, list):
+            raise BrokerSnapshotError("OFFLINE_ORDER_BOOK_SCHEMA_INVALID")
+        return [dict(row) for row in rows if isinstance(row, Mapping)]
+
+    def online_order_book_report(self) -> dict[str, Any]:
+        """Adapt the private API order book to the online executor's strict schema."""
+        report = self._online_order_book()
+        rows = []
+        for row in report["rows"]:
+            rows.append({
+                "order_id": row["order_id"],
+                "isin": row["isin"],
+                "side": row["side"],
+                "state": "OPEN" if row["state"] == "OPEN" else "TERMINAL",
+                "price": row["price"],
+                "quantity": row["quantity"],
+            })
+        return {"status": "ORDER_BOOK_READY", "unknown_count": 0, "rows": rows}
 
     def inspect_channels(self, symbol: str) -> list[str]:
         report = probe_order_forms(self.page, symbol=symbol)
