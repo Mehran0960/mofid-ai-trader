@@ -1,0 +1,49 @@
+name: Mofid 24/7 control-plane health watchdog
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/mofid-24x7-health-watchdog.yml"
+      - "mofid/always_on_health_probe.py"
+      - "tests/test_always_on_health_probe.py"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: mofid-24x7-health-watchdog
+  cancel-in-progress: false
+
+jobs:
+  public-control-plane-health:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.actor == 'Mehran0960'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout trusted main branch only
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Test the public health policy
+        run: |
+          python -m py_compile mofid/always_on_health_probe.py
+          python -m unittest discover -s tests -p "test_always_on_health_probe.py" -v
+
+      - name: Check Cloudflare Workers and latest scheduled order runner
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m mofid.always_on_health_probe
