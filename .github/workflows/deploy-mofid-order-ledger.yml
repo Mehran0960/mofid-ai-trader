@@ -1,0 +1,100 @@
+name: Deploy Mofid order ledger
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/deploy-mofid-order-ledger.yml"
+      - "cloudflare/mofid-order-ledger/**"
+      - "tests/order_ledger_rules.test.mjs"
+      - "tests/test_order_ledger_continuous_automation.test.mjs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-mofid-order-ledger
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.actor == 'Mehran0960')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate Worker syntax
+        run: node --check cloudflare/mofid-order-ledger/index.mjs
+      - name: Test ledger rules and persistent-control safety
+        run: |
+          node --test tests/order_ledger_rules.test.mjs
+          node --test tests/test_order_ledger_continuous_automation.test.mjs
+
+  deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.actor == 'Mehran0960')
+    environment: mofid-live
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check existing Cloudflare deployment credential
+        id: credential
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          if [ -n "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "Existing Cloudflare deploy credential is available."
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::error::Deployment skipped. CLOUDFLARE_API_TOKEN is not configured."
+            exit 1
+          fi
+      - name: Deploy existing MofidOrderLedger class and namespace binding
+        if: steps.credential.outputs.available == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: "10dc992b8d84b77f509975e21ce5499d"
+          workingDirectory: "cloudflare/mofid-order-ledger"
+          command: "deploy"
+
+      - name: Set up Python for read-only production verification
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Verify the deployed Worker safely migrated the existing ledger
+        env:
+          ORDER_LEDGER_BASE_URL: https://mofid-order-ledger.m-hoseyni-6966.workers.dev
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python - <<'PY'
+          from mofid.order_ledger_client import MofidOrderLedgerClient
+          client = MofidOrderLedgerClient()
+          status = client.status()
+          diagnostic = client.diagnostic()
+          assert status.get("execution_capability") == "LEDGER_ONLY_NO_BROKER_SUBMISSION", status
+          assert diagnostic.get("live_submission_enabled") is False, diagnostic
+          assert diagnostic.get("global_kill_switch_active") is True, diagnostic
+          assert diagnostic.get("continuous_automation_enabled") is False, diagnostic
+          print({
+              "worker": "mofid-order-ledger",
+              "status": "HEALTHY",
+              "live_submission_enabled": False,
+              "global_kill_switch_active": True,
+              "continuous_automation_enabled": False,
+              "active_filter_profile": diagnostic.get("active_filter_profile"),
+              "broker_order_submitted": False,
+          })
+          PY
