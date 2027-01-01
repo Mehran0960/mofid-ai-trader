@@ -29,6 +29,7 @@ from .order_form_probe import get_catalogue_probe_symbol, probe_order_forms
 from .order_catalogue import load_active_probe_symbols, safe_ticket_diagnostics
 from .offline_frontend_probe import inspect_conditional_orders_page, scan_offline_frontend_routes
 from .broker_portfolio_probe import (
+    first_held_portfolio_symbol,
     summarise_portfolio_performance,
     verify_portfolio_asset_crosscheck,
 )
@@ -457,8 +458,22 @@ def main() -> int:
                 # Pick an exact active instrument from the broker's own catalogue,
                 # not an after-hours public quote feed that may be empty.
                 probe_symbols, catalogue_status = load_active_probe_symbols(context, token)
-                probe_symbol = get_catalogue_probe_symbol(probe_symbols)
-                # Open buy/sell draft tickets only; never click their final submit controls.
+                held_portfolio_symbol = first_held_portfolio_symbol(portfolio_structure)
+                active_catalogue_names = {
+                    str(item.get("name") or "").strip()
+                    for item in probe_symbols
+                    if item.get("is_active") is True
+                }
+                if held_portfolio_symbol and held_portfolio_symbol in active_catalogue_names:
+                    probe_symbol = held_portfolio_symbol
+                    probe_symbol_source = "PORTFOLIO_HOLDING"
+                else:
+                    probe_symbol = get_catalogue_probe_symbol(probe_symbols)
+                    probe_symbol_source = "CATALOGUE_FALLBACK"
+                # Probe the SELL form against an actual positive portfolio holding
+                # whenever the visible portfolio grid and broker catalogue agree.
+                # This opens only the side panel and mode tab; the final submit
+                # button is never clicked and all API mutations stay blocked.
                 order_form_probe = probe_order_forms(page, symbol=probe_symbol)
                 # Open the discovered conditional-order UI route for read-only inspection.
                 # This page probe collects UI labels only and never calls order mutation controls.
@@ -631,6 +646,8 @@ def main() -> int:
                         and item.get("market_class") in {"equity", "gold_silver", "fixed_income"}
                     ),
                     PROBE_SYMBOL_AVAILABLE=str(bool(probe_symbol)).lower(),
+                    PROBE_SYMBOL_SOURCE=probe_symbol_source,
+                    HELD_PORTFOLIO_PROBE_AVAILABLE=str(probe_symbol_source == "PORTFOLIO_HOLDING").lower(),
                     PROBE_SYMBOL_CLASS=next(
                         (str(item.get("market_class")) for item in probe_symbols if item.get("name") == probe_symbol),
                         "none",
