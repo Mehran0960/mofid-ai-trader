@@ -207,7 +207,7 @@ def run_supervisor(
         # and HTTP status; never emit URLs, headers, JWTs or response bodies.
         diagnostic_text = str(exc)
         match = __import__("re").search(
-            r"([A-Z][A-Z0-9_]{2,80}(?::[A-Z0-9_]{2,80})?)",
+            r"([A-Z][A-Z0-9_]{2,80}(?::[A-Z0-9_]{2,80}){0,2})",
             diagnostic_text,
         )
         diagnostic_code = match.group(1) if match else (
