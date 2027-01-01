@@ -111,7 +111,7 @@ class AutoOrderPlannerTests(unittest.TestCase):
         result = plan_candidate_order(
             self.profile, candidate, broker, side="BUY", now=now
         )
-        self.assertIn("BROKER_OFFLINE_TICKET_PRICE_NOT_VERIFIED", result.reason_codes)
+        self.assertIn("ORDER_PRICE_UNAVAILABLE", result.reason_codes)
 
     def test_unverified_online_or_offline_orderbook_blocks(self):
         broker = dict(self.broker, offline_order_book_verified=False)
