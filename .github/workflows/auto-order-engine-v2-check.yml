@@ -10,7 +10,11 @@ on:
       - "mofid/auto_order_ui_executor.py"
       - "mofid/auto_order_online_executor.py"
       - "mofid/order_ledger_callbacks.py"
+      - "mofid/auto_order_supervisor.py"
+      - "mofid/opportunity_scan.py"
       - "tests/test_order_ledger_callbacks.py"
+      - "tests/test_auto_order_supervisor.py"
+      - "tests/test_opportunity_scan.py"
       - "tests/test_auto_order_broker_snapshot.py"
       - "tests/test_auto_order_profile.py"
       - "tests/test_auto_order_planner.py"
@@ -65,6 +69,8 @@ jobs:
             mofid/auto_order_planner.py \
             mofid/auto_order_ui_executor.py \
             mofid/auto_order_online_executor.py \
+            mofid/auto_order_supervisor.py \
+            mofid/opportunity_scan.py \
             mofid/order_ledger_callbacks.py
       - name: Test read-only broker snapshot parsers
         run: python -m unittest discover -s tests -p "test_auto_order_broker_snapshot.py" -v
@@ -74,6 +80,10 @@ jobs:
         run: python -m unittest discover -s tests -p "test_auto_order_planner.py" -v
       - name: Test durable ledger callbacks
         run: python -m unittest discover -s tests -p "test_order_ledger_callbacks.py" -v
+      - name: Test supervisor fail-closed and market-candidate mapping
+        run: python -m unittest discover -s tests -p "test_auto_order_supervisor.py" -v
+      - name: Test online and after-hours candidate generation
+        run: python -m unittest discover -s tests -p "test_opportunity_scan.py" -v
       - name: Test one-click offline UI execution and reconciliation
         run: python -m unittest discover -s tests -p "test_auto_order_ui_executor.py" -v
       - name: Test one-click online UI execution and reconciliation
