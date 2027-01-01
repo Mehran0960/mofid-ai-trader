@@ -592,19 +592,15 @@ class MofidBrokerSession:
         if not self._wait_for_confirmed_shell(20_000):
             raise BrokerSnapshotError("BROKER_SESSION_NOT_CONFIRMED_AFTER_RELOAD")
 
-        # Mofid loads account-scoped API resources lazily. The existing,
-        # read-only account snapshot flow activates this tab to trigger the
-        # portfolio API request; opening the tab only navigates the UI and
-        # never submits or edits an order.
-        portfolio_tab = self.page.locator('li[data-cy="portfolio-menu-icon"]')
-        try:
-            portfolio_tab.first.wait_for(state="visible", timeout=10_000)
-        except PlaywrightTimeoutError:
-            raise BrokerSnapshotError("BROKER_PORTFOLIO_TAB_NOT_VISIBLE") from None
-        if portfolio_tab.count() != 1 or not portfolio_tab.first.is_enabled():
-            raise BrokerSnapshotError("BROKER_PORTFOLIO_TAB_NOT_UNIQUE")
-        portfolio_tab.first.click(timeout=5_000)
-        self.page.wait_for_timeout(2_500)
+        # Reuse the proven read-only portfolio tab probe. It waits for the
+        # actual holdings grid to render, which triggers the lazy account API
+        # request. Raw table values remain transient in this local variable:
+        # they are never logged or persisted by this session.
+        from .account_snapshot import collect_portfolio_structure
+        portfolio_structure = collect_portfolio_structure(self.page)
+        if portfolio_structure.get("available") is not True:
+            reason = str(portfolio_structure.get("error_code") or "GRID_NOT_AVAILABLE")
+            raise BrokerSnapshotError("BROKER_PORTFOLIO_GRID_" + reason[:60])
 
         token_deadline = time.monotonic() + 15.0
         while not self._token and time.monotonic() < token_deadline:
