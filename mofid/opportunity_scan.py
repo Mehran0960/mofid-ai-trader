@@ -1,4 +1,9 @@
-"""Read-only persistent intraday opportunity watch; never submits broker orders."""
+"""Read-only opportunity watch.
+
+For a closed market, the latest actual trade session is retained as the offline
+reference until the next real trade session is ingested. During open trading,
+only fresh intraday quotes qualify. This module never submits broker orders.
+"""
 from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime
