@@ -77,6 +77,42 @@ class AutoOrderPlannerTests(unittest.TestCase):
         self.assertGreater(result.quantity, 0)
         self.assertTrue(result.idempotency_key)
 
+    def test_bounded_stale_broker_snapshot_is_allowed_for_offline_ticket(self):
+        now = self.now.replace(minute=30)
+        candidate = dict(
+            self.candidate,
+            offline_reference_eligible=True,
+            candidate_market_state="CLOSED",
+            candidate_channel_hint="offline",
+            market_trade_date=20270101,
+        )
+        broker = dict(
+            self.broker,
+            observed_at=self.now.isoformat(),
+        )
+        result = plan_candidate_order(
+            self.profile, candidate, broker, side="BUY", now=now
+        )
+        self.assertEqual("PREPARED_NOT_SUBMITTED", result.status)
+        self.assertEqual("offline", result.channel)
+        self.assertEqual(100000, result.price_rial)
+
+    def test_broker_prefilled_offline_ticket_price_is_mandatory_for_stale_snapshot(self):
+        now = self.now.replace(minute=30)
+        candidate = dict(
+            self.candidate,
+            offline_reference_eligible=True,
+            candidate_market_state="CLOSED",
+            candidate_channel_hint="offline",
+            market_trade_date=20270101,
+        )
+        broker = dict(self.broker, observed_at=self.now.isoformat(),
+                      broker_prefilled_price_rial=None)
+        result = plan_candidate_order(
+            self.profile, candidate, broker, side="BUY", now=now
+        )
+        self.assertIn("BROKER_OFFLINE_TICKET_PRICE_NOT_VERIFIED", result.reason_codes)
+
     def test_unverified_online_or_offline_orderbook_blocks(self):
         broker = dict(self.broker, offline_order_book_verified=False)
         result = plan_candidate_order(
