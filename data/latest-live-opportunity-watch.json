@@ -1,11 +1,12 @@
 {
   "schema_version": 1,
-  "observed_at_tehran": "2027-01-01T17:31:27+03:30",
+  "observed_at_tehran": "2027-01-01T18:33:18+03:30",
   "source": "BROKER_MARKET_FEED_PERSISTED_HISTORY",
   "private_account_data_used": false,
   "status": "NO_HISTORY",
-  "lookback_hours": 6,
+  "lookback_hours": 72,
   "symbol_limit": 300,
+  "offline_reference_max_age_seconds": 259200,
   "samples_per_symbol_limit": 40,
   "rows_received": 0,
   "rows_accepted": 0,
@@ -83,7 +84,7 @@
   "live_orders_enabled": false,
   "universe_selection": {
     "policy": "CLASS_STRATIFIED_ROTATING_TURNOVER",
-    "rotation_slot": 9993400,
+    "rotation_slot": 9993421,
     "selected_class_symbol_counts": {},
     "selected_symbols": 0,
     "symbol_limit": 300
