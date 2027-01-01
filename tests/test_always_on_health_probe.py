@@ -1,10 +1,15 @@
 import unittest
+import os
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 from datetime import datetime, timezone, timedelta
 
 from mofid.always_on_health_probe import (
     HealthProbeError,
     evaluate_health,
     recovery_required_for_error,
+    _write_recovery_output,
     scheduled_runner_url,
 )
 
@@ -65,6 +70,18 @@ class AlwaysOnHealthProbeTests(unittest.TestCase):
         self.assertTrue(recovery_required_for_error("NO_SCHEDULED_ORDER_RUN_FOUND"))
         self.assertFalse(recovery_required_for_error("ORDER_LEDGER_HEALTH_INVALID"))
         self.assertFalse(recovery_required_for_error("PUBLIC_MARKET_FEED_HEALTH_INVALID"))
+
+
+    def test_recovery_output_uses_github_output_newline_format(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output_path = Path(directory) / "github_output"
+            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(output_path)}):
+                _write_recovery_output(True)
+                _write_recovery_output(False)
+            self.assertEqual(
+                "recovery_required=true\\nrecovery_required=false\\n",
+                output_path.read_text(encoding="utf-8"),
+            )
 
     def test_runner_url_is_repository_scoped_and_schedule_only(self):
         url = scheduled_runner_url("https://api.github.com/", "Mehran0960/mofid-ai-trader")
