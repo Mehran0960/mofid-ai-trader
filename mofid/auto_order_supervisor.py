@@ -196,9 +196,6 @@ def run_supervisor(
     if current.tzinfo is None or current.utcoffset() is None:
         return _safe_result("BLOCKED", reason="CURRENT_TIME_MUST_BE_TIMEZONE_AWARE")
 
-    if not in_runner_window(current):
-        return _safe_result("OUTSIDE_MARKET_RUNNER_WINDOW", reason="NO_APPROVED_TRADING_SESSION")
-
     selected_client = client or MofidOrderLedgerClient(
         base_url=os.environ.get("ORDER_LEDGER_BASE_URL", DEFAULT_LEDGER_URL)
     )
@@ -224,6 +221,9 @@ def run_supervisor(
         return _safe_result("NO_ACTIVE_PROFILE", reason="ACTIVATE_A_VALID_FILTER_PROFILE_FIRST")
     if profile.enabled is not True:
         return _safe_result("NO_ACTIVE_PROFILE", reason="ACTIVE_PROFILE_DISABLED")
+
+    if not in_runner_window(current):
+        return _safe_result("OUTSIDE_MARKET_RUNNER_WINDOW", reason="NO_APPROVED_TRADING_SESSION")
 
     selected_username = username if username is not None else os.environ.get("MOFID_USERNAME", "")
     selected_password = password if password is not None else os.environ.get("MOFID_PASSWORD", "")
