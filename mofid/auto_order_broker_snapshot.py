@@ -19,7 +19,6 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 from .market_sessions import TEHRAN, classify_instrument, market_state
-from .auto_order_profile import OFFLINE_REFERENCE_MAX_AGE_SECONDS
 from .offline_order_probe import read_active_offline_order_rows
 from .ui_offline_order_submission import open_offline_order_form_with_prefilled_price
 from .order_execution import _OPEN_ORDER_STATES, _TERMINAL_ORDER_STATES, MIN_NOTIONAL_RIAL
@@ -154,7 +153,7 @@ def parse_market_data_row(
     isin: str,
     headers: Mapping[str, Any],
     now: datetime | None = None,
-    max_age_seconds: int = MAX_QUOTE_AGE_SECONDS,
+    max_age_seconds: int | None = MAX_QUOTE_AGE_SECONDS,
     minimum_notional_rial: int = MIN_NOTIONAL_RIAL,
 ) -> dict[str, Any]:
     """Parse one exact instrument quote row with a caller-selected age bound."""
@@ -191,7 +190,9 @@ def parse_market_data_row(
     if current.tzinfo is None or current.utcoffset() is None:
         raise BrokerSnapshotError("CURRENT_TIMEZONE_INVALID")
     quote_age = (current.astimezone(timezone.utc) - observed).total_seconds() + cache_age
-    if quote_age < -2 or quote_age > max_age_seconds:
+    if quote_age < -2 or (
+        max_age_seconds is not None and quote_age > max_age_seconds
+    ):
         raise BrokerSnapshotError("BROKER_QUOTE_STALE_OR_FUTURE")
     return {
         "low_allowed_price_rial": low,
@@ -585,7 +586,7 @@ class MofidBrokerSession:
         self,
         instrument: BrokerInstrument,
         *,
-        max_age_seconds: int = MAX_QUOTE_AGE_SECONDS,
+        max_age_seconds: int | None = MAX_QUOTE_AGE_SECONDS,
     ) -> dict[str, Any]:
         response = self.context.request.post(
             API_BASE + "/symbols/api/marketdata/v2",
@@ -703,8 +704,7 @@ class MofidBrokerSession:
         current = now or datetime.now(timezone.utc)
         instrument_state = market_state(instrument.market_class, current)
         quote_age_limit = (
-            OFFLINE_REFERENCE_MAX_AGE_SECONDS
-            if instrument_state == "CLOSED" else MAX_QUOTE_AGE_SECONDS
+            None if instrument_state == "CLOSED" else MAX_QUOTE_AGE_SECONDS
         )
         quote = self._market_limits(
             instrument, max_age_seconds=quote_age_limit
@@ -808,7 +808,7 @@ class MofidBrokerSession:
             if channel == "offline":
                 if state != "CLOSED" or not self._offline_ticket_matches_plan(plan):
                     return False
-                quote_age_limit = OFFLINE_REFERENCE_MAX_AGE_SECONDS
+                quote_age_limit = None
             elif channel == "online":
                 if state != "OPEN":
                     return False
