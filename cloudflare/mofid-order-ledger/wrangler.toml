@@ -7,3 +7,7 @@ workers_dev = true
 [[durable_objects.bindings]]
 name = "ORDER_LEDGER"
 class_name = "MofidOrderLedger"
+
+[exports.MofidOrderLedger]
+type = "durable-object"
+storage = "sqlite"
