@@ -41,7 +41,6 @@ ALLOWED_PRICE_POLICIES = frozenset({"broker_prefilled", "explicit_limit", "route
 ALLOWED_SIZING_MODES = frozenset({"fixed_quantity", "cash_budget_toman"})
 PROFILE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 TEHRAN = ZoneInfo("Asia/Tehran")
-OFFLINE_REFERENCE_MAX_AGE_SECONDS = 72 * 60 * 60
 
 
 class ProfileValidationError(ValueError):
@@ -393,8 +392,9 @@ def evaluate_candidate(
                 or market_trade_date > current_trade_date
             ):
                 reasons.append("OFFLINE_REFERENCE_TRADE_DATE_MISMATCH")
-            if age > OFFLINE_REFERENCE_MAX_AGE_SECONDS:
-                reasons.append("OFFLINE_REFERENCE_DATA_TOO_OLD")
+            # No wall-clock TTL for the last completed session. The scanner
+            # marks this reference eligible only while the market is closed;
+            # opening a new session switches the engine to fresh online data.
         elif age > profile.risk.quote_max_age_seconds:
             reasons.append("CANDIDATE_DATA_STALE")
 
