@@ -377,6 +377,12 @@ def parse_online_orders(
                          if row.get(key, item.get(key)) is not None), None)
         quantity = next((row.get(key, item.get(key)) for key in ("quantity", "orderQuantity")
                          if row.get(key, item.get(key)) is not None), None)
+        filled_quantity = next((row.get(key, item.get(key)) for key in (
+            "filledQuantity", "executedQuantity", "tradeQuantity"
+        ) if row.get(key, item.get(key)) is not None), None)
+        remaining_quantity = next((row.get(key, item.get(key)) for key in (
+            "remainingQuantity", "remainQuantity"
+        ) if row.get(key, item.get(key)) is not None), None)
         price = next((row.get(key, item.get(key)) for key in ("price", "orderPrice")
                       if row.get(key, item.get(key)) is not None), None)
         status = next((row.get(key, item.get(key)) for key in (
@@ -392,6 +398,8 @@ def parse_online_orders(
         isin_text = str(isin or "").strip().upper()
         symbol_text = str(symbol or "").strip()
         quantity_value = _number(quantity)
+        filled_value = _number(filled_quantity) or 0
+        remaining_value = _number(remaining_quantity)
         price_value = _number(price)
         if (
             not order_id_text or not isin_text or len(isin_text) != 12
@@ -412,6 +420,11 @@ def parse_online_orders(
             "side": side,
             "state": state,
             "quantity": quantity_value,
+            "filled_quantity": filled_value,
+            "remaining_quantity": (
+                remaining_value if remaining_value is not None
+                else max(0, quantity_value - filled_value)
+            ),
             "price": price_value,
             "created_at": created.isoformat(),
         })
@@ -438,6 +451,7 @@ def parse_offline_orders(rows: object) -> dict[str, Any]:
         side = _side(row.get("side"))
         price = _number(row.get("price"))
         quantity = _number(row.get("volume"))
+        filled_quantity = _number(row.get("volume_done")) or 0
         if not draft_id or not isin or len(isin) != 12 or side == "UNKNOWN":
             raise BrokerSnapshotError("OFFLINE_ORDER_BOOK_IDENTITY_UNCERTAIN")
         if price is None or quantity is None:
@@ -449,6 +463,8 @@ def parse_offline_orders(rows: object) -> dict[str, Any]:
             "state": "OPEN",
             "price": price,
             "quantity": quantity,
+            "filled_quantity": filled_quantity,
+            "remaining_quantity": max(0, quantity - filled_quantity),
         })
     return {"rows": result, "open_count": len(result), "verified": True}
 
