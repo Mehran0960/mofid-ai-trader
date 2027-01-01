@@ -114,6 +114,31 @@ class AutoOrderOnlineExecutorTests(unittest.TestCase):
         self.assertEqual("online-order-123", events[-1][2])
         self.assertFalse(result.retry_allowed)
 
+
+    def test_scoped_one_shot_authority_works_with_global_kill_still_active(self):
+        page = FakeOnlinePage()
+        scoped = OnlineExecutionAuthority(
+            live_submission_enabled=False,
+            global_kill_switch_active=True,
+            active_profile_matches=False,
+            broker_session_verified=True,
+            order_route_verified=True,
+            one_shot_order_authorized=True,
+        )
+        with (
+            patch("mofid.auto_order_online_executor.prepare_ui_order", return_value=SimpleNamespace(submitted=False)),
+            patch("mofid.auto_order_online_executor.inspect_visible_order_book", return_value=baseline([new_order()])),
+        ):
+            result = execute_online_order_once(
+                page, plan(), limits(), baseline(), [], scoped,
+                begin_submission=lambda *_: True,
+                pre_submit_revalidate=lambda _plan: True,
+                record_result=lambda *_: None,
+                sleeper=lambda _seconds: None,
+            )
+        self.assertEqual("ACKNOWLEDGED", result.status)
+        self.assertEqual(1, page.button.clicked)
+
     def test_online_sell_is_supported_and_uses_sell_button(self):
         page = FakeOnlinePage("SELL")
         with (
