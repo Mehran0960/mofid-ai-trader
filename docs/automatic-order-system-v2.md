@@ -24,6 +24,10 @@ boundary.
 - `mofid/order_ledger_callbacks.py`: maps the UI adapter's pre-click reservation
   and post-click reconciliation callbacks to the durable order ledger. A duplicate
   or non-`SUBMITTING` response cannot authorize a click.
+- `mofid/auto_order_online_executor.py`: visible-UI online BUY/SELL adapter.
+  It confirms the explicit Online tab, verifies price and quantity in the live
+  ticket, checks the visible pre-submit gate, clicks once, and reconciles a
+  unique new order ID from the visible order table.
 - `mofid/auto_order_ui_executor.py`: new UI-only offline BUY adapter. It reads
   the prefilled broker price, switches to the offline ticket, fills quantity
   without changing price, requires a durable `SUBMITTING` reservation, clicks
@@ -45,9 +49,11 @@ The new executor requires all of the following before the final click:
 - the current offline-order baseline is complete and has no conflicting active
   buy for the same ISIN.
 
-Only offline BUY submission is implemented in this first adapter. Online orders,
-offline sells, cancellation, amendment and partial-fill lifecycle automation
-remain separate adapters and must not silently fall back to another route.
+The initial adapters cover online BUY/SELL and offline BUY. Offline SELL,
+cancellation, amendment and partial-fill lifecycle automation remain separate
+capabilities and must not silently fall back to another route. The online and
+offline adapters both require a real pre-submit revalidation callback; the
+production broker-read callback is not connected yet.
 
 ## Profile shape
 

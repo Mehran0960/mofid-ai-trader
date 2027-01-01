@@ -728,7 +728,10 @@ export class MofidOrderLedger extends DurableObject {
       if (row.idempotency_key !== input.idempotency_key) {
         return { ok: false, error: "IDEMPOTENCY_KEY_MISMATCH" };
       }
-      if (row.channel !== "offline" || row.side !== "BUY") {
+      if (
+        !["online", "offline"].includes(row.channel) ||
+        (row.channel === "offline" && row.side !== "BUY")
+      ) {
         return { ok: false, error: "BROKER_ADAPTER_NOT_ENABLED_FOR_INTENT" };
       }
       if (row.status !== "PREPARED_NOT_SUBMITTED") {
