@@ -353,7 +353,48 @@ export class MofidOrderLedger extends DurableObject {
     return this.ctx.storage.sql;
   }
 
+  async expireStalePreparedIntents() {
+    const now = new Date().toISOString();
+    const detailsHash = await sha256({ reason_code: "INTENT_EXPIRY_REACHED", broker_operation: "none" });
+    return this.ctx.storage.transactionSync(() => {
+      const stale = this.sql().exec(
+        "SELECT intent_id, status FROM order_intents WHERE status = 'PREPARED_NOT_SUBMITTED' AND expires_at <= ?",
+        now
+      ).toArray();
+      for (const row of stale) {
+        this.sql().exec(
+          "UPDATE order_intents SET status = 'EXPIRED', updated_at = ? WHERE intent_id = ? AND status = 'PREPARED_NOT_SUBMITTED'",
+          now, row.intent_id
+        );
+        this.sql().exec(
+          "INSERT INTO order_events (event_id, intent_id, from_status, to_status, reason_code, occurred_at, details_sha256) VALUES (?, ?, 'PREPARED_NOT_SUBMITTED', 'EXPIRED', 'INTENT_EXPIRY_REACHED', ?, ?)",
+          crypto.randomUUID(), row.intent_id, now, detailsHash
+        );
+      }
+      return stale.length;
+    });
+  }
+
+  async scheduleNextExpiry() {
+    const row = this.sql().exec(
+      "SELECT MIN(expires_at) AS next_expiry FROM order_intents WHERE status = 'PREPARED_NOT_SUBMITTED'"
+    ).toArray()[0];
+    if (!row?.next_expiry) {
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    const timestamp = Date.parse(row.next_expiry);
+    if (Number.isFinite(timestamp)) await this.ctx.storage.setAlarm(timestamp);
+  }
+
+  async alarm() {
+    await this.expireStalePreparedIntents();
+    await this.scheduleNextExpiry();
+  }
+
   async getStatus() {
+    await this.expireStalePreparedIntents();
+    await this.scheduleNextExpiry();
     const control = this.sql().exec(
       "SELECT live_submission_enabled, global_kill_switch_active, active_profile_id, active_profile_version FROM system_control WHERE singleton = 1"
     ).one();
@@ -422,6 +463,7 @@ export class MofidOrderLedger extends DurableObject {
       return { ok: false, error: "PROFILE_REFERENCE_INVALID" };
     }
     const now = new Date().toISOString();
+    const auditHash = await sha256({ event_type: "FILTER_PROFILE_ACTIVATED", profile_id: input.profile_id, version: input.version, user_confirmed: true });
     return this.ctx.storage.transactionSync(() => {
       const profile = this.sql().exec(
         "SELECT profile_id, version, status FROM filter_profiles WHERE profile_id = ? AND version = ?",
@@ -439,7 +481,7 @@ export class MofidOrderLedger extends DurableObject {
       );
       this.sql().exec(
         "INSERT INTO system_events (event_id, event_type, profile_id, profile_version, occurred_at, details_sha256) VALUES (?, 'FILTER_PROFILE_ACTIVATED', ?, ?, ?, ?)",
-        crypto.randomUUID(), input.profile_id, input.version, now, "USER_CONFIRMED_FILTER_ACTIVATION"
+        crypto.randomUUID(), input.profile_id, input.version, now, auditHash
       );
       return { ok: true, status: "ACTIVE", profile_id: input.profile_id, version: input.version, live_submission_enabled: false };
     });
@@ -452,7 +494,7 @@ export class MofidOrderLedger extends DurableObject {
     const fingerprint = await sha256(intent);
     const now = new Date().toISOString();
 
-    return this.ctx.storage.transactionSync(() => {
+    const result = this.ctx.storage.transactionSync(() => {
       const existingKey = this.sql().exec(
         "SELECT intent_id, intent_fingerprint, status FROM order_intents WHERE idempotency_key = ?",
         intent.idempotency_key
@@ -500,6 +542,8 @@ export class MofidOrderLedger extends DurableObject {
         live_submission_enabled: false,
       };
     });
+    if (result.ok && !result.duplicate) await this.scheduleNextExpiry();
+    return result;
   }
 
   async getIntent(intentId) {
@@ -529,7 +573,8 @@ export class MofidOrderLedger extends DurableObject {
     const reason = typeof input.reason_code === "string" && /^[A-Z0-9_]{3,80}$/.test(input.reason_code)
       ? input.reason_code : "SAFE_LOCAL_TERMINATION";
     const now = new Date().toISOString();
-    return this.ctx.storage.transactionSync(() => {
+    const detailsHash = await sha256({ reason_code: reason, broker_operation: "none" });
+    const result = this.ctx.storage.transactionSync(() => {
       const row = this.sql().exec(
         "SELECT status FROM order_intents WHERE intent_id = ?",
         input.intent_id
@@ -543,10 +588,12 @@ export class MofidOrderLedger extends DurableObject {
       );
       this.sql().exec(
         "INSERT INTO order_events (event_id, intent_id, from_status, to_status, reason_code, occurred_at, details_sha256) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        crypto.randomUUID(), input.intent_id, row.status, to, reason, now, "NO_BROKER_OPERATION"
+        crypto.randomUUID(), input.intent_id, row.status, to, reason, now, detailsHash
       );
       return { ok: true, status: to, live_submission_enabled: false };
     });
+    if (result.ok && !result.duplicate) await this.scheduleNextExpiry();
+    return result;
   }
 }
 
