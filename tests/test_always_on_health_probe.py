@@ -79,7 +79,7 @@ class AlwaysOnHealthProbeTests(unittest.TestCase):
                 _write_recovery_output(True)
                 _write_recovery_output(False)
             self.assertEqual(
-                "recovery_required=true\\nrecovery_required=false\\n",
+                "recovery_required=true\nrecovery_required=false\n",
                 output_path.read_text(encoding="utf-8"),
             )
 
