@@ -66,10 +66,42 @@ class ShortHorizonScalperTests(unittest.TestCase):
         self.assertEqual(result.reason, "MULTISESSION_TREND_NOT_POSITIVE")
 
     def test_partial_profit_does_not_require_four_hour_data(self):
-        q = self.series([102.1])
-        result = self.evaluate(q, quantity=90, average_cost=100)
+        q = self.series([1_022_000])
+        result = self.evaluate(q, quantity=90, average_cost=1_000_000)
         self.assertEqual(result.action, "SELL")
+        self.assertEqual(result.reason, "COST_AWARE_PARTIAL_PROFIT")
         self.assertEqual(result.quantity, 30)
+
+    def test_ordinary_share_one_percent_move_does_not_cover_round_trip_friction(self):
+        q = self.series([101])
+        result = self.evaluate(q, quantity=90, average_cost=100)
+        self.assertNotEqual(result.action, "SELL")
+
+    def test_gold_fund_cost_schedule_can_make_a_smaller_gross_move_viable(self):
+        q = self.series([101.1])
+        result = self.evaluate(
+            q,
+            market_class="gold_silver",
+            quantity=90,
+            average_cost=100,
+        )
+        self.assertEqual(result.action, "SELL")
+        self.assertEqual(
+            result.reason,
+            "COST_AWARE_FULL_EXIT_FOR_PARTIAL_MINIMUM",
+        )
+        self.assertEqual(90, result.quantity)
+
+    def test_equity_fund_uses_broker_specific_round_trip_commission_override(self):
+        q = self.series([101.1])
+        result = self.evaluate(
+            q,
+            market_class="equity_fund",
+            quantity=90,
+            average_cost=100,
+            round_trip_commission_pct=0.4545,
+        )
+        self.assertEqual(result.action, "SELL")
 
     def test_stop_loss_closes_paper_position(self):
         q = self.series([97.0])
