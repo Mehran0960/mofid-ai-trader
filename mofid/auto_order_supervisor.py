@@ -229,10 +229,8 @@ def run_supervisor(
             exception_type=type(exc).__name__,
         )
 
-    if not isinstance(ledger_status, Mapping) or ledger_status.get("global_kill_switch_active") is not False:
-        return _safe_result("LIVE_EXECUTION_DISARMED", reason="GLOBAL_KILL_SWITCH_ACTIVE")
-    if ledger_status.get("live_submission_enabled") is not True:
-        return _safe_result("LIVE_EXECUTION_DISARMED", reason="LIVE_SUBMISSION_NOT_ARMED")
+    if not isinstance(ledger_status, Mapping):
+        return _safe_result("BLOCKED", reason="ORDER_LEDGER_STATUS_INVALID")
 
     try:
         profile = _active_profile(ledger_status, profiles_response)
@@ -245,6 +243,40 @@ def run_supervisor(
 
     if not in_runner_window(current) and not in_offline_order_window(current):
         return _safe_result("OUTSIDE_MARKET_RUNNER_WINDOW", reason="NO_APPROVED_TRADING_SESSION")
+
+    continuous_mode = ledger_status.get("continuous_automation_enabled") is True
+    if continuous_mode:
+        try:
+            lease = selected_client.renew_continuous_execution_lease(
+                profile.profile_id,
+                profile.version,
+                workflow_run_id=os.environ.get("GITHUB_RUN_ID", ""),
+            )
+        except Exception as exc:
+            return _safe_result(
+                "BLOCKED", reason="CONTINUOUS_EXECUTION_LEASE_RENEWAL_FAILED",
+                diagnostic=type(exc).__name__,
+            )
+        if (
+            not isinstance(lease, Mapping)
+            or lease.get("ok") is not True
+            or lease.get("continuous_automation_enabled") is not True
+            or lease.get("live_submission_enabled") is not True
+            or lease.get("global_kill_switch_active") is not False
+        ):
+            return _safe_result(
+                "BLOCKED",
+                reason=str(lease.get("error") or "CONTINUOUS_EXECUTION_LEASE_NOT_GRANTED")
+                if isinstance(lease, Mapping) else "CONTINUOUS_EXECUTION_LEASE_RESPONSE_INVALID",
+            )
+        ledger_status = dict(ledger_status)
+        ledger_status["live_submission_enabled"] = True
+        ledger_status["global_kill_switch_active"] = False
+        ledger_status["live_until"] = lease.get("live_until")
+    elif ledger_status.get("global_kill_switch_active") is not False:
+        return _safe_result("LIVE_EXECUTION_DISARMED", reason="GLOBAL_KILL_SWITCH_ACTIVE")
+    elif ledger_status.get("live_submission_enabled") is not True:
+        return _safe_result("LIVE_EXECUTION_DISARMED", reason="LIVE_SUBMISSION_NOT_ARMED")
 
     selected_username = username if username is not None else os.environ.get("MOFID_USERNAME", "")
     selected_password = password if password is not None else os.environ.get("MOFID_PASSWORD", "")
