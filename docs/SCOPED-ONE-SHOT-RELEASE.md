@@ -36,6 +36,32 @@ The feature branch is not production: the Worker has not been deployed and
 these routes are not live yet. The branch does not switch off the existing
 kill switch.
 
+## Portfolio threshold policy now encoded
+
+`mofid/portfolio_threshold_strategy.py` now encodes the agreed signal
+definition: only an instrument confirmed to be held in the Mofid portfolio is
+eligible; a move at or below -2% against the previous completed trading
+session's close returns BUY, a move at or above +2% returns SELL, and all
+values inside the band return HOLD. The target order value returned by the
+policy is 200,000 toman. This is a pure signal policy, not a live execution
+profile. The live quote pipeline has not yet been wired to provide a verified
+current price and previous-session close for every held instrument.
+
+## Offline one-shot BUY preparation
+
+`mofid/one_shot_order_runner.py` now contains the guarded preflight and
+submission orchestration for a single offline BUY: exact portfolio membership,
+closed market, broker-confirmed offline route, verified online and offline
+order books, no unresolved same-symbol order, broker-prefilled price within
+the current band and tick, budget capped at 200,000 toman, minimum lot and
+notional checks, cash reserve, one-shot ledger grant, one click, and unique
+draft reconciliation. The worker/client also include a read-only
+`GET /v1/one-shot/{request_id}` readback for the ledger status and event history.
+
+This is not yet a callable production workflow. The owner-only manual workflow
+was not added; the code and Worker routes remain branch-only until release and
+deployment. No order has been submitted by these changes.
+
 ## Channel capability matrix
 
 | Channel | Visible UI evidence | Current implementation status |
@@ -75,16 +101,25 @@ The policy module applies these documented eligibility checks. A live smart
 order adapter, edit/stop lifecycle and broker-side reconciliation are still
 required before that route can be released.
 
-## Release blockers
+## Remaining release blockers
 
-This branch is an engineering change, not a live-order release. Before any
-workflow can submit a broker order, the owner-only one-shot workflow, its
-request parser and order runner must be implemented and covered by tests;
-the Worker must be deployed; the live account session must prove exact
-catalogue identity, route support, current broker-prefilled price, price/lot
-limits, cash and both order books; the final click must be followed by exactly
-one unique broker order/draft reconciliation. No network error or unknown
-outcome may trigger an automatic retry.
+This branch is still not a live-order release. The owner-only manual dispatch
+workflow was not added and the Worker has not been deployed with the new
+readback route. More importantly, the two-sided portfolio rule is not yet
+connected to a live, verified source for previous-session close and current
+prices across all held instruments.
+
+Automated SELL remains disabled: the broker snapshot currently identifies
+total custody but does not independently verify free-to-sell quantity after
+settlement and open sell orders. The currently encoded minimum for a partial
+SELL is 500,000 toman, above the requested 200,000-toman target. Do not treat
+total custody as sellable, and do not bypass the broker minimum. The native
+Smart Order adapter and its edit/stop/reconciliation lifecycle also remain
+unreleased.
+
+No workflow or broker order was run. Before enabling live execution, all of
+these blockers need evidence-based resolution; a successful unit test or a
+one-shot grant alone does not establish a production-ready order route.
 
 No Cloudflare D1 quota, unofficial HTTP write endpoint, public quote feed or
 successful unit test substitutes for those live broker checks.
