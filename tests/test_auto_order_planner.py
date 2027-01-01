@@ -93,9 +93,8 @@ class AutoOrderPlannerTests(unittest.TestCase):
         self.assertIn("ORDER_PRICE_UNAVAILABLE", result.reason_codes)
 
     def test_cash_reserve_is_preserved(self):
-        fixed_config = profile_config(
-            sizing={"mode": "fixed_quantity", "value": 9}
-        )
+        fixed_config = profile_config()
+        fixed_config["sizing"] = {"mode": "fixed_quantity", "value": 9}
         fixed_profile = parse_profile_config(
             "gold-rules-01", 1, "Gold rules", fixed_config
         )
