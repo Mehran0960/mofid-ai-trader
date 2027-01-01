@@ -12,10 +12,10 @@ on:
       - "tests/test_weekly_ayar_dca.py"
       - "tests/test_weekly_ayar_dca_policy.py"
       - ".github/workflows/weekly-ayar-dca.yml"
-  # 12:10 Tehran daily during the AYAR gold-fund week (UTC+03:30).
+  # 12:10 Tehran daily during AYAR ETF sessions (Saturday-Wednesday only).
   # This is read-only preflight only; the module has no submit action.
   schedule:
-    - cron: "40 8 * * 6,0,1,2,3,4"
+    - cron: "40 8 * * 6,0,1,2,3"
   pull_request:
     branches:
       - main
