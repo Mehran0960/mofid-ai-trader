@@ -890,6 +890,22 @@ export class MofidOrderLedger extends DurableObject {
   }
 
 
+  async getOneShotOrder(requestId) {
+    if (typeof requestId !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(requestId)) {
+      return { ok: false, error: "ONE_SHOT_REQUEST_ID_INVALID" };
+    }
+    const row = this.sql().exec(
+      "SELECT request_id, symbol, isin, side, channel, limit_price, quantity, price_policy, status, broker_order_id, reason_code, created_at, expires_at, updated_at FROM one_shot_orders WHERE request_id = ?",
+      requestId
+    ).toArray()[0];
+    if (!row) return { ok: false, error: "ONE_SHOT_REQUEST_NOT_FOUND" };
+    const events = this.sql().exec(
+      "SELECT event_id, from_status, to_status, reason_code, occurred_at, details_sha256 FROM one_shot_order_events WHERE request_id = ? ORDER BY occurred_at",
+      requestId
+    ).toArray();
+    return { ok: true, order: row, events };
+  }
+
   async getIntent(intentId) {
     if (typeof intentId !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(intentId)) {
       return { ok: false, error: "INTENT_ID_INVALID" };
@@ -1204,6 +1220,11 @@ export default {
       }
       if (request.method === "GET" && url.pathname === "/v1/profiles") {
         return json({ profiles: await ledger.listProfiles() });
+      }
+      if (request.method === "GET" && url.pathname.startsWith("/v1/one-shot/")) {
+        const requestId = decodeURIComponent(url.pathname.slice("/v1/one-shot/".length));
+        const result = await ledger.getOneShotOrder(requestId);
+        return json(result, result.ok ? 200 : 404);
       }
       if (request.method === "GET" && url.pathname.startsWith("/v1/intents/")) {
         const intentId = decodeURIComponent(url.pathname.slice("/v1/intents/".length));
