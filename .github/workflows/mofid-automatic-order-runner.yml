@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   automatic-order-supervisor:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.actor == 'Mehran0960'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.actor == 'Mehran0960') || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]'))
     environment: mofid-live
     runs-on: ubuntu-latest
     timeout-minutes: 12
