@@ -160,6 +160,88 @@ class OrderLedgerClientTests(unittest.TestCase):
         self.assertEqual("GET", request.method)
 
     @patch("mofid.order_ledger_client.urlopen")
+    def test_enable_continuous_automation_only_sets_persistent_flag(self, mocked):
+        mocked.return_value = FakeResponse({
+            "ok": True,
+            "continuous_automation_enabled": True,
+            "live_submission_enabled": False,
+            "global_kill_switch_active": True,
+            "first_order_not_submitted": True,
+        })
+        client = MofidOrderLedgerClient("https://ledger.example.test", token="oidc.jwt")
+        with self.assertRaises(OrderLedgerError):
+            client.enable_continuous_automation(
+                "main_filters", 3, reason="Owner enabled the scheduled engine", confirm=False
+            )
+        result = client.enable_continuous_automation(
+            "main_filters", 3, reason="Owner enabled the scheduled engine", confirm=True
+        )
+        self.assertTrue(result["continuous_automation_enabled"])
+        self.assertFalse(result["live_submission_enabled"])
+        self.assertTrue(result["global_kill_switch_active"])
+        request = mocked.call_args.args[0]
+        self.assertEqual("https://ledger.example.test/v1/automation/enable", request.full_url)
+        self.assertEqual(
+            {
+                "profile_id": "main_filters",
+                "profile_version": 3,
+                "reason": "Owner enabled the scheduled engine",
+                "confirmation": "ENABLE_CONTINUOUS_MOFID_AUTOMATION",
+            },
+            json.loads(request.data.decode()),
+        )
+
+    @patch("mofid.order_ledger_client.urlopen")
+    def test_disable_continuous_automation_turns_off_live_and_persistent_modes(self, mocked):
+        mocked.return_value = FakeResponse({
+            "ok": True,
+            "continuous_automation_enabled": False,
+            "live_submission_enabled": False,
+            "global_kill_switch_active": True,
+        })
+        client = MofidOrderLedgerClient("https://ledger.example.test", token="oidc.jwt")
+        with self.assertRaises(OrderLedgerError):
+            client.disable_continuous_automation(reason="Operator stop", confirm=False)
+        result = client.disable_continuous_automation(reason="Operator stop", confirm=True)
+        self.assertFalse(result["continuous_automation_enabled"])
+        self.assertFalse(result["live_submission_enabled"])
+        self.assertTrue(result["global_kill_switch_active"])
+        request = mocked.call_args.args[0]
+        self.assertEqual("https://ledger.example.test/v1/automation/disable", request.full_url)
+        self.assertEqual(
+            {
+                "reason": "Operator stop",
+                "confirmation": "DISABLE_CONTINUOUS_MOFID_AUTOMATION",
+            },
+            json.loads(request.data.decode()),
+        )
+
+    @patch("mofid.order_ledger_client.urlopen")
+    def test_continuous_lease_renewal_is_separate_from_user_enable_control(self, mocked):
+        mocked.return_value = FakeResponse({
+            "ok": True,
+            "continuous_automation_enabled": True,
+            "live_submission_enabled": True,
+            "global_kill_switch_active": False,
+            "live_until": "2027-01-02T07:10:00Z",
+        })
+        client = MofidOrderLedgerClient("https://ledger.example.test", token="oidc.jwt")
+        result = client.renew_continuous_execution_lease(
+            "main_filters", 3, workflow_run_id="987654"
+        )
+        self.assertTrue(result["live_submission_enabled"])
+        request = mocked.call_args.args[0]
+        self.assertEqual("https://ledger.example.test/v1/automation/renew", request.full_url)
+        self.assertEqual(
+            {
+                "profile_id": "main_filters",
+                "profile_version": 3,
+                "workflow_run_id": "987654",
+            },
+            json.loads(request.data.decode()),
+        )
+
+    @patch("mofid.order_ledger_client.urlopen")
     def test_arm_requires_explicit_confirmation_and_uses_fixed_ten_minute_phrase(self, mocked):
         mocked.return_value = FakeResponse({"ok": True, "live_until": "2027-01-01T10:10:00Z"})
         client = MofidOrderLedgerClient("https://ledger.example.test", token="oidc.jwt")
