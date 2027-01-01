@@ -180,6 +180,15 @@ def plan_candidate_order(
         if channel != "offline":
             return _fail("BROKER_PREFILLED_PRICE_REQUIRES_OFFLINE_TICKET")
         price = broker.get("broker_prefilled_price_rial")
+    elif profile.price_policy == "route_aware":
+        if channel == "offline":
+            price = broker.get("broker_prefilled_price_rial")
+        else:
+            price_key = (
+                "broker_reference_buy_price_rial"
+                if side == "BUY" else "broker_reference_sell_price_rial"
+            )
+            price = broker.get(price_key)
     else:
         price = profile.explicit_limit_price_rial
     if not _positive_int(price):
