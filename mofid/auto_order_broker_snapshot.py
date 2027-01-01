@@ -592,8 +592,26 @@ class MofidBrokerSession:
             raise BrokerSnapshotError("BROKER_SESSION_RELOAD_NOT_CONFIRMED") from None
         if not self._wait_for_confirmed_shell(20_000):
             raise BrokerSnapshotError("BROKER_SESSION_NOT_CONFIRMED_AFTER_RELOAD")
+
+        # Mofid loads account-scoped API resources lazily. The existing,
+        # read-only account snapshot flow activates this tab to trigger the
+        # portfolio API request; opening the tab only navigates the UI and
+        # never submits or edits an order.
+        portfolio_tab = self.page.locator('li[data-cy="portfolio-menu-icon"]')
+        try:
+            portfolio_tab.first.wait_for(state="visible", timeout=10_000)
+        except PlaywrightTimeoutError:
+            raise BrokerSnapshotError("BROKER_PORTFOLIO_TAB_NOT_VISIBLE") from None
+        if portfolio_tab.count() != 1 or not portfolio_tab.first.is_enabled():
+            raise BrokerSnapshotError("BROKER_PORTFOLIO_TAB_NOT_UNIQUE")
+        portfolio_tab.first.click(timeout=5_000)
+        self.page.wait_for_timeout(2_500)
+
+        token_deadline = time.monotonic() + 15.0
+        while not self._token and time.monotonic() < token_deadline:
+            self.page.wait_for_timeout(250)
         if not self._token:
-            raise BrokerSnapshotError("BROKER_AUTH_TOKEN_NOT_OBSERVED")
+            raise BrokerSnapshotError("BROKER_AUTH_TOKEN_NOT_OBSERVED_AFTER_PORTFOLIO_TAB")
 
     def _request_headers(self) -> dict[str, str]:
         if not self._token:
