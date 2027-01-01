@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from mofid.auto_order_supervisor import candidate_for_profile, run_supervisor
 
@@ -10,9 +10,16 @@ class NeverOpenSession:
 
 
 class FakeClient:
-    def __init__(self, status, profiles=None):
+    def __init__(self, status, profiles=None, lease_result=None):
         self._status = status
         self._profiles = profiles or {"profiles": []}
+        self._lease_result = lease_result or {
+            "ok": True,
+            "continuous_automation_enabled": True,
+            "live_submission_enabled": True,
+            "global_kill_switch_active": False,
+            "live_until": "2027-01-02T07:10:00Z",
+        }
         self.calls = []
 
     def status(self):
@@ -22,6 +29,10 @@ class FakeClient:
     def profiles(self):
         self.calls.append("profiles")
         return self._profiles
+
+    def renew_continuous_execution_lease(self, profile_id, version, *, workflow_run_id=""):
+        self.calls.append(("renew", profile_id, version, workflow_run_id))
+        return self._lease_result
 
 
 class AutoOrderSupervisorSafetyTests(unittest.TestCase):
@@ -77,6 +88,117 @@ class AutoOrderSupervisorSafetyTests(unittest.TestCase):
         )
         self.assertEqual("BLOCKED", result["status"])
         self.assertEqual("ACTIVE_PROFILE_INVALID", result["reason_code"])
+
+    def _valid_active_profile_response(self):
+        return {
+            "profiles": [{
+                "profile_id": "main_filters",
+                "version": 3,
+                "name": "Primary profile",
+                "status": "ACTIVE",
+                "config": {
+                    "schema_version": 1,
+                    "enabled": True,
+                    "market_classes": ["gold_silver"],
+                    "include_isins": [],
+                    "exclude_isins": [],
+                    "sides": ["BUY"],
+                    "channel_policy": "auto",
+                    "price_policy": "broker_prefilled",
+                    "explicit_limit_price_rial": None,
+                    "sizing": {"mode": "cash_budget_toman", "value": 200000},
+                    "filters": [{"metric": "score", "operator": "gte", "value": 70}],
+                    "risk": {
+                        "max_order_value_toman": 200000,
+                        "max_orders_per_day": 1,
+                        "max_open_orders": 1,
+                        "max_open_orders_per_symbol": 1,
+                        "cash_reserve_pct": 15,
+                        "quote_max_age_seconds": 240,
+                        "fee_buffer_pct": 1,
+                    },
+                },
+            }]
+        }
+
+    def test_continuous_mode_renews_a_short_lease_only_after_profile_verification(self):
+        client = FakeClient(
+            {
+                "live_submission_enabled": False,
+                "global_kill_switch_active": True,
+                "continuous_automation_enabled": True,
+                "active_filter_profile": {"profile_id": "main_filters", "version": 3},
+            },
+            self._valid_active_profile_response(),
+        )
+        result = run_supervisor(
+            client=client,
+            username="not-used",
+            password="not-used",
+            now=datetime(2027, 1, 2, 10, 0, tzinfo=timezone(timedelta(hours=3, minutes=30))),
+            history_fetcher=lambda **_kwargs: {"rows": []},
+            report_builder=lambda *_args, **_kwargs: {
+                "qualified_opportunities": [],
+                "status": "NO_QUALIFIED_CANDIDATES",
+            },
+            session_factory=NeverOpenSession,
+        )
+        self.assertEqual("NO_QUALIFIED_CANDIDATES", result["status"])
+        self.assertEqual(
+            [
+                "status",
+                "profiles",
+                ("renew", "main_filters", 3, ""),
+            ],
+            client.calls,
+        )
+
+    def test_continuous_mode_does_not_arm_without_an_active_profile(self):
+        client = FakeClient(
+            {
+                "live_submission_enabled": False,
+                "global_kill_switch_active": True,
+                "continuous_automation_enabled": True,
+                "active_filter_profile": None,
+            }
+        )
+        result = run_supervisor(
+            client=client,
+            username="not-used",
+            password="not-used",
+            now=datetime(2027, 1, 2, 10, 0, tzinfo=timezone(timedelta(hours=3, minutes=30))),
+            session_factory=NeverOpenSession,
+        )
+        self.assertEqual("NO_ACTIVE_PROFILE", result["status"])
+        self.assertEqual(["status", "profiles"], client.calls)
+
+    def test_continuous_mode_fails_closed_when_lease_renewal_is_denied(self):
+        client = FakeClient(
+            {
+                "live_submission_enabled": False,
+                "global_kill_switch_active": True,
+                "continuous_automation_enabled": True,
+                "active_filter_profile": {"profile_id": "main_filters", "version": 3},
+            },
+            self._valid_active_profile_response(),
+            lease_result={"ok": False, "error": "AMBIGUOUS_ORDER_STATE_BLOCKS_CONTINUOUS_AUTOMATION"},
+        )
+        result = run_supervisor(
+            client=client,
+            username="not-used",
+            password="not-used",
+            now=datetime(2027, 1, 2, 10, 0, tzinfo=timezone(timedelta(hours=3, minutes=30))),
+            session_factory=NeverOpenSession,
+        )
+        self.assertEqual("BLOCKED", result["status"])
+        self.assertEqual(
+            "AMBIGUOUS_ORDER_STATE_BLOCKS_CONTINUOUS_AUTOMATION",
+            result["reason_code"],
+        )
+        self.assertEqual(
+            ["status", "profiles", ("renew", "main_filters", 3, "")],
+            client.calls,
+        )
 
     def test_candidate_maps_public_scan_metrics_and_quote_age(self):
         observed = "2027-01-01T10:00:00+03:30"
