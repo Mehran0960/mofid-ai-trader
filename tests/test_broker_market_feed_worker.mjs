@@ -40,7 +40,7 @@ function mockEnv(){const calls=[];return {calls,DB:{prepare(sql){return {
  const r=await worker.default.fetch(new Request("https://worker.test/opportunity-history?hours=9999&symbols=9999&samples=1"),env);
  const b=await r.json();
  assert.equal(b.trade_date,20261230);assert.equal(b.symbol_limit,300);assert.equal(b.samples_per_symbol,6);
- assert.equal(env.calls[1].args[2],300);assert.equal(env.calls[1].args[4],6);
+ assert.equal(env.calls[1].args[1],300);assert.equal(env.calls[1].args[2],6);
  assert.ok(Number.isInteger(env.calls[1].args[1]));
  assert.equal(b.reference_mode,"LATEST_TRADE_SESSION_PER_INSTRUMENT_UNTIL_ITS_NEXT_SESSION");
  assert.equal(b.selection_policy,"CLASS_STRATIFIED_ROTATING_TURNOVER");
