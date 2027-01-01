@@ -17,6 +17,10 @@ on:
       - "mofid/portfolio_threshold_strategy.py"
       - "tests/test_one_shot_order_runner.py"
       - "tests/test_portfolio_threshold_strategy.py"
+      - "mofid/auto_order_control.py"
+      - "tests/test_auto_order_control.py"
+      - "tests/test_order_ledger_continuous_automation.test.mjs"
+      - ".github/workflows/mofid-automatic-order-runner.yml"
       - "docs/SCOPED-ONE-SHOT-RELEASE.md"
       - ".github/workflows/mofid-order-ledger-check.yml"
   pull_request:
@@ -33,6 +37,10 @@ on:
       - "mofid/portfolio_threshold_strategy.py"
       - "tests/test_one_shot_order_runner.py"
       - "tests/test_portfolio_threshold_strategy.py"
+      - "mofid/auto_order_control.py"
+      - "tests/test_auto_order_control.py"
+      - "tests/test_order_ledger_continuous_automation.test.mjs"
+      - ".github/workflows/mofid-automatic-order-runner.yml"
       - "docs/SCOPED-ONE-SHOT-RELEASE.md"
       - ".github/workflows/mofid-order-ledger-check.yml"
   workflow_dispatch:
@@ -68,6 +76,10 @@ jobs:
         run: python -m unittest discover -s tests -p "test_one_shot_order_runner.py" -v
       - name: Test two-sided portfolio +/-2 percent signal policy
         run: python -m unittest discover -s tests -p "test_portfolio_threshold_strategy.py" -v
+      - name: Test persistent automation control actions
+        run: python -m unittest discover -s tests -p "test_auto_order_control.py" -v
+      - name: Test continuous automation ledger safety contract
+        run: node --test tests/test_order_ledger_continuous_automation.test.mjs
 
   deployed-ledger-smoke:
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
