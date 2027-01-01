@@ -9,6 +9,7 @@ on:
       - ".github/workflows/mofid-automatic-order-runner.yml"
       - "mofid/auto_order_supervisor.py"
       - "cloudflare/mofid-order-ledger/index.mjs"
+      - "mofid/order_ledger_client.py"
   # Iran market sessions: Sat-Wed 08:20-18:05 and Thu 11:40-15:05 (Asia/Tehran).
   # GitHub cron is UTC; the Python runner performs an exact local-session guard.
   schedule:
