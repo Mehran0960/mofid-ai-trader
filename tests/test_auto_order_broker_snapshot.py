@@ -85,7 +85,12 @@ class BrokerSnapshotParserTests(unittest.TestCase):
 
     def test_market_class_specific_minimum_notional(self):
         self.assertEqual(1_000_000, minimum_notional_for_instrument("gold_silver"))
-        self.assertEqual(1_000_000, minimum_notional_for_instrument("fixed_income"))
+        self.assertEqual(
+            1_000_000,
+            minimum_notional_for_instrument("fixed_income", "صندوق درآمد ثابت"),
+        )
+        self.assertEqual(5_000_000, minimum_notional_for_instrument("fixed_income", "اوراق خزانه"))
+        self.assertEqual(1_000_000, minimum_notional_for_instrument("equity", "صندوق سهامی قابل معامله"))
         self.assertEqual(5_000_000, minimum_notional_for_instrument("equity"))
         self.assertEqual(
             50_000_000,
