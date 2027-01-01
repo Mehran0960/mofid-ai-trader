@@ -65,5 +65,16 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - name: Confirm public health path from the GitHub runner
+        run: |
+          python - <<'PY'
+          import os
+          import urllib.request
+          url = os.environ["ORDER_LEDGER_BASE_URL"].rstrip("/") + "/health"
+          request = urllib.request.Request(url, headers={"User-Agent": "mofid-order-ledger-client/1.0"})
+          with urllib.request.urlopen(request, timeout=15) as response:
+              print(f"health_http_status={response.status}")
+              print(response.read(500).decode("utf-8"))
+          PY
       - name: Verify the deployed ledger with a short-lived GitHub OIDC identity (read-only status)
         run: python -m mofid.order_ledger_client status
