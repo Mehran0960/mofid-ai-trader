@@ -537,8 +537,6 @@ class MofidBrokerSession:
 
     def _confirmed_shell(self) -> bool:
         try:
-            if _visible(self.page, SUCCESS_SELECTOR):
-                return True
             password_count = self.page.locator('input[type="password"]').count()
             return is_authenticated_easytrader_shell(self.page.url, password_count)
         except Exception:
