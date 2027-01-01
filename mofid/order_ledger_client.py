@@ -1,0 +1,152 @@
+"""Authenticated, read-only/control-plane client for the isolated Mofid order ledger.
+
+The client obtains a short-lived GitHub Actions OIDC token at runtime. It never
+stores credentials and contains no broker submission or cancellation methods.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.request import Request, urlopen
+
+
+OIDC_AUDIENCE = "mofid-order-ledger"
+DEFAULT_TIMEOUT_SECONDS = 15
+
+
+class OrderLedgerError(RuntimeError):
+    """Sanitized service/client error; never includes bearer tokens."""
+
+
+def _oidc_request_url(raw_url: str) -> str:
+    parts = urlsplit(raw_url)
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    query["audience"] = OIDC_AUDIENCE
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+
+
+def get_github_actions_id_token(
+    environ: dict[str, str] | None = None,
+    *,
+    timeout: int = DEFAULT_TIMEOUT_SECONDS,
+) -> str:
+    env = environ if environ is not None else os.environ
+    request_url = env.get("ACTIONS_ID_TOKEN_REQUEST_URL", "").strip()
+    request_token = env.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "").strip()
+    if not request_url or not request_token:
+        raise OrderLedgerError("GitHub Actions OIDC token is unavailable in this environment")
+
+    request = Request(
+        _oidc_request_url(request_url),
+        headers={
+            "Authorization": f"bearer {request_token}",
+            "Accept": "application/json",
+        },
+        method="GET",
+    )
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (HTTPError, URLError, TimeoutError, ValueError) as exc:
+        raise OrderLedgerError("Could not obtain a GitHub Actions OIDC token") from exc
+
+    token = payload.get("value") if isinstance(payload, dict) else None
+    if not isinstance(token, str) or not token:
+        raise OrderLedgerError("GitHub Actions OIDC response did not contain a token")
+    return token
+
+
+class MofidOrderLedgerClient:
+    def __init__(
+        self,
+        base_url: str | None = None,
+        *,
+        token: str | None = None,
+        environ: dict[str, str] | None = None,
+        timeout: int = DEFAULT_TIMEOUT_SECONDS,
+    ) -> None:
+        env = environ if environ is not None else os.environ
+        selected_url = base_url or env.get("ORDER_LEDGER_BASE_URL", "")
+        if not selected_url.startswith("https://"):
+            raise OrderLedgerError("ORDER_LEDGER_BASE_URL must be an HTTPS URL")
+        self.base_url = selected_url.rstrip("/")
+        self.token = token or get_github_actions_id_token(env, timeout=timeout)
+        self.timeout = timeout
+
+    def _request(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+        data = None if body is None else json.dumps(body, separators=(",", ":")).encode("utf-8")
+        headers = {
+            "Authorization": f"Bearer {self.token}",
+            "Accept": "application/json",
+        }
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        request = Request(self.base_url + path, data=data, headers=headers, method=method)
+        try:
+            with urlopen(request, timeout=self.timeout) as response:
+                raw = response.read()
+                result = json.loads(raw.decode("utf-8")) if raw else {}
+        except HTTPError as exc:
+            try:
+                payload = json.loads(exc.read().decode("utf-8"))
+                code = payload.get("error", "HTTP_ERROR") if isinstance(payload, dict) else "HTTP_ERROR"
+            except (ValueError, AttributeError):
+                code = "HTTP_ERROR"
+            raise OrderLedgerError(f"Order ledger request failed: {code} (HTTP {exc.code})") from exc
+        except (URLError, TimeoutError, ValueError) as exc:
+            raise OrderLedgerError("Order ledger request failed; outcome must be checked before retrying") from exc
+
+        if not isinstance(result, dict):
+            raise OrderLedgerError("Order ledger returned an invalid response")
+        return result
+
+    def status(self) -> dict[str, Any]:
+        return self._request("GET", "/v1/status")
+
+    def profiles(self) -> dict[str, Any]:
+        return self._request("GET", "/v1/profiles")
+
+    def save_profile_draft(self, profile: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/v1/profiles/draft", profile)
+
+    def activate_profile(self, profile_id: str, version: int, *, confirm: bool) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/v1/profiles/activate",
+            {"profile_id": profile_id, "version": version, "confirm": confirm},
+        )
+
+    def reserve_intent(self, intent: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/v1/intents/reserve", intent)
+
+    def get_intent(self, intent_id: str) -> dict[str, Any]:
+        return self._request("GET", "/v1/intents/" + intent_id)
+
+    def transition_intent(self, intent_id: str, to_status: str, reason_code: str) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/v1/intents/transition",
+            {"intent_id": intent_id, "to_status": to_status, "reason_code": reason_code},
+        )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Mofid order-ledger control client (no broker writes)")
+    parser.add_argument("command", choices=("status", "profiles"))
+    args = parser.parse_args()
+    try:
+        client = MofidOrderLedgerClient()
+        result = client.status() if args.command == "status" else client.profiles()
+    except OrderLedgerError as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+        return 2
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
