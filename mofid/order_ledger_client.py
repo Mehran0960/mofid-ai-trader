@@ -151,6 +151,7 @@ class MofidOrderLedgerClient:
         return {
             "live_submission_enabled": status.get("live_submission_enabled") is True,
             "global_kill_switch_active": status.get("global_kill_switch_active") is True,
+            "continuous_automation_enabled": status.get("continuous_automation_enabled") is True,
             "live_until": status.get("live_until"),
             "active_filter_profile": (
                 {
