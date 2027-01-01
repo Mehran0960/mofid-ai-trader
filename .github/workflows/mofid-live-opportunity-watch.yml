@@ -16,11 +16,15 @@ on:
       - "tests/test_market_routing.py"
       - "tests/test_opportunity_scan.py"
       - "tests/test_live_opportunities.py"
+  # Regular sessions plus after-hours offline-order discovery windows.
+  # Tehran UTC+03:30; Python classifies the exact market and reference date.
   schedule:
     - cron: "0,15,30,45 5-13 * * 0,1,2,3,6"
     - cron: "0,15,30 14 * * 0,1,2,3,6"
     - cron: "15,30,45 8-10 * * 4"
     - cron: "0,15,30 11 * * 4"
+    - cron: "0,15,30,45 14-20 * * 0,1,2,3,6"
+    - cron: "0,15,30,45 11-20 * * 4"
   workflow_dispatch:
 
 permissions:
