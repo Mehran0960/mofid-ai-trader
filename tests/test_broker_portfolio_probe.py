@@ -12,7 +12,7 @@ class BrokerPortfolioProbeTests(unittest.TestCase):
     def test_held_portfolio_summary_maps_only_aggregate_class_and_minimum_counts(self):
         result = summarise_portfolio_holdings_against_catalogue(
             {
-                "IRO3AYAR0001": 10,
+                "IRO3AYAR0001": 12345,
                 "IRO3FUND0001": 20,
                 "IRO3STOCK0001": 30,
             },
@@ -44,7 +44,7 @@ class BrokerPortfolioProbeTests(unittest.TestCase):
         serialised = json.dumps(result, ensure_ascii=False)
         self.assertNotIn("IRO3", serialised)
         self.assertNotIn("عیار", serialised)
-        self.assertNotIn("10", serialised)
+        self.assertNotIn("12345", serialised)
 
     def test_held_portfolio_summary_marks_missing_catalogue_identity_unclassified(self):
         result = summarise_portfolio_holdings_against_catalogue(
