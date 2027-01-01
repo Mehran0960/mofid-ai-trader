@@ -1,0 +1,60 @@
+name: One-time AYAR offline BUY (exactly one unit)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/one-time-orders/ayar-2027-01-01-one-unit.request"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofid-ayar-offline-one-unit-20270101
+  cancel-in-progress: false
+
+jobs:
+  submit-one-authorized-order:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == 'Mehran0960'
+    environment: mofid-live
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout trusted main commit
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Verify the one-time authorization record and single attempt
+        run: |
+          test "$GITHUB_RUN_ATTEMPT" = "1" || { echo "::error::Rerun blocked to prevent a duplicate order"; exit 1; }
+          test "$GITHUB_SHA" = "$(git rev-parse HEAD)" || { echo "::error::Unexpected checkout revision"; exit 1; }
+          git diff-tree --no-commit-id --name-status -r "$GITHUB_SHA" > /tmp/changed-files.txt
+          awk -F '\t' '$1 == "A" && $2 == ".github/one-time-orders/ayar-2027-01-01-one-unit.request" { found=1 } END { exit !found }' /tmp/changed-files.txt
+          test "$(cat .github/one-time-orders/ayar-2027-01-01-one-unit.request)" = "ONE_TIME_AYAR_OFFLINE_BUY_QUANTITY_1_BROKER_PREFILLED_PRICE"
+          echo "ONE_TIME_ORDER_REQUEST_VERIFIED=true"
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install browser dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chrome
+
+      - name: Compile the isolated one-time order path
+        run: python -m py_compile mofid/ayar_offline_submit.py
+
+      - name: Run exact one-unit offline-order tests
+        run: python -m unittest discover -s tests -p "test_ayar_offline_submit.py" -v
+
+      - name: Register one AYAR offline BUY and reconcile broker draft
+        env:
+          MOFID_USERNAME: ${{ secrets.MOFID_USERNAME }}
+          MOFID_PASSWORD: ${{ secrets.MOFID_PASSWORD }}
+          MOFID_ORDER_CONFIRMATION_PHRASE: REGISTER_ONE_AYAR_OFFLINE_BUY_QUANTITY_1
+          PYTHONUNBUFFERED: "1"
+        run: python -m mofid.ayar_offline_submit
