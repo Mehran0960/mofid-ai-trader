@@ -77,12 +77,15 @@ class FakeLocator:
     def get_attribute(self, name):
         if self.selector == SEARCH_ITEMS and name == "data-cy":
             return f"search-item-name-{self.page.search_symbol}"
+        if self.selector.startswith("button.order-form-") and name == "class":
+            return "active"
         return None
 
     def click(self, timeout=None):
         self.page.clicks.append(self.selector)
 
     def fill(self, value):
+        self.page.fill_calls.append(self.selector)
         self.page.values[self.selector] = str(value)
 
     def input_value(self):
@@ -91,6 +94,8 @@ class FakeLocator:
     def inner_text(self, timeout=None):
         if self.selector == FORM_SYMBOL:
             return self.page.header
+        if self.selector.startswith("button.order-form-"):
+            return "عادی"
         return ""
 
 
@@ -110,7 +115,8 @@ class FakePage:
         self.search_item_exists = True
         self.submit_enabled = True
         self.clicks = []
-        self.values = {}
+        self.values = {PRICE_INPUT: "10000"}
+        self.fill_calls = []
         self.keyboard = FakeKeyboard()
 
     def locator(self, selector):
@@ -133,6 +139,28 @@ class UiOrderPreparationTests(unittest.TestCase):
         self.assertNotIn(SELL_SUBMIT, page.clicks)
         self.assertEqual(page.values[PRICE_INPUT], "10000")
         self.assertEqual(page.values[QUANTITY_INPUT], "100")
+
+
+    def test_preserves_broker_prefilled_online_price_when_requested(self):
+        page = FakePage()
+        result = prepare_ui_order(
+            page, sample_draft(), allowed_decision(),
+            preserve_prefilled_price=True,
+        )
+        self.assertEqual(result.status, "FORM_POPULATED_NOT_SUBMITTED")
+        self.assertEqual(page.values[PRICE_INPUT], "10000")
+        self.assertNotIn(PRICE_INPUT, page.fill_calls)
+        self.assertIn(QUANTITY_INPUT, page.fill_calls)
+
+    def test_prefilled_online_price_mismatch_blocks_without_overwriting(self):
+        page = FakePage()
+        page.values[PRICE_INPUT] = "9999"
+        with self.assertRaisesRegex(UiOrderPreparationError, "PRICE_FIELD_VALUE_MISMATCH"):
+            prepare_ui_order(
+                page, sample_draft(), allowed_decision(),
+                preserve_prefilled_price=True,
+            )
+        self.assertNotIn(PRICE_INPUT, page.fill_calls)
 
     def test_risk_block_stops_before_touching_browser(self):
         page = FakePage()
