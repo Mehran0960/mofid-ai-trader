@@ -18,8 +18,10 @@ on:
       - "cloudflare/mofid-order-ledger/**"
       - "mofid/order_ledger_rules.mjs"
       - "mofid/order_ledger_client.py"
+      - "mofid/order_ledger_bridge.py"
       - "tests/order_ledger_rules.test.mjs"
       - "tests/test_order_ledger_client.py"
+      - "tests/test_order_ledger_bridge.py"
       - ".github/workflows/mofid-order-ledger-check.yml"
   workflow_dispatch:
 
