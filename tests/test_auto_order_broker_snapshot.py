@@ -6,6 +6,7 @@ from mofid.auto_order_broker_snapshot import (
     BrokerSnapshotError,
     parse_market_data_row,
     minimum_notional_for_instrument,
+    parse_portfolio_holding_quantities,
     parse_online_orders,
     parse_offline_orders,
 )
@@ -81,6 +82,35 @@ class BrokerSnapshotParserTests(unittest.TestCase):
                 headers=stale_headers,
                 now=self.now,
                 max_age_seconds=15,
+            )
+
+    def test_held_portfolio_asset_uses_100k_minimum_but_base_market_stays_strict(self):
+        self.assertEqual(
+            1_000_000,
+            minimum_notional_for_instrument("equity", held_in_portfolio=True),
+        )
+        self.assertEqual(
+            50_000_000,
+            minimum_notional_for_instrument(
+                "equity", "بازار پایه فرابورس", held_in_portfolio=True
+            ),
+        )
+
+    def test_portfolio_holdings_map_exact_symbol_to_unique_isin(self):
+        result = parse_portfolio_holding_quantities(
+            {"items":[{"symbolName":"صندوق نمونه","asset":12}]},
+            [{"symbolIsin":"IRO1FUND0001","symbolName":"صندوق نمونه"}],
+        )
+        self.assertEqual({"IRO1FUND0001":12}, result)
+
+    def test_portfolio_holdings_reject_ambiguous_symbol_mapping(self):
+        with self.assertRaisesRegex(BrokerSnapshotError, "PORTFOLIO_SYMBOL_TO_ISIN_NOT_UNIQUE"):
+            parse_portfolio_holding_quantities(
+                {"items":[{"symbolName":"نمونه","asset":12}]},
+                [
+                    {"symbolIsin":"IRO1FUND0001","symbolName":"نمونه"},
+                    {"symbolIsin":"IRO1FUND0002","symbolName":"نمونه"},
+                ],
             )
 
     def test_market_class_specific_minimum_notional(self):
