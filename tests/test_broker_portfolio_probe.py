@@ -3,11 +3,58 @@ import unittest
 
 from mofid.broker_portfolio_probe import (
     summarise_portfolio_performance,
+    summarise_portfolio_holdings_against_catalogue,
     verify_portfolio_asset_crosscheck,
 )
 
 
 class BrokerPortfolioProbeTests(unittest.TestCase):
+    def test_held_portfolio_summary_maps_only_aggregate_class_and_minimum_counts(self):
+        result = summarise_portfolio_holdings_against_catalogue(
+            {
+                "IRO3AYAR0001": 10,
+                "IRO3FUND0001": 20,
+                "IRO3STOCK0001": 30,
+            },
+            [
+                {
+                    "symbolIsin":"IRO3AYAR0001",
+                    "symbolName":"عیار",
+                    "instrumentType":"صندوق طلا",
+                },
+                {
+                    "symbolIsin":"IRO3FUND0001",
+                    "symbolName":"صندوق سهامی نمونه",
+                    "instrumentType":"ETF",
+                },
+                {
+                    "symbolIsin":"IRO3STOCK0001",
+                    "symbolName":"سهام نمونه",
+                    "marketName":"بورس",
+                },
+            ],
+        )
+        self.assertEqual("PORTFOLIO_HOLDINGS_MAPPED", result["status"])
+        self.assertEqual(3, result["held_instruments"])
+        self.assertEqual(3, result["mapped_instruments"])
+        self.assertEqual(3, result["100k_minimum_eligible_instruments"])
+        self.assertEqual(3, result["minimum_order_counts_toman"]["100000"])
+        self.assertFalse(result["sellable_quantity_verified"])
+        self.assertFalse(result["automated_sell_authorized"])
+        serialised = json.dumps(result, ensure_ascii=False)
+        self.assertNotIn("IRO3", serialised)
+        self.assertNotIn("عیار", serialised)
+        self.assertNotIn("10", serialised)
+
+    def test_held_portfolio_summary_marks_missing_catalogue_identity_unclassified(self):
+        result = summarise_portfolio_holdings_against_catalogue(
+            {"IRO3AYAR0001": 10},
+            [],
+        )
+        self.assertEqual("PORTFOLIO_HOLDINGS_PARTIALLY_MAPPED", result["status"])
+        self.assertEqual(1, result["unclassified_instruments"])
+        self.assertFalse(result["automated_sell_authorized"])
+
     def test_extracts_only_field_paths_and_types(self):
         payload = {
             "items": [
