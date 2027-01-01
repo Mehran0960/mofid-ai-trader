@@ -1,0 +1,59 @@
+name: Unified Mofid order-engine safety checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "mofid/unified_order_engine.py"
+      - "tests/test_unified_order_engine.py"
+      - "mofid/ui_order_submission.py"
+      - "mofid/ui_offline_order_submission.py"
+      - "mofid/manual_offline_order.py"
+      - "mofid/ayar_offline_submit.py"
+      - "tests/test_ui_order_submission.py"
+      - "tests/test_ui_offline_order_submission.py"
+      - "tests/test_manual_offline_dispatch.py"
+      - "tests/test_ayar_offline_submit.py"
+      - ".github/workflows/unified-order-engine-check.yml"
+      - ".github/workflows/mofid-manual-offline-ayar.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "mofid/unified_order_engine.py"
+      - "tests/test_unified_order_engine.py"
+      - "mofid/ui_order_submission.py"
+      - "mofid/ui_offline_order_submission.py"
+      - "mofid/manual_offline_order.py"
+      - "mofid/ayar_offline_submit.py"
+      - "tests/test_ui_order_submission.py"
+      - "tests/test_ui_offline_order_submission.py"
+      - "tests/test_manual_offline_dispatch.py"
+      - "tests/test_ayar_offline_submit.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unified-mofid-order-engine-checks
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Compile the unified engine and locked legacy entrypoints
+        run: python -m py_compile mofid/unified_order_engine.py mofid/ui_order_submission.py mofid/ui_offline_order_submission.py mofid/manual_offline_order.py mofid/ayar_offline_submit.py
+      - name: Run unified engine safety tests
+        run: |
+          python -m unittest discover -s tests -p "test_unified_order_engine.py" -v
+          python -m unittest discover -s tests -p "test_ui_order_submission.py" -v
+          python -m unittest discover -s tests -p "test_ui_offline_order_submission.py" -v
+          python -m unittest discover -s tests -p "test_manual_offline_dispatch.py" -v
+          python -m unittest discover -s tests -p "test_ayar_offline_submit.py" -v
