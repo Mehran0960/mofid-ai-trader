@@ -24,7 +24,7 @@ def valid_args(**overrides):
         "symbol": "عیار",
         "best_ask_rial": 100_000,
         "best_bid_rial": 99_800,
-        "quote_age_seconds": 2,
+        "quote_response_age_seconds": 2,
         "low_allowed_price_rial": 90_000,
         "high_allowed_price_rial": 110_000,
         "price_tick_size_rial": 100,
@@ -49,15 +49,13 @@ class WeeklyAyarDcaPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(DcaPolicyError, "TIMEZONE_AWARE"):
             iran_week_key(datetime(2026, 12, 30, 10, 0))
 
-    def test_evaluation_window_uses_shared_gold_fund_calendar(self):
+    def test_evaluation_window_uses_ayar_etf_calendar_only(self):
         self.assertTrue(is_dca_evaluation_window(dca_time(26, 12, 5)))  # Saturday
         self.assertTrue(is_dca_evaluation_window(dca_time(30, 17, 55)))  # Wednesday
-        self.assertTrue(is_dca_evaluation_window(dca_time(31, 12, 5)))  # Thursday
-        self.assertTrue(is_dca_evaluation_window(dca_time(31, 14, 55)))  # Thursday close buffer
-        self.assertFalse(is_dca_evaluation_window(dca_time(31, 14, 56)))  # After Thursday window
-        self.assertFalse(is_dca_evaluation_window(dca_time(31, 15, 0)))  # Thursday close
+        self.assertFalse(is_dca_evaluation_window(dca_time(31, 12, 5)))  # Thursday ETF closed
+        self.assertFalse(is_dca_evaluation_window(dca_time(31, 14, 55)))  # Thursday certs only
         self.assertFalse(is_dca_evaluation_window(dca_time(31, 11, 59)))  # Before session
-        self.assertFalse(is_dca_evaluation_window(dca_time(31, 12, 4)))  # Opening buffer
+        self.assertFalse(is_dca_evaluation_window(dca_time(30, 12, 4)))  # Opening buffer
         self.assertFalse(is_dca_evaluation_window(dca_time(30, 17, 56)))  # Closing buffer
         self.assertFalse(is_dca_evaluation_window(dca_time(25, 12, 30)))  # Friday
 
@@ -87,8 +85,8 @@ class WeeklyAyarDcaPolicyTests(unittest.TestCase):
         self.assertLessEqual(result.required_cash_rial, 5_000_000)
 
     def test_rejects_stale_quote(self):
-        with self.assertRaisesRegex(DcaPolicyError, "STALE_BROKER_QUOTE"):
-            calculate_weekly_order(**valid_args(quote_age_seconds=11))
+        with self.assertRaisesRegex(DcaPolicyError, "STALE_BROKER_RESPONSE"):
+            calculate_weekly_order(**valid_args(quote_response_age_seconds=11))
 
     def test_rejects_wide_spread(self):
         with self.assertRaisesRegex(DcaPolicyError, "SPREAD_TOO_WIDE"):
