@@ -145,6 +145,27 @@ async function verifyGithubActionsToken(request) {
     return "ONE_SHOT_WORKFLOW_REQUIRES_OWNER_MANUAL_DISPATCH";
   }
 
+  const url = new URL(request.url);
+  const runnerWorkflowRef = "Mehran0960/mofid-ai-trader/.github/workflows/mofid-automatic-order-runner.yml@refs/heads/main";
+  if (
+    url.pathname === "/v1/automation/enable" ||
+    url.pathname === "/v1/automation/disable"
+  ) {
+    if (
+      request.method !== "POST" ||
+      claims.workflow_ref !== runnerWorkflowRef ||
+      claims.event_name !== "workflow_dispatch" ||
+      claims.actor !== "Mehran0960"
+    ) return "AUTOMATION_CONTROL_REQUIRES_OWNER_MANUAL_DISPATCH";
+  }
+  if (url.pathname === "/v1/automation/renew") {
+    if (
+      request.method !== "POST" ||
+      claims.workflow_ref !== runnerWorkflowRef ||
+      !["schedule", "workflow_dispatch", "push"].includes(claims.event_name)
+    ) return "AUTOMATION_RENEWAL_REQUIRES_TRUSTED_RUNNER";
+  }
+
   let jwk;
   try {
     const keys = await getGithubKeys();
