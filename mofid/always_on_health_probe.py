@@ -121,6 +121,28 @@ def _get_json(url: str, headers: Mapping[str, str] | None = None) -> dict[str, A
     return payload
 
 
+RECOVERABLE_RUNNER_ERRORS = frozenset({
+    "NO_SCHEDULED_ORDER_RUN_FOUND",
+    "SCHEDULED_ORDER_RUN_STALE",
+    "LATEST_SCHEDULED_ORDER_RUN_FAILED",
+})
+
+
+def recovery_required_for_error(error_code: str) -> bool:
+    return str(error_code).strip() in RECOVERABLE_RUNNER_ERRORS
+
+
+def _write_recovery_output(required: bool) -> None:
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if not output_path:
+        return
+    try:
+        with open(output_path, "a", encoding="utf-8") as output:
+            output.write("recovery_required=" + ("true" if required else "false") + "\\n")
+    except OSError:
+        return
+
+
 def main() -> int:
     token = os.environ.get("GITHUB_TOKEN", "")
     repository = os.environ.get("GITHUB_REPOSITORY", "")
@@ -137,9 +159,13 @@ def main() -> int:
         )
         result = evaluate_health(ledger, feed, runs)
     except HealthProbeError as exc:
+        code = str(exc)[:100]
+        _write_recovery_output(recovery_required_for_error(code))
         print("RESULT=HEALTH_DEGRADED")
-        print("DETAIL_CODE=" + str(exc)[:100])
+        print("DETAIL_CODE=" + code)
+        print("RECOVERY_REQUIRED=" + str(recovery_required_for_error(code)).lower())
         return 1
+    _write_recovery_output(False)
     print("RESULT=MOFID_24X7_HEALTHY")
     for key in (
         "ledger", "market_feed", "scheduled_order_runner",
