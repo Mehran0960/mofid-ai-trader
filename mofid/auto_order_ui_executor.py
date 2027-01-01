@@ -98,7 +98,8 @@ def execute_offline_buy_once(
     baseline_rows: Sequence[Mapping[str, Any]],
     authority: ExecutionAuthority,
     *,
-    begin_submission: Callable[[str, str], bool],
+    begin_submission: Callable[..., bool],
+    pre_submit_revalidate: Callable[[Any], bool],
     record_result: Callable[..., Any],
     timeout_ms: int = 8_000,
     reconcile_attempts: int = 8,
@@ -138,7 +139,11 @@ def execute_offline_buy_once(
         return UiExecutionResult(
             "BLOCKED", "LIVE_EXECUTION_AUTHORITY_NOT_VERIFIED", intent_id
         )
-    if not callable(begin_submission) or not callable(record_result):
+    if (
+        not callable(begin_submission)
+        or not callable(pre_submit_revalidate)
+        or not callable(record_result)
+    ):
         return UiExecutionResult(
             "BLOCKED", "PERSISTENT_EXECUTION_LEDGER_CALLBACKS_REQUIRED", intent_id
         )
@@ -226,9 +231,17 @@ def execute_offline_buy_once(
     except Exception:
         return UiExecutionResult("BLOCKED", "OFFLINE_ORDER_FORM_PREPARATION_UNCERTAIN", intent_id)
 
+    # Re-read fresh cash, both broker order books, exact instrument state and
+    # quote/order limits after the ticket is filled, immediately before reservation.
+    try:
+        if pre_submit_revalidate(plan) is not True:
+            return UiExecutionResult("BLOCKED", "PRE_SUBMIT_REVALIDATION_REJECTED", intent_id)
+    except Exception:
+        return UiExecutionResult("BLOCKED", "PRE_SUBMIT_REVALIDATION_UNCERTAIN", intent_id)
+
     # Durable reservation is the last gate before the broker write.
     try:
-        if begin_submission(intent_id, idempotency_key) is not True:
+        if begin_submission(intent_id, idempotency_key, plan) is not True:
             return UiExecutionResult("BLOCKED", "DURABLE_SUBMISSION_RESERVATION_REJECTED", intent_id)
     except Exception:
         return UiExecutionResult("BLOCKED", "DURABLE_SUBMISSION_RESERVATION_UNCERTAIN", intent_id)

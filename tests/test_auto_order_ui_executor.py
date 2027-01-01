@@ -12,6 +12,7 @@ from mofid.order_form_probe import BUY_SUBMIT, PRICE_INPUT, QUANTITY_INPUT
 class FakeValue:
     def __init__(self, value):
         self.value = str(value)
+        self.first = self
     def input_value(self):
         return self.value
     def count(self):
@@ -103,7 +104,8 @@ class AutoOrderUiExecutorTests(unittest.TestCase):
         ):
             result = execute_offline_buy_once(
                 page, object(), "token", plan(), limits(), [], authority(),
-                begin_submission=lambda i, k: events.append(("begin", i, k)) or True,
+                begin_submission=lambda i, k, p: events.append(("begin", i, k, p)) or True,
+                pre_submit_revalidate=lambda _plan: True,
                 record_result=lambda i, s, r, *extra: events.append((s, r, *extra)),
                 sleeper=lambda _seconds: None,
             )
@@ -131,6 +133,7 @@ class AutoOrderUiExecutorTests(unittest.TestCase):
             result = execute_offline_buy_once(
                 page, object(), "token", plan(), limits(), [], blocked,
                 begin_submission=lambda *_: True,
+                pre_submit_revalidate=lambda _plan: True,
                 record_result=lambda *_: None,
             )
         self.assertEqual("BLOCKED", result.status)
@@ -147,6 +150,7 @@ class AutoOrderUiExecutorTests(unittest.TestCase):
             result = execute_offline_buy_once(
                 page, object(), "token", plan(), limits(), [], authority(),
                 begin_submission=lambda *_: False,
+                pre_submit_revalidate=lambda _plan: True,
                 record_result=lambda *_: None,
             )
         self.assertEqual("BLOCKED", result.status)
@@ -177,6 +181,24 @@ class AutoOrderUiExecutorTests(unittest.TestCase):
         self.assertEqual(3, read_count["n"])
         self.assertEqual("UNKNOWN", events[-1][0])
 
+    def test_pre_submit_revalidation_failure_never_reserves_or_clicks(self):
+        page = FakePage()
+        began = []
+        with (
+            patch("mofid.auto_order_ui_executor.open_offline_order_form_with_prefilled_price", return_value=(BUY_SUBMIT, 100000)),
+            patch("mofid.auto_order_ui_executor.fill_offline_quantity_without_price_change", return_value=BUY_SUBMIT),
+        ):
+            result = execute_offline_buy_once(
+                page, object(), "token", plan(), limits(), [], authority(),
+                begin_submission=lambda *args: began.append(args) or True,
+                pre_submit_revalidate=lambda _plan: False,
+                record_result=lambda *_: None,
+            )
+        self.assertEqual("BLOCKED", result.status)
+        self.assertEqual("PRE_SUBMIT_REVALIDATION_REJECTED", result.reason_code)
+        self.assertEqual(0, page.button.clicked)
+        self.assertEqual([], began)
+
     def test_existing_same_symbol_buy_blocks_before_reservation(self):
         page = FakePage()
         began = []
@@ -190,6 +212,7 @@ class AutoOrderUiExecutorTests(unittest.TestCase):
         result = execute_offline_buy_once(
             page, object(), "token", plan(), limits(), baseline, authority(),
             begin_submission=lambda *args: began.append(args) or True,
+            pre_submit_revalidate=lambda _plan: True,
             record_result=lambda *_: None,
         )
         self.assertEqual("BLOCKED", result.status)
