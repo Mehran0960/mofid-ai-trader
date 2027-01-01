@@ -15,6 +15,7 @@ const EXPECTED = Object.freeze({
     "Mehran0960/mofid-ai-trader/.github/workflows/mofid-order-ledger-check.yml@refs/heads/main",
     "Mehran0960/mofid-ai-trader/.github/workflows/mofid-automatic-order-runner.yml@refs/heads/main",
     "Mehran0960/mofid-ai-trader/.github/workflows/mofid-one-shot-order.yml@refs/heads/main",
+    "Mehran0960/mofid-ai-trader/.github/workflows/deploy-mofid-order-ledger.yml@refs/heads/main",
   ]),
   eventNames: new Set(["workflow_dispatch", "push", "schedule"]),
 });
