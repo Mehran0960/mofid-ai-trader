@@ -16,6 +16,7 @@ class FakeElement:
         self.css = css
         self.first = self
         self.clicked = 0
+        self.fill_calls = 0
 
     def count(self): return 1
     def is_visible(self): return True
@@ -23,7 +24,9 @@ class FakeElement:
     def inner_text(self, **kwargs): return self.label
     def get_attribute(self, name): return self.css if name == "class" else None
     def input_value(self): return self.value
-    def fill(self, value): self.value = str(value)
+    def fill(self, value):
+        self.fill_calls += 1
+        self.value = str(value)
     def click(self, **kwargs): self.clicked += 1
 
 
@@ -59,9 +62,10 @@ class FakeOnlinePage:
         return FakeElement()
 
 
-def plan(side="BUY"):
+def plan(side="BUY", price_policy=None):
     return SimpleNamespace(
         status="PREPARED_NOT_SUBMITTED", channel="online", side=side,
+        price_policy=price_policy,
         intent_id="intent_00000001", idempotency_key="a" * 64,
         profile_id="gold_rules_01", profile_version=1,
         isin="IRO3AYAR0001", symbol="عیار", price_rial=100000, quantity=2,
@@ -138,6 +142,26 @@ class AutoOrderOnlineExecutorTests(unittest.TestCase):
             )
         self.assertEqual("ACKNOWLEDGED", result.status)
         self.assertEqual(1, page.button.clicked)
+
+
+    def test_broker_prefilled_price_is_not_overwritten_by_online_executor(self):
+        page = FakeOnlinePage()
+        with (
+            patch("mofid.auto_order_online_executor.prepare_ui_order", return_value=SimpleNamespace(submitted=False)) as prepare,
+            patch("mofid.auto_order_online_executor.inspect_visible_order_book", return_value=baseline([new_order()])),
+        ):
+            result = execute_online_order_once(
+                page, plan(price_policy="broker_prefilled"), limits(),
+                baseline(), [], authority(),
+                begin_submission=lambda *_: True,
+                pre_submit_revalidate=lambda _plan: True,
+                record_result=lambda *_: None,
+                sleeper=lambda _seconds: None,
+            )
+        self.assertEqual("ACKNOWLEDGED", result.status)
+        self.assertTrue(prepare.call_args.kwargs["preserve_prefilled_price"])
+        self.assertEqual(0, page.price.fill_calls)
+        self.assertEqual(1, page.quantity.fill_calls)
 
     def test_online_sell_is_supported_and_uses_sell_button(self):
         page = FakeOnlinePage("SELL")
