@@ -56,3 +56,26 @@ The external health URL is `https://mofid-order-ledger.m-hoseyni-6966.workers.de
 5. Run dry-run and reconciliation tests on real broker snapshots, then review and explicitly authorize any live adapter separately.
 
 Until those items are complete, do not interpret a stored intent as an order, trade, execution or fill. No live submission path is available in this release.
+
+
+## Isolated one-shot release (feature branch only)
+
+A feature branch named `feat/scoped-one-shot-order-release` adds separate
+`/v1/one-shot/authorize`, `/v1/one-shot/begin` and
+`/v1/one-shot/result` routes. They persist a single exact request with a
+short expiry, a broker-prefilled price policy, an idempotency key and a
+fingerprint. The begin transition is atomic; result events are append-only.
+An acknowledged/open/partially-filled/unknown one-shot remains blocking until
+a terminal broker status is reconciled.
+
+These routes do not update `system_control`. Both authorization and begin
+explicitly require `live_submission_enabled=0` and
+`global_kill_switch_active=1`; this keeps the automatic profile runner
+disarmed while a separately authorized one-shot may proceed. They are
+restricted by the Worker OIDC identity allowlist to an owner-triggered manual
+workflow reference.
+
+**Not deployed:** these Worker changes exist only on
+`feat/scoped-one-shot-order-release`. No new one-shot workflow or complete
+runner has been released, and no broker order can be created through this
+feature branch yet. Do not treat an `AUTHORIZED` ledger row as a broker order.
