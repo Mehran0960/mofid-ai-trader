@@ -38,9 +38,12 @@ SCHEDULES = {
     # from Dec 29 continuous trading extends to 13:00. Closing auction is
     # a separate phase and is not considered continuous-trading OPEN here.
     "equity": MarketSchedule(time(8, 45), time(9, 0), time(12, 30)),
-    # Gold/silver commodity ETFs, including AYAR: 12:00-18:00 Sat-Wed;
-    # Thursday 12:00-15:00, with the same 11:45-12:00 pre-open.
-    "gold_silver": MarketSchedule(
+    # Gold/silver ETFs, including AYAR: 12:00-18:00 Saturday-Wednesday.
+    # Do not extend this ETF session to Thursday.
+    "gold_silver": MarketSchedule(time(11, 45), time(12, 0), time(18, 0)),
+    # Gold/silver commodity warehouse receipts and related certificates/
+    # derivatives: Thursday 12:00-15:00 is a separate market session.
+    "gold_silver_certificates": MarketSchedule(
         time(11, 45), time(12, 0), time(18, 0),
         SAT_TO_THU, thursday_close=time(15, 0),
     ),
@@ -102,7 +105,13 @@ def classify_instrument(name: str = "", metadata: str = "") -> str:
     if any(token in text for token in ("اختیار", "آپشن", "option")):
         return "option"
     if any(token in text for token in ("future", "آتی")):
+        if any(token in text for token in ("طلا", "سکه", "نقره", "gold", "silver")):
+            return "gold_silver_certificates"
         return "instrument_specific"
+    if "گواهی سپرده" in text and any(
+        token in text for token in ("طلا", "سکه", "نقره", "gold", "silver")
+    ):
+        return "gold_silver_certificates"
     if any(token in text for token in (
         "درآمد ثابت", "اخزا", "اراد", "مرابحه", "اوراق",
     )):
