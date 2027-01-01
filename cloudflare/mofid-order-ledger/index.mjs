@@ -95,10 +95,10 @@ async function getGithubKeys() {
 async function verifyGithubActionsToken(request) {
   const authorization = request.headers.get("authorization") || "";
   const match = /^Bearer ([A-Za-z0-9._~-]+)$/.exec(authorization);
-  if (!match) return false;
+  if (!match) return "MISSING_BEARER_TOKEN";
 
   const parts = match[1].split(".");
-  if (parts.length !== 3) return false;
+  if (parts.length !== 3) return "JWT_SHAPE_INVALID";
 
   let header;
   let claims;
@@ -106,17 +106,17 @@ async function verifyGithubActionsToken(request) {
     header = decodeJsonPart(parts[0]);
     claims = decodeJsonPart(parts[1]);
   } catch {
-    return false;
+    return "JWT_DECODE_FAILED";
   }
-  if (header.alg !== "RS256" || typeof header.kid !== "string") return false;
+  if (header.alg !== "RS256" || typeof header.kid !== "string") return "JWT_HEADER_INVALID";
 
   const now = Math.floor(Date.now() / 1000);
-  if (claims.iss !== EXPECTED.issuer) return false;
+  if (claims.iss !== EXPECTED.issuer) return "ISSUER_MISMATCH";
   const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-  if (!audiences.includes(EXPECTED.audience)) return false;
-  if (!Number.isFinite(claims.exp) || claims.exp <= now) return false;
-  if (Number.isFinite(claims.nbf) && claims.nbf > now + 30) return false;
-  if (Number.isFinite(claims.iat) && claims.iat > now + 60) return false;
+  if (!audiences.includes(EXPECTED.audience)) return "AUDIENCE_MISMATCH";
+  if (!Number.isFinite(claims.exp) || claims.exp <= now) return "TOKEN_EXPIRED_OR_EXP_MISSING";
+  if (Number.isFinite(claims.nbf) && claims.nbf > now + 30) return "TOKEN_NOT_YET_VALID";
+  if (Number.isFinite(claims.iat) && claims.iat > now + 60) return "TOKEN_ISSUED_IN_FUTURE";
 
   if (
     claims.repository !== EXPECTED.repository ||
@@ -126,29 +126,30 @@ async function verifyGithubActionsToken(request) {
     claims.sub !== EXPECTED.subject ||
     claims.workflow_ref !== EXPECTED.workflowRef ||
     !EXPECTED.eventNames.has(claims.event_name)
-  ) return false;
+  ) return "WORKFLOW_IDENTITY_CLAIM_MISMATCH";
 
   let jwk;
   try {
     const keys = await getGithubKeys();
     jwk = keys.find((key) => key.kid === header.kid && key.kty === "RSA" && key.use !== "enc");
   } catch {
-    return false;
+    return "GITHUB_JWKS_UNAVAILABLE";
   }
-  if (!jwk) return false;
+  if (!jwk) return "SIGNING_KEY_NOT_FOUND";
 
   try {
     const publicKey = await crypto.subtle.importKey(
       "jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]
     );
-    return await crypto.subtle.verify(
+    const valid = await crypto.subtle.verify(
       "RSASSA-PKCS1-v1_5",
       publicKey,
       decodeBase64Url(parts[2]),
       new TextEncoder().encode(parts[0] + "." + parts[1])
     );
+    return valid ? true : "JWT_SIGNATURE_INVALID";
   } catch {
-    return false;
+    return "JWT_SIGNATURE_VERIFICATION_FAILED";
   }
 }
 
@@ -618,8 +619,13 @@ export default {
     if (request.method !== "GET" && request.method !== "POST") {
       return json({ ok: false, error: "METHOD_NOT_ALLOWED" }, 405);
     }
-    if (!(await verifyGithubActionsToken(request))) {
-      return json({ ok: false, error: "UNAUTHORIZED_WORKFLOW_IDENTITY" }, 401);
+    const authResult = await verifyGithubActionsToken(request);
+    if (authResult !== true) {
+      return json({
+        ok: false,
+        error: "UNAUTHORIZED_WORKFLOW_IDENTITY",
+        diagnostic: authResult,
+      }, 401);
     }
 
     try {
