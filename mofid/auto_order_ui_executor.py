@@ -119,7 +119,7 @@ def execute_offline_buy_once(
         getattr(plan, "status", None) != "PREPARED_NOT_SUBMITTED"
         or getattr(plan, "channel", None) != "offline"
         or getattr(plan, "side", None) != "BUY"
-        or getattr(plan, "price_policy", None) != "broker_prefilled"
+        or getattr(plan, "price_policy", None) not in {"broker_prefilled", "route_aware"}
         or not intent_id or not idempotency_key
         or not _positive_int(getattr(plan, "price_rial", None))
         or not _positive_int(getattr(plan, "quantity", None))
