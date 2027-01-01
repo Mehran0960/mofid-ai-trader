@@ -11,7 +11,7 @@ class OneShotOrderPolicyTests(unittest.TestCase):
         for channel in ("online", "offline"):
             decision = validate_one_shot_identity(
                 symbol="صنم",
-                isin="IRO3SANAM0001",
+                isin="IRO3SANAM001",
                 side="BUY",
                 channel=channel,
                 quantity=1,
@@ -21,7 +21,7 @@ class OneShotOrderPolicyTests(unittest.TestCase):
 
     def test_rejects_sell_until_sellable_quantity_adapter_is_verified(self):
         decision = validate_one_shot_identity(
-            symbol="صنم", isin="IRO3SANAM0001", side="SELL",
+            symbol="صنم", isin="IRO3SANAM001", side="SELL",
             channel="offline", quantity=1, price_rial=125000,
         )
         self.assertFalse(decision.allowed)
@@ -35,7 +35,7 @@ class OneShotOrderPolicyTests(unittest.TestCase):
             ({"price_rial": 0}, "BROKER_PREFILLED_PRICE_REQUIRED"),
         ]:
             base = dict(
-                symbol="صنم", isin="IRO3SANAM0001", side="BUY",
+                symbol="صنم", isin="IRO3SANAM001", side="BUY",
                 channel="offline", quantity=1, price_rial=125000,
             )
             base.update(kwargs)
