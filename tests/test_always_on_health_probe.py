@@ -4,6 +4,7 @@ from datetime import datetime, timezone, timedelta
 from mofid.always_on_health_probe import (
     HealthProbeError,
     evaluate_health,
+    recovery_required_for_error,
     scheduled_runner_url,
 )
 
@@ -57,6 +58,13 @@ class AlwaysOnHealthProbeTests(unittest.TestCase):
             evaluate_health({**self.ledger, "storage_ready": False}, self.feed, self.runs, now=self.now)
         with self.assertRaisesRegex(HealthProbeError, "PUBLIC_MARKET_FEED_HEALTH_INVALID"):
             evaluate_health(self.ledger, {**self.feed, "live_orders_enabled": True}, self.runs, now=self.now)
+
+    def test_recovery_is_requested_only_for_stale_or_failed_runner_schedules(self):
+        self.assertTrue(recovery_required_for_error("SCHEDULED_ORDER_RUN_STALE"))
+        self.assertTrue(recovery_required_for_error("LATEST_SCHEDULED_ORDER_RUN_FAILED"))
+        self.assertTrue(recovery_required_for_error("NO_SCHEDULED_ORDER_RUN_FOUND"))
+        self.assertFalse(recovery_required_for_error("ORDER_LEDGER_HEALTH_INVALID"))
+        self.assertFalse(recovery_required_for_error("PUBLIC_MARKET_FEED_HEALTH_INVALID"))
 
     def test_runner_url_is_repository_scoped_and_schedule_only(self):
         url = scheduled_runner_url("https://api.github.com/", "Mehran0960/mofid-ai-trader")
