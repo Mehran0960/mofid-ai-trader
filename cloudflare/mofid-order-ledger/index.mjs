@@ -121,15 +121,17 @@ async function verifyGithubActionsToken(request) {
   if (Number.isFinite(claims.nbf) && claims.nbf > now + 30) return "TOKEN_NOT_YET_VALID";
   if (Number.isFinite(claims.iat) && claims.iat > now + 60) return "TOKEN_ISSUED_IN_FUTURE";
 
-  if (
-    claims.repository !== EXPECTED.repository ||
-    String(claims.repository_id) !== EXPECTED.repositoryId ||
-    String(claims.repository_owner_id) !== EXPECTED.ownerId ||
-    claims.ref !== EXPECTED.ref ||
-    claims.sub !== EXPECTED.subject ||
-    !EXPECTED.workflowRefs.has(claims.workflow_ref) ||
-    !EXPECTED.eventNames.has(claims.event_name)
-  ) return "WORKFLOW_IDENTITY_CLAIM_MISMATCH";
+  const identityMismatches = [];
+  if (claims.repository !== EXPECTED.repository) identityMismatches.push("REPOSITORY");
+  if (String(claims.repository_id) !== EXPECTED.repositoryId) identityMismatches.push("REPOSITORY_ID");
+  if (String(claims.repository_owner_id) !== EXPECTED.ownerId) identityMismatches.push("OWNER_ID");
+  if (claims.ref !== EXPECTED.ref) identityMismatches.push("REF");
+  if (claims.sub !== EXPECTED.subject) identityMismatches.push("SUBJECT");
+  if (!EXPECTED.workflowRefs.has(claims.workflow_ref)) identityMismatches.push("WORKFLOW_REF");
+  if (!EXPECTED.eventNames.has(claims.event_name)) identityMismatches.push("EVENT_NAME");
+  if (identityMismatches.length) {
+    return "WORKFLOW_IDENTITY_CLAIM_MISMATCH:" + identityMismatches.join("_");
+  }
 
   let jwk;
   try {
