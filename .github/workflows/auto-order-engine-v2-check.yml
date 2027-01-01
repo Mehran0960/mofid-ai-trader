@@ -12,6 +12,9 @@ on:
       - "mofid/order_ledger_callbacks.py"
       - "mofid/auto_order_supervisor.py"
       - "mofid/opportunity_scan.py"
+      - "mofid/always_on_health_probe.py"
+      - "tests/test_always_on_health_probe.py"
+      - ".github/workflows/mofid-24x7-health-watchdog.yml"
       - "tests/test_order_ledger_callbacks.py"
       - "tests/test_auto_order_supervisor.py"
       - "tests/test_opportunity_scan.py"
@@ -20,6 +23,9 @@ on:
       - "tests/test_auto_order_planner.py"
       - "tests/test_auto_order_ui_executor.py"
       - "tests/test_auto_order_online_executor.py"
+      - "mofid/always_on_health_probe.py"
+      - "tests/test_always_on_health_probe.py"
+      - ".github/workflows/mofid-24x7-health-watchdog.yml"
       - ".github/workflows/auto-order-engine-v2-check.yml"
   pull_request:
     branches: [main]
@@ -71,7 +77,8 @@ jobs:
             mofid/auto_order_online_executor.py \
             mofid/auto_order_supervisor.py \
             mofid/opportunity_scan.py \
-            mofid/order_ledger_callbacks.py
+            mofid/order_ledger_callbacks.py \
+            mofid/always_on_health_probe.py
       - name: Test read-only broker snapshot parsers
         run: python -m unittest discover -s tests -p "test_auto_order_broker_snapshot.py" -v
       - name: Test declarative filter profiles
@@ -88,3 +95,5 @@ jobs:
         run: python -m unittest discover -s tests -p "test_auto_order_ui_executor.py" -v
       - name: Test one-click online UI execution and reconciliation
         run: python -m unittest discover -s tests -p "test_auto_order_online_executor.py" -v
+      - name: Test 24/7 control-plane health watchdog and recovery
+        run: python -m unittest discover -s tests -p "test_always_on_health_probe.py" -v
