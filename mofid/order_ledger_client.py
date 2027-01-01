@@ -139,6 +139,52 @@ class MofidOrderLedgerClient:
     def get_intent(self, intent_id: str) -> dict[str, Any]:
         return self._request("GET", "/v1/intents/" + intent_id)
 
+    def arm_execution(
+        self, profile_id: str, version: int, *, reason: str, confirm: bool
+    ) -> dict[str, Any]:
+        if not confirm:
+            raise OrderLedgerError("Explicit confirmation is required to arm live execution")
+        return self._request(
+            "POST",
+            "/v1/execution/arm",
+            {
+                "profile_id": profile_id,
+                "profile_version": version,
+                "reason": reason,
+                "confirmation": "ARM_LIVE_MOFID_ORDERS_FOR_10_MINUTES",
+            },
+        )
+
+    def disarm_execution(self, reason_code: str = "OPERATOR_KILL_SWITCH") -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/v1/execution/disarm",
+            {"reason_code": reason_code},
+        )
+
+    def begin_submission(self, intent_id: str, idempotency_key: str) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/v1/intents/begin-submission",
+            {"intent_id": intent_id, "idempotency_key": idempotency_key},
+        )
+
+    def record_broker_result(
+        self,
+        intent_id: str,
+        to_status: str,
+        reason_code: str,
+        broker_order_id: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "intent_id": intent_id,
+            "to_status": to_status,
+            "reason_code": reason_code,
+        }
+        if broker_order_id is not None:
+            body["broker_order_id"] = broker_order_id
+        return self._request("POST", "/v1/intents/broker-result", body)
+
     def transition_intent(self, intent_id: str, to_status: str, reason_code: str) -> dict[str, Any]:
         return self._request(
             "POST",

@@ -8,7 +8,10 @@ const EXPECTED = Object.freeze({
   ownerId: "208072431",
   ref: "refs/heads/main",
   subject: "repo:Mehran0960@208072431/mofid-ai-trader@1485086477:ref:refs/heads/main",
-  workflowRef: "Mehran0960/mofid-ai-trader/.github/workflows/mofid-order-ledger-check.yml@refs/heads/main",
+  workflowRefs: new Set([
+    "Mehran0960/mofid-ai-trader/.github/workflows/mofid-order-ledger-check.yml@refs/heads/main",
+    "Mehran0960/mofid-ai-trader/.github/workflows/mofid-automatic-order-runner.yml@refs/heads/main",
+  ]),
   eventNames: new Set(["workflow_dispatch", "push"]),
 });
 
@@ -124,7 +127,7 @@ async function verifyGithubActionsToken(request) {
     String(claims.repository_owner_id) !== EXPECTED.ownerId ||
     claims.ref !== EXPECTED.ref ||
     claims.sub !== EXPECTED.subject ||
-    claims.workflow_ref !== EXPECTED.workflowRef ||
+    !EXPECTED.workflowRefs.has(claims.workflow_ref) ||
     !EXPECTED.eventNames.has(claims.event_name)
   ) return "WORKFLOW_IDENTITY_CLAIM_MISMATCH";
 
@@ -261,7 +264,8 @@ export class MofidOrderLedger extends DurableObject {
           active_profile_id TEXT,
           active_profile_version INTEGER,
           created_at TEXT NOT NULL,
-          updated_at TEXT NOT NULL
+          updated_at TEXT NOT NULL,
+          live_until TEXT
         );
         INSERT OR IGNORE INTO system_control
           (singleton, live_submission_enabled, global_kill_switch_active, created_at, updated_at)
@@ -298,7 +302,8 @@ export class MofidOrderLedger extends DurableObject {
           status TEXT NOT NULL,
           created_at TEXT NOT NULL,
           expires_at TEXT NOT NULL,
-          updated_at TEXT NOT NULL
+          updated_at TEXT NOT NULL,
+          broker_order_id TEXT
         );
         CREATE INDEX IF NOT EXISTS order_intents_created_at
           ON order_intents(created_at DESC);
@@ -344,6 +349,14 @@ export class MofidOrderLedger extends DurableObject {
           BEFORE DELETE ON system_events
           BEGIN SELECT RAISE(ABORT, 'SYSTEM_EVENT_LOG_IS_APPEND_ONLY'); END;
       `);
+      const controlColumns = this.ctx.storage.sql.exec("PRAGMA table_info(system_control)").toArray();
+      if (!controlColumns.some((column) => column.name === "live_until")) {
+        this.ctx.storage.sql.exec("ALTER TABLE system_control ADD COLUMN live_until TEXT");
+      }
+      const intentColumns = this.ctx.storage.sql.exec("PRAGMA table_info(order_intents)").toArray();
+      if (!intentColumns.some((column) => column.name === "broker_order_id")) {
+        this.ctx.storage.sql.exec("ALTER TABLE order_intents ADD COLUMN broker_order_id TEXT");
+      }
     });
   }
 
@@ -354,6 +367,7 @@ export class MofidOrderLedger extends DurableObject {
   async expireStalePreparedIntents() {
     const now = new Date().toISOString();
     const detailsHash = await sha256({ reason_code: "INTENT_EXPIRY_REACHED", broker_operation: "none" });
+    const armExpiryHash = await sha256({ event_type: "EXECUTION_ARM_EXPIRED", broker_operation: "none" });
     return this.ctx.storage.transactionSync(() => {
       const stale = this.sql().exec(
         "SELECT intent_id, status FROM order_intents WHERE status = 'PREPARED_NOT_SUBMITTED' AND expires_at <= ?",
@@ -369,6 +383,23 @@ export class MofidOrderLedger extends DurableObject {
           crypto.randomUUID(), row.intent_id, now, detailsHash
         );
       }
+      const control = this.sql().exec(
+        "SELECT live_submission_enabled, global_kill_switch_active, active_profile_id, active_profile_version, live_until FROM system_control WHERE singleton = 1"
+      ).one();
+      if (
+        control.live_submission_enabled === 1 &&
+        control.live_until &&
+        Date.parse(control.live_until) <= Date.parse(now)
+      ) {
+        this.sql().exec(
+          "UPDATE system_control SET live_submission_enabled = 0, global_kill_switch_active = 1, live_until = NULL, updated_at = ? WHERE singleton = 1",
+          now
+        );
+        this.sql().exec(
+          "INSERT INTO system_events (event_id, event_type, profile_id, profile_version, occurred_at, details_sha256) VALUES (?, 'EXECUTION_ARM_EXPIRED', ?, ?, ?, ?)",
+          crypto.randomUUID(), control.active_profile_id, control.active_profile_version, now, armExpiryHash
+        );
+      }
       return stale.length;
     });
   }
@@ -377,12 +408,18 @@ export class MofidOrderLedger extends DurableObject {
     const row = this.sql().exec(
       "SELECT MIN(expires_at) AS next_expiry FROM order_intents WHERE status = 'PREPARED_NOT_SUBMITTED'"
     ).toArray()[0];
-    if (!row?.next_expiry) {
+    const control = this.sql().exec(
+      "SELECT live_until FROM system_control WHERE singleton = 1"
+    ).one();
+    const candidates = [row?.next_expiry, control?.live_until]
+      .filter((value) => typeof value === "string")
+      .map((value) => Date.parse(value))
+      .filter((value) => Number.isFinite(value));
+    if (!candidates.length) {
       await this.ctx.storage.deleteAlarm();
       return;
     }
-    const timestamp = Date.parse(row.next_expiry);
-    if (Number.isFinite(timestamp)) await this.ctx.storage.setAlarm(timestamp);
+    await this.ctx.storage.setAlarm(Math.min(...candidates));
   }
 
   async alarm() {
@@ -394,7 +431,7 @@ export class MofidOrderLedger extends DurableObject {
     await this.expireStalePreparedIntents();
     await this.scheduleNextExpiry();
     const control = this.sql().exec(
-      "SELECT live_submission_enabled, global_kill_switch_active, active_profile_id, active_profile_version FROM system_control WHERE singleton = 1"
+      "SELECT live_submission_enabled, global_kill_switch_active, active_profile_id, active_profile_version, live_until FROM system_control WHERE singleton = 1"
     ).one();
     const counts = this.sql().exec(
       "SELECT status, COUNT(*) AS count FROM order_intents GROUP BY status ORDER BY status"
@@ -405,6 +442,7 @@ export class MofidOrderLedger extends DurableObject {
     return {
       live_submission_enabled: control.live_submission_enabled === 1,
       global_kill_switch_active: control.global_kill_switch_active === 1,
+      live_until: control.live_until,
       active_filter_profile: control.active_profile_id ? {
         profile_id: control.active_profile_id,
         version: control.active_profile_version,
@@ -518,9 +556,6 @@ export class MofidOrderLedger extends DurableObject {
       ).toArray()[0];
       if (sameSymbol) return { ok: false, error: "ACTIVE_ORDER_FOR_ISIN_EXISTS", existing_intent_id: sameSymbol.intent_id };
 
-      if (control.live_submission_enabled !== 0) {
-        return { ok: false, error: "LIVE_SUBMISSION_STATE_UNEXPECTED_FAIL_CLOSED" };
-      }
 
       this.sql().exec(
         "INSERT INTO order_intents (intent_id, idempotency_key, profile_id, profile_version, symbol, isin, side, channel, limit_price, quantity, strategy, evidence_sha256, intent_fingerprint, status, created_at, expires_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PREPARED_NOT_SUBMITTED', ?, ?, ?)",
@@ -537,7 +572,7 @@ export class MofidOrderLedger extends DurableObject {
         duplicate: false,
         intent_id: intent.intent_id,
         status: "PREPARED_NOT_SUBMITTED",
-        live_submission_enabled: false,
+        live_submission_enabled: control.live_submission_enabled === 1,
       };
     });
     if (result.ok && !result.duplicate) await this.scheduleNextExpiry();
@@ -549,7 +584,7 @@ export class MofidOrderLedger extends DurableObject {
       return { ok: false, error: "INTENT_ID_INVALID" };
     }
     const row = this.sql().exec(
-      "SELECT intent_id, idempotency_key, profile_id, profile_version, symbol, isin, side, channel, limit_price, quantity, strategy, evidence_sha256, status, created_at, expires_at, updated_at FROM order_intents WHERE intent_id = ?",
+      "SELECT intent_id, idempotency_key, profile_id, profile_version, symbol, isin, side, channel, limit_price, quantity, strategy, evidence_sha256, status, created_at, expires_at, updated_at, broker_order_id FROM order_intents WHERE intent_id = ?",
       intentId
     ).toArray()[0];
     if (!row) return { ok: false, error: "INTENT_NOT_FOUND" };
@@ -558,6 +593,227 @@ export class MofidOrderLedger extends DurableObject {
       intentId
     ).toArray();
     return { ok: true, intent: row, events };
+  }
+
+
+  async armExecution(input) {
+    if (
+      !isRecord(input) ||
+      input.confirmation !== "ARM_LIVE_MOFID_ORDERS_FOR_10_MINUTES" ||
+      typeof input.profile_id !== "string" ||
+      !Number.isSafeInteger(input.profile_version) ||
+      typeof input.reason !== "string" ||
+      input.reason.trim().length < 8 ||
+      input.reason.length > 200
+    ) return { ok: false, error: "EXPLICIT_TIME_LIMITED_ARM_CONFIRMATION_REQUIRED" };
+
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const liveUntil = new Date(nowMs + 10 * 60 * 1000).toISOString();
+    const auditHash = await sha256({
+      event_type: "EXECUTION_ARMED",
+      profile_id: input.profile_id,
+      profile_version: input.profile_version,
+      live_until: liveUntil,
+      reason: input.reason.trim(),
+    });
+    const result = this.ctx.storage.transactionSync(() => {
+      const control = this.sql().exec(
+        "SELECT active_profile_id, active_profile_version, live_submission_enabled, global_kill_switch_active FROM system_control WHERE singleton = 1"
+      ).one();
+      if (
+        control.active_profile_id !== input.profile_id ||
+        control.active_profile_version !== input.profile_version
+      ) return { ok: false, error: "ACTIVE_FILTER_PROFILE_MISMATCH" };
+      if (control.live_submission_enabled === 1 || control.global_kill_switch_active === 0) {
+        return { ok: false, error: "EXECUTION_ALREADY_ARMED_DISARM_FIRST" };
+      }
+
+      const activeProfile = this.sql().exec(
+        "SELECT config_json FROM filter_profiles WHERE profile_id = ? AND version = ? AND status = 'ACTIVE'",
+        input.profile_id, input.profile_version
+      ).toArray()[0];
+      if (!activeProfile) return { ok: false, error: "ACTIVE_FILTER_PROFILE_NOT_FOUND" };
+      let config;
+      try { config = JSON.parse(activeProfile.config_json); } catch { config = null; }
+      if (
+        !config ||
+        config.enabled !== true ||
+        config.schema_version !== 1 ||
+        !Array.isArray(config.filters) ||
+        config.filters.length < 1 ||
+        !isRecord(config.sizing) ||
+        !isRecord(config.risk)
+      ) {
+        return { ok: false, error: "ACTIVE_FILTER_PROFILE_DISABLED_OR_INVALID" };
+      }
+
+      const ambiguous = this.sql().exec(
+        "SELECT intent_id FROM order_intents WHERE status IN ('SUBMITTING','UNKNOWN') LIMIT 1"
+      ).toArray()[0];
+      if (ambiguous) return { ok: false, error: "AMBIGUOUS_ORDER_STATE_BLOCKS_ARM" };
+
+      this.sql().exec(
+        "UPDATE system_control SET live_submission_enabled = 1, global_kill_switch_active = 0, live_until = ?, updated_at = ? WHERE singleton = 1",
+        liveUntil, now
+      );
+      this.sql().exec(
+        "INSERT INTO system_events (event_id, event_type, profile_id, profile_version, occurred_at, details_sha256) VALUES (?, 'EXECUTION_ARMED', ?, ?, ?, ?)",
+        crypto.randomUUID(), input.profile_id, input.profile_version, now, auditHash
+      );
+      return {
+        ok: true,
+        live_submission_enabled: true,
+        global_kill_switch_active: false,
+        live_until: liveUntil,
+        profile_id: input.profile_id,
+        profile_version: input.profile_version,
+      };
+    });
+    if (result.ok) await this.scheduleNextExpiry();
+    return result;
+  }
+
+  async disarmExecution(input) {
+    const reason = isRecord(input) && typeof input.reason_code === "string" &&
+      /^[A-Z0-9_]{3,80}$/.test(input.reason_code)
+      ? input.reason_code : "OPERATOR_KILL_SWITCH";
+    const now = new Date().toISOString();
+    const auditHash = await sha256({ event_type: "EXECUTION_DISARMED", reason_code: reason });
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        "UPDATE system_control SET live_submission_enabled = 0, global_kill_switch_active = 1, live_until = NULL, updated_at = ? WHERE singleton = 1",
+        now
+      );
+      this.ctx.storage.sql.exec(
+        "INSERT INTO system_events (event_id, event_type, occurred_at, details_sha256) VALUES (?, 'EXECUTION_DISARMED', ?, ?)",
+        crypto.randomUUID(), now, auditHash
+      );
+    });
+    await this.scheduleNextExpiry();
+    return { ok: true, live_submission_enabled: false, global_kill_switch_active: true };
+  }
+
+  async beginSubmission(input) {
+    if (
+      !isRecord(input) ||
+      typeof input.intent_id !== "string" ||
+      !/^[A-Za-z0-9_-]{8,64}$/.test(input.intent_id) ||
+      typeof input.idempotency_key !== "string" ||
+      !/^[A-Za-z0-9:_-]{16,128}$/.test(input.idempotency_key)
+    ) return { ok: false, error: "BEGIN_SUBMISSION_BODY_INVALID" };
+
+    await this.expireStalePreparedIntents();
+    const now = new Date().toISOString();
+    const eventHash = await sha256({
+      event_type: "BROKER_UI_SUBMISSION_STARTED",
+      intent_id: input.intent_id,
+    });
+    return this.ctx.storage.transactionSync(() => {
+      const control = this.sql().exec(
+        "SELECT live_submission_enabled, global_kill_switch_active, active_profile_id, active_profile_version, live_until FROM system_control WHERE singleton = 1"
+      ).one();
+      if (
+        control.live_submission_enabled !== 1 ||
+        control.global_kill_switch_active !== 0 ||
+        !control.live_until ||
+        Date.parse(control.live_until) <= Date.parse(now)
+      ) return { ok: false, error: "LIVE_EXECUTION_NOT_ARMED" };
+
+      const row = this.sql().exec(
+        "SELECT intent_id, idempotency_key, profile_id, profile_version, status, expires_at FROM order_intents WHERE intent_id = ?",
+        input.intent_id
+      ).toArray()[0];
+      if (!row) return { ok: false, error: "INTENT_NOT_FOUND" };
+      if (row.idempotency_key !== input.idempotency_key) {
+        return { ok: false, error: "IDEMPOTENCY_KEY_MISMATCH" };
+      }
+      if (
+        !["online", "offline"].includes(row.channel) ||
+        (row.channel === "offline" && row.side !== "BUY")
+      ) {
+        return { ok: false, error: "BROKER_ADAPTER_NOT_ENABLED_FOR_INTENT" };
+      }
+      if (row.status !== "PREPARED_NOT_SUBMITTED") {
+        return { ok: false, error: "INTENT_NOT_PREPARED", current_status: row.status };
+      }
+      if (Date.parse(row.expires_at) <= Date.parse(now)) {
+        return { ok: false, error: "INTENT_EXPIRED" };
+      }
+      if (
+        control.active_profile_id !== row.profile_id ||
+        control.active_profile_version !== row.profile_version
+      ) return { ok: false, error: "INTENT_PROFILE_NO_LONGER_ACTIVE" };
+
+      this.sql().exec(
+        "UPDATE order_intents SET status = 'SUBMITTING', updated_at = ? WHERE intent_id = ? AND status = 'PREPARED_NOT_SUBMITTED'",
+        now, input.intent_id
+      );
+      this.sql().exec(
+        "INSERT INTO order_events (event_id, intent_id, from_status, to_status, reason_code, occurred_at, details_sha256) VALUES (?, ?, 'PREPARED_NOT_SUBMITTED', 'SUBMITTING', 'BROKER_UI_SUBMISSION_STARTED', ?, ?)",
+        crypto.randomUUID(), input.intent_id, now, eventHash
+      );
+      return { ok: true, duplicate: false, intent_id: input.intent_id, status: "SUBMITTING" };
+    });
+  }
+
+  async recordBrokerResult(input) {
+    if (
+      !isRecord(input) ||
+      typeof input.intent_id !== "string" ||
+      !/^[A-Za-z0-9_-]{8,64}$/.test(input.intent_id) ||
+      typeof input.to_status !== "string" ||
+      typeof input.reason_code !== "string" ||
+      !/^[A-Z0-9_]{3,80}$/.test(input.reason_code)
+    ) return { ok: false, error: "BROKER_RESULT_BODY_INVALID" };
+
+    const to = input.to_status;
+    const allowed = new Set([
+      "ACKNOWLEDGED", "UNKNOWN", "OPEN", "PARTIALLY_FILLED",
+      "FILLED", "REJECTED", "CANCELLED", "EXPIRED", "FAILED_SAFE",
+    ]);
+    if (!allowed.has(to)) return { ok: false, error: "BROKER_RESULT_STATUS_INVALID" };
+    const brokerOrderId = input.broker_order_id == null ? null : String(input.broker_order_id).trim();
+    if (brokerOrderId != null && !/^[A-Za-z0-9_-]{1,120}$/.test(brokerOrderId)) {
+      return { ok: false, error: "BROKER_ORDER_ID_INVALID" };
+    }
+
+    const now = new Date().toISOString();
+    const detailsHash = await sha256({
+      intent_id: input.intent_id,
+      to_status: to,
+      reason_code: input.reason_code,
+      broker_order_id: brokerOrderId,
+    });
+    const result = this.ctx.storage.transactionSync(() => {
+      const row = this.sql().exec(
+        "SELECT status, broker_order_id FROM order_intents WHERE intent_id = ?",
+        input.intent_id
+      ).toArray()[0];
+      if (!row) return { ok: false, error: "INTENT_NOT_FOUND" };
+      if (row.broker_order_id && brokerOrderId && row.broker_order_id !== brokerOrderId) {
+        return { ok: false, error: "BROKER_ORDER_ID_CONFLICT" };
+      }
+      if (row.status === to) return { ok: true, duplicate: true, status: to, broker_order_id: row.broker_order_id };
+      if (!TRANSITIONS[row.status]?.has(to)) {
+        return { ok: false, error: "INVALID_BROKER_STATUS_TRANSITION", current_status: row.status };
+      }
+      const finalBrokerId = brokerOrderId || row.broker_order_id || null;
+      if (["ACKNOWLEDGED", "OPEN", "PARTIALLY_FILLED", "FILLED", "CANCELLED"].includes(to) && !finalBrokerId) {
+        return { ok: false, error: "BROKER_ORDER_ID_REQUIRED_FOR_CONFIRMED_STATE" };
+      }
+      this.sql().exec(
+        "UPDATE order_intents SET status = ?, broker_order_id = ?, updated_at = ? WHERE intent_id = ?",
+        to, finalBrokerId, now, input.intent_id
+      );
+      this.sql().exec(
+        "INSERT INTO order_events (event_id, intent_id, from_status, to_status, reason_code, occurred_at, details_sha256) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        crypto.randomUUID(), input.intent_id, row.status, to, input.reason_code, now, detailsHash
+      );
+      return { ok: true, status: to, broker_order_id: finalBrokerId };
+    });
+    if (result.ok && !result.duplicate) await this.scheduleNextExpiry();
+    return result;
   }
 
   async transitionIntent(input) {
@@ -650,7 +906,11 @@ export default {
         let result;
         if (url.pathname === "/v1/profiles/draft") result = await ledger.saveProfileDraft(body.value);
         else if (url.pathname === "/v1/profiles/activate") result = await ledger.activateProfile(body.value);
+        else if (url.pathname === "/v1/execution/arm") result = await ledger.armExecution(body.value);
+        else if (url.pathname === "/v1/execution/disarm") result = await ledger.disarmExecution(body.value);
         else if (url.pathname === "/v1/intents/reserve") result = await ledger.reserveIntent(body.value);
+        else if (url.pathname === "/v1/intents/begin-submission") result = await ledger.beginSubmission(body.value);
+        else if (url.pathname === "/v1/intents/broker-result") result = await ledger.recordBrokerResult(body.value);
         else if (url.pathname === "/v1/intents/transition") result = await ledger.transitionIntent(body.value);
         else return json({ ok: false, error: "NOT_FOUND" }, 404);
 
