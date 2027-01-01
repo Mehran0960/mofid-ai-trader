@@ -24,7 +24,7 @@ ROUND_TRIP_FEES_PCT = {
     # Current published round-trip fee schedules; equity is the conservative
     # ordinary-share rate. Equity ETFs can pass an explicit lower override.
     "equity": 1.2512,
-    "equity_fund": 0.4545,
+    "equity_fund": 0.4695,
     "gold_silver": 0.24,
 }
 
