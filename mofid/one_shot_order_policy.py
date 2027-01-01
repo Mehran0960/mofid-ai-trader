@@ -55,6 +55,8 @@ def evaluate_smart_order_eligibility(
     market_class: str,
     ipo_age_days: int | None,
     queue_state: str | None,
+    agreement_confirmed: bool = False,
+    same_side_order_exists: bool = False,
 ) -> OneShotDecision:
     """Apply published Mofid native Smart Order exclusions and value bounds.
 
@@ -64,6 +66,14 @@ def evaluate_smart_order_eligibility(
     """
     if str(side or "").strip().upper() not in {"BUY", "SELL"}:
         return OneShotDecision(False, "SMART_SIDE_INVALID")
+    if agreement_confirmed is not True:
+        return OneShotDecision(False, "SMART_ORDER_AGREEMENT_NOT_CONFIRMED")
+    if same_side_order_exists is not False:
+        return OneShotDecision(False, "SMART_ORDER_ALREADY_EXISTS_FOR_SYMBOL_AND_SIDE")
+    if str(market_class or "").strip().lower() not in {
+        "equity", "gold_silver", "fixed_income", "extended_fund"
+    }:
+        return OneShotDecision(False, "SMART_ORDER_ASSET_CLASS_NOT_VERIFIED")
     if not isinstance(order_value_rial, int) or isinstance(order_value_rial, bool):
         return OneShotDecision(False, "SMART_ORDER_VALUE_UNVERIFIED")
     if not SMART_MIN_NOTIONAL_RIAL <= order_value_rial <= SMART_MAX_NOTIONAL_RIAL:
