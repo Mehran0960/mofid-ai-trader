@@ -80,3 +80,5 @@ jobs:
           PY
       - name: Verify the deployed ledger with a short-lived GitHub OIDC identity (read-only status)
         run: python -m mofid.order_ledger_client status
+      - name: Report sanitized live execution flags and active profile
+        run: python -m mofid.order_ledger_client diagnostic

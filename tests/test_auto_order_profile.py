@@ -94,17 +94,18 @@ class AutoOrderProfileTests(unittest.TestCase):
         result = evaluate_candidate(self.profile, candidate, now=self.now)
         self.assertIn("OFFLINE_REFERENCE_TRADE_DATE_MISMATCH", result.reason_codes)
 
-    def test_offline_reference_over_72_hours_is_rejected(self):
+    def test_offline_reference_does_not_expire_by_wall_clock(self):
         candidate = dict(self.candidate)
+        old_observation = datetime(2026,12,20,14,0,tzinfo=timezone.utc)
         candidate.update({
-            "observed_at": (self.now - timedelta(hours=73)).isoformat(),
+            "observed_at": old_observation.isoformat(),
             "candidate_market_state": "CLOSED",
             "candidate_channel_hint": "offline",
             "offline_reference_eligible": True,
-            "market_trade_date": 20270101,
+            "market_trade_date": 20261220,
         })
         result = evaluate_candidate(self.profile, candidate, now=self.now)
-        self.assertIn("OFFLINE_REFERENCE_DATA_TOO_OLD", result.reason_codes)
+        self.assertTrue(result.eligible, result.reason_codes)
 
     def test_blocklisted_isin_fails(self):
         cfg = profile_config(exclude_isins=["IRO3AYAR0001"])

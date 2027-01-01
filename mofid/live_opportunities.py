@@ -139,7 +139,6 @@ class LiveOpportunityEngine:
         now: float | None = None,
         limit: int = 10,
         allow_closed_market_reference: bool = False,
-        max_offline_reference_age_seconds: int = 72 * 60 * 60,
     ) -> list[dict]:
         current = time.time() if now is None else float(now)
         current_tehran = datetime.fromtimestamp(current, TEHRAN)
@@ -153,12 +152,15 @@ class LiveOpportunityEngine:
             if quote_age < 0:
                 continue
             current_state = market_state(market_class, current_tehran)
+            observed_trade_date = int(
+                datetime.fromtimestamp(latest.timestamp, TEHRAN).strftime("%Y%m%d")
+            )
             offline_reference_eligible = (
                 allow_closed_market_reference
                 and current_state == "CLOSED"
                 and latest.trade_date is not None
+                and latest.trade_date == observed_trade_date
                 and latest.trade_date <= current_trade_date
-                and quote_age <= max_offline_reference_age_seconds
             )
             if not offline_reference_eligible and quote_age > self.max_quote_age_seconds:
                 continue

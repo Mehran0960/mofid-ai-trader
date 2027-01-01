@@ -387,8 +387,12 @@ async function ingest(request, env) {
 
   // Opportunistic retention cleanup, no additional scheduled trigger required.
   if (new Date(now).getUTCMinutes() === 0) {
-    await env.DB.prepare("DELETE FROM broker_market_snapshots WHERE captured_at_ms < ?")
-      .bind(now-RETENTION_DAYS*86400000).run();
+    // Retain every sample from the latest actual trade session indefinitely.
+    // Older sessions remain bounded by RETENTION_DAYS; this preserves an
+    // after-hours reference across weekends and extended market holidays.
+    await env.DB.prepare(
+      "DELETE FROM broker_market_snapshots WHERE captured_at_ms < ? AND trade_date < (SELECT COALESCE(MAX(trade_date),0) FROM broker_market_snapshots)"
+    ).bind(now-RETENTION_DAYS*86400000).run();
     await env.DB.prepare("DELETE FROM broker_ingest_jti WHERE expires_at_ms < ?")
       .bind(now).run();
   }
@@ -565,17 +569,30 @@ export default {
       });
     }
     if (url.pathname === "/opportunity-history") {
-      const hours=Math.max(1,Math.min(72,Number(url.searchParams.get("hours"))||72));
-      const symbolLimit=Math.max(20,Math.min(300,Number(url.searchParams.get("symbols"))||300));
-      const samples=Math.max(6,Math.min(40,Number(url.searchParams.get("samples"))||40));
-      const cutoff=Date.now()-hours*60*60*1000;
-      const rotationSlot=Math.floor(Date.now()/180_000);
-      const result=await env.DB.prepare(`
+      const symbolLimit = Math.max(20, Math.min(300, Number(url.searchParams.get("symbols")) || 300));
+      const samples = Math.max(6, Math.min(40, Number(url.searchParams.get("samples")) || 40));
+      // Select the latest real trade_date, not a rolling wall-clock window.
+      // During a closed market this remains the most recent session no matter
+      // how long the exchange holiday/weekend lasts.
+      const latest = await env.DB.prepare(
+        "SELECT MAX(trade_date) AS trade_date FROM broker_market_snapshots"
+      ).first();
+      const tradeDate = Number(latest?.trade_date || 0);
+      if (!Number.isInteger(tradeDate) || tradeDate < 20100101 || tradeDate > 29991231) {
+        return json({
+          rows: [], trade_date: null, symbol_limit: symbolLimit,
+          samples_per_symbol: samples, row_count: 0, symbol_count: 0,
+          purpose: "PUBLIC_PRICE_HISTORY_FOR_OPPORTUNITY_WATCH_ONLY",
+          execution_authorized: false, live_orders_enabled: false
+        });
+      }
+      const rotationSlot = Math.floor(Date.now() / 180_000);
+      const result = await env.DB.prepare(`
         WITH latest_ranked AS (
           SELECT isin,COALESCE(NULLIF(market_class,''),'instrument_specific') AS market_class,
             traded_value_rial,captured_at_ms,
             ROW_NUMBER() OVER (PARTITION BY isin ORDER BY captured_at_ms DESC,snapshot_slot_ms DESC) AS latest_rank
-          FROM broker_market_snapshots WHERE captured_at_ms>=?
+          FROM broker_market_snapshots WHERE trade_date=?
         ),
         class_ranked AS (
           SELECT isin,market_class,traded_value_rial,captured_at_ms,
@@ -618,28 +635,34 @@ export default {
             b.tsetmc_event_date,b.tsetmc_event_time,b.market_watch_age_seconds,
             ROW_NUMBER() OVER (PARTITION BY b.isin ORDER BY b.captured_at_ms DESC,b.snapshot_slot_ms DESC) AS sample_rank
           FROM broker_market_snapshots b INNER JOIN top_symbols t ON t.isin=b.isin
-          WHERE b.captured_at_ms>=?
+          WHERE b.trade_date=?
         )
         SELECT * FROM history_ranked WHERE sample_rank<=? ORDER BY captured_at_ms ASC,isin ASC
-      `).bind(cutoff,rotationSlot,symbolLimit,cutoff,samples).all();
-      const rows=result.results||[];
-      const classSymbols={};
-      const symbolsByClass=new Map();
-      for(const row of rows){
-        const marketClass=String(row.market_class||"instrument_specific");
-        if(!symbolsByClass.has(marketClass))symbolsByClass.set(marketClass,new Set());
+      `).bind(tradeDate,rotationSlot,symbolLimit,tradeDate,samples).all();
+      const rows = result.results || [];
+      const classSymbols = {};
+      const symbolsByClass = new Map();
+      for (const row of rows) {
+        const marketClass = String(row.market_class || "instrument_specific");
+        if (!symbolsByClass.has(marketClass)) symbolsByClass.set(marketClass, new Set());
         symbolsByClass.get(marketClass).add(row.isin);
       }
-      for(const [marketClass,isins] of symbolsByClass)classSymbols[marketClass]=isins.size;
+      for (const [marketClass, isins] of symbolsByClass) classSymbols[marketClass] = isins.size;
       return json({
-        rows,hours,symbol_limit:symbolLimit,samples_per_symbol:samples,
-        row_count:rows.length,symbol_count:new Set(rows.map(row=>row.isin)).size,
-        selected_class_symbol_counts:classSymbols,
-        selection_policy:"CLASS_STRATIFIED_ROTATING_TURNOVER",
-        rotation_slot:rotationSlot,
-        latest_snapshot_ms:rows.reduce((v,row)=>Math.max(v,Number(row.captured_at_ms)||0),0)||null,
-        purpose:"PUBLIC_PRICE_HISTORY_FOR_OPPORTUNITY_WATCH_ONLY",
-        execution_authorized:false,live_orders_enabled:false
+        rows,
+        trade_date: tradeDate,
+        reference_mode: "LATEST_ACTUAL_TRADE_SESSION_UNTIL_NEXT_SESSION",
+        symbol_limit: symbolLimit,
+        samples_per_symbol: samples,
+        row_count: rows.length,
+        symbol_count: new Set(rows.map(row => row.isin)).size,
+        selected_class_symbol_counts: classSymbols,
+        selection_policy: "CLASS_STRATIFIED_ROTATING_TURNOVER",
+        rotation_slot: rotationSlot,
+        latest_snapshot_ms: rows.reduce((v,row) => Math.max(v,Number(row.captured_at_ms)||0),0)||null,
+        purpose: "PUBLIC_PRICE_HISTORY_FOR_OPPORTUNITY_WATCH_ONLY",
+        execution_authorized: false,
+        live_orders_enabled: false
       });
     }
     if (url.pathname === "/history") {

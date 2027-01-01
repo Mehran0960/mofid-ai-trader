@@ -12,9 +12,10 @@ def history_rows(*,symbols=20,samples=9,now=NOW,age_seconds=0,market_class="equi
     rows=[]; base=now.timestamp()-4*3600-age_seconds
     for i in range(samples):
         timestamp=base+i*(4*3600/max(1,samples-1))
+        trade_date=int(datetime.fromtimestamp(timestamp,TEHRAN).strftime("%Y%m%d"))
         price=100.0+i*0.8; value=1_000_000_000+i*1_000_000_000
         for j in range(symbols):
-            rows.append({"captured_at_ms":int(timestamp*1000),"trade_date":20261209,
+            rows.append({"captured_at_ms":int(timestamp*1000),"trade_date":trade_date,
                 "isin":f"ISIN{j:03d}","symbol":f"SYMBOL{j:03d}","market_class":market_class,
                 "last_price":price,"close_price":100.0,"traded_value_rial":value,
                 "traded_shares":100000,"best_bid":price*0.999,"best_ask":price*1.001,
@@ -76,10 +77,12 @@ class OpportunityScanTests(unittest.TestCase):
             for item in report["top_opportunities"]
         ))
 
-    def test_closed_market_rejects_a_reference_older_than_72_hours(self):
+    def test_closed_market_reference_has_no_wall_clock_expiry(self):
         closed=datetime(2026,12,9,20,0,tzinfo=TEHRAN)
-        report=build_opportunity_report(history_rows(now=closed,age_seconds=73*3600),now=closed)
-        self.assertEqual(report["top_opportunities"],[])
+        report=build_opportunity_report(history_rows(now=closed,age_seconds=173*3600),now=closed)
+        self.assertEqual(report["status"],"OFFLINE_WATCHLIST_READY")
+        self.assertEqual(len(report["top_opportunities"]),3)
+        self.assertTrue(all(x["offline_reference_eligible"] for x in report["top_opportunities"]))
         self.assertFalse(report["live_orders_enabled"])
 
     def test_extended_hour_funds_are_included_in_market_state_and_scan(self):
