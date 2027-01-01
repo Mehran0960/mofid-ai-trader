@@ -1256,7 +1256,7 @@ export class MofidOrderLedger extends DurableObject {
     const auditHash = await sha256({ event_type: "EXECUTION_DISARMED", reason_code: reason });
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.sql.exec(
-        "UPDATE system_control SET live_submission_enabled = 0, global_kill_switch_active = 1, live_until = NULL, updated_at = ? WHERE singleton = 1",
+        "UPDATE system_control SET live_submission_enabled = 0, global_kill_switch_active = 1, continuous_automation_enabled = 0, live_until = NULL, updated_at = ? WHERE singleton = 1",
         now
       );
       this.ctx.storage.sql.exec(
