@@ -40,7 +40,7 @@ class FakeOnlinePage:
 
     def __init__(self, side="BUY"):
         self.button = FakeElement()
-        self.tab = FakeElement(label="آنلاین", css="active")
+        self.tab = FakeElement(label="عادی", css="active")
         self.price = FakeElement(value="100000")
         self.quantity = FakeElement(value="2")
         self.symbol = FakeElement(label="عیار")

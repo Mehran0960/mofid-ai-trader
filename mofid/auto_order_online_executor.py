@@ -99,7 +99,7 @@ def _ensure_online_tab(page, side: str, timeout_ms: int) -> None:
             try:
                 if (
                     tab.is_visible()
-                    and (tab.inner_text(timeout=1_000) or "").strip() == "آنلاین"
+                    and (tab.inner_text(timeout=1_000) or "").strip() == "عادی"
                 ):
                     found.append(tab)
             except Exception:
