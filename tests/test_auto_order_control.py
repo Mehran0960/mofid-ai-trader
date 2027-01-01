@@ -12,6 +12,36 @@ class FakeClient:
     def status(self):
         self.calls.append(("status",))
         return {"active_filter_profile": {"profile_id": "main_filters", "version": 3}}
+    def profiles(self):
+        self.calls.append(("profiles",))
+        return {"profiles": [{
+            "profile_id": "main_filters",
+            "version": 3,
+            "name": "Primary profile",
+            "status": "ACTIVE",
+            "config": {
+                "schema_version": 1,
+                "enabled": True,
+                "market_classes": ["gold_silver"],
+                "include_isins": [],
+                "exclude_isins": [],
+                "sides": ["BUY"],
+                "channel_policy": "auto",
+                "price_policy": "broker_prefilled",
+                "explicit_limit_price_rial": None,
+                "sizing": {"mode": "cash_budget_toman", "value": 200000},
+                "filters": [{"metric": "score", "operator": "gte", "value": 70}],
+                "risk": {
+                    "max_order_value_toman": 200000,
+                    "max_orders_per_day": 1,
+                    "max_open_orders": 1,
+                    "max_open_orders_per_symbol": 1,
+                    "cash_reserve_pct": 15,
+                    "quote_max_age_seconds": 240,
+                    "fee_buffer_pct": 1,
+                },
+            },
+        }]}
     def enable_continuous_automation(self, profile_id, version, *, reason, confirm):
         self.calls.append(("enable", profile_id, version, reason, confirm))
         return {
@@ -55,7 +85,7 @@ class AutoOrderControlTests(unittest.TestCase):
         self.assertFalse(result["live_submission_enabled"])
         self.assertTrue(result["global_kill_switch_active"])
         self.assertFalse(result["first_order_submitted"])
-        self.assertEqual(["status", "enable"], [call[0] for call in client.calls])
+        self.assertEqual(["status", "profiles", "enable"], [call[0] for call in client.calls])
 
     def test_disable_is_fail_safe_and_restores_global_kill_switch(self):
         client = FakeClient()
