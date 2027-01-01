@@ -16,7 +16,7 @@ on:
     # Feed the persistent price history at five-minute cadence only while a
     # configured Tehran session is open; live_market_ingest enforces the exact
     # per-instrument window before touching public sources.
-    - cron: "*/5 4-14 * * 0,1,2,3,6" # Sat-Wed: 07:30-17:30 UTC, locally gated to 08:20-18:05 Tehran
+    - cron: "*/5 4-15 * * 0,1,2,3,6" # Sat-Wed: 07:30-18:30 Tehran broad window, locally gated to 08:20-18:05
     - cron: "*/5 8-11 * * 4" # Thursday: 08:00-11:59 UTC, locally gated to 11:40-15:05 Tehran
   workflow_dispatch:
 permissions:
@@ -50,7 +50,7 @@ jobs:
           python -m unittest discover -s tests -p "test_live_market_ingest.py" -v
 
       - name: Probe public TSETMC CDN from the GitHub runner (read-only; no ingestion)
-        if: github.event_name != 'schedule'
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           PYTHONUNBUFFERED: "1"
         run: |
@@ -205,6 +205,7 @@ jobs:
                   print(json.dumps({"probe": name, "result": "UNAVAILABLE", "error_type": type(exc).__name__}))
 
       - name: Check public market-feed health and identity cache (read-only)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         env:
           MOFID_MARKET_FEED_URL: "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
         run: |
@@ -294,19 +295,21 @@ jobs:
             }
 
       - name: Fetch current TSETMC quotes and ingest via one-time GitHub OIDC
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         env:
           MOFID_MARKET_FEED_URL: "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
           PYTHONUNBUFFERED: "1"
         run: python -m mofid.live_market_ingest
 
       - name: Build persistent intraday opportunity watchlist (read-only)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         env:
           MOFID_MARKET_FEED_URL: "https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
           PYTHONUNBUFFERED: "1"
         run: python -m mofid.opportunity_scan
 
       - name: Upload intraday opportunity watchlist
-        if: always() && hashFiles('reports/market-opportunity-watch.json') != ''
+        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && hashFiles('reports/market-opportunity-watch.json') != ''
         uses: actions/upload-artifact@v4
         with:
           name: mofid-intraday-opportunity-watch
