@@ -163,7 +163,7 @@ async function verifyGithubActionsToken(request) {
     if (
       request.method !== "POST" ||
       claims.workflow_ref !== runnerWorkflowRef ||
-      !["schedule", "workflow_dispatch", "push"].includes(claims.event_name)
+      !["schedule", "workflow_dispatch"].includes(claims.event_name)
     ) return "AUTOMATION_RENEWAL_REQUIRES_TRUSTED_RUNNER";
   }
 
