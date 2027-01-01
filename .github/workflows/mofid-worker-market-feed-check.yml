@@ -1,0 +1,34 @@
+name: Mofid market-feed Worker regression
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "cloudflare/mofid-broker-market-feed/index.js"
+      - "tests/test_broker_market_feed_worker.mjs"
+      - ".github/workflows/mofid-worker-market-feed-check.yml"
+  push:
+    branches: [main]
+    paths:
+      - "cloudflare/mofid-broker-market-feed/index.js"
+      - "tests/test_broker_market_feed_worker.mjs"
+      - ".github/workflows/mofid-worker-market-feed-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  worker-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate Worker JavaScript syntax
+        run: node --check cloudflare/mofid-broker-market-feed/index.js
+      - name: Test market-feed endpoint and per-instrument last-session retention
+        run: node --test tests/test_broker_market_feed_worker.mjs
