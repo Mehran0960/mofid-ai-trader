@@ -36,7 +36,7 @@ ALLOWED_METRICS = frozenset({
 ALLOWED_OPERATORS = frozenset({"gt", "gte", "lt", "lte", "eq", "between"})
 ALLOWED_SIDES = frozenset({"BUY", "SELL"})
 ALLOWED_CHANNELS = frozenset({"online", "offline", "auto"})
-ALLOWED_PRICE_POLICIES = frozenset({"broker_prefilled", "explicit_limit"})
+ALLOWED_PRICE_POLICIES = frozenset({"broker_prefilled", "explicit_limit", "route_aware"})
 ALLOWED_SIZING_MODES = frozenset({"fixed_quantity", "cash_budget_toman"})
 PROFILE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
