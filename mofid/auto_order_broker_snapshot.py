@@ -19,11 +19,12 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 from .market_sessions import TEHRAN, classify_instrument, market_state
+from .auto_order_profile import OFFLINE_REFERENCE_MAX_AGE_SECONDS
 from .offline_order_probe import read_active_offline_order_rows
 from .ui_offline_order_submission import open_offline_order_form_with_prefilled_price
 from .order_execution import _OPEN_ORDER_STATES, _TERMINAL_ORDER_STATES, MIN_NOTIONAL_RIAL
 from .ui_order_reconciliation import classify_order_status
-from .order_form_probe import probe_order_forms
+from .order_form_probe import PRICE_INPUT, QUANTITY_INPUT, FORM_SYMBOL, probe_order_forms
 
 
 APP_URL = "https://d.easytrader.ir/"
@@ -48,6 +49,23 @@ class BrokerInstrument:
     market_class: str
     metadata: str
     active: bool
+
+
+def minimum_notional_for_instrument(market_class: str, metadata: str = "") -> int:
+    """Conservative minimum order value in rial by Mofid instrument class.
+
+    Recognized ETF/fund classes use the 100,000 toman floor. Ordinary listed
+    equities retain 500,000 toman; base-market securities retain 5,000,000.
+    The live order ticket and broker rejection remain authoritative.
+    """
+    description = str(metadata or "").casefold()
+    if any(token in description for token in ("بازار پایه", "پایه فرابورس", "base market")):
+        return 50_000_000
+    if str(market_class).strip().lower() in {
+        "fixed_income", "extended_fund", "gold_silver"
+    }:
+        return 1_000_000
+    return MIN_NOTIONAL_RIAL
 
 
 def _number(value: object) -> int | None:
@@ -133,8 +151,9 @@ def parse_market_data_row(
     headers: Mapping[str, Any],
     now: datetime | None = None,
     max_age_seconds: int = MAX_QUOTE_AGE_SECONDS,
+    minimum_notional_rial: int = MIN_NOTIONAL_RIAL,
 ) -> dict[str, Any]:
-    """Parse one exact instrument quote row and require fresh HTTP metadata."""
+    """Parse one exact instrument quote row with a caller-selected age bound."""
     rows = payload if isinstance(payload, list) else (
         payload.get("marketData") if isinstance(payload, Mapping) else None
     )
@@ -157,6 +176,12 @@ def parse_market_data_row(
         raise BrokerSnapshotError("BROKER_MARKETDATA_LIMITS_INCOMPLETE")
     if high < low or maximum < minimum:
         raise BrokerSnapshotError("BROKER_MARKETDATA_LIMITS_INVALID")
+    if (
+        isinstance(minimum_notional_rial, bool)
+        or not isinstance(minimum_notional_rial, int)
+        or minimum_notional_rial <= 0
+    ):
+        raise BrokerSnapshotError("BROKER_MINIMUM_NOTIONAL_INVALID")
     observed, cache_age = _parse_http_date(headers)
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None or current.utcoffset() is None:
@@ -170,7 +195,7 @@ def parse_market_data_row(
         "min_quantity": minimum,
         "max_quantity": maximum,
         "price_tick_size_rial": tick,
-        "minimum_notional_rial": MIN_NOTIONAL_RIAL,
+        "minimum_notional_rial": minimum_notional_rial,
         "observed_at": observed.isoformat(),
         "quote_age_seconds": max(0, int(quote_age)),
         "broker_reference_buy_price_rial": (
@@ -552,10 +577,15 @@ class MofidBrokerSession:
             active=active,
         )
 
-    def _market_limits(self, isin: str) -> dict[str, Any]:
+    def _market_limits(
+        self,
+        instrument: BrokerInstrument,
+        *,
+        max_age_seconds: int = MAX_QUOTE_AGE_SECONDS,
+    ) -> dict[str, Any]:
         response = self.context.request.post(
             API_BASE + "/symbols/api/marketdata/v2",
-            data=json.dumps([isin]),
+            data=json.dumps([instrument.isin]),
             headers={**self._request_headers(), "Content-Type": "application/json"},
             timeout=15_000,
         )
@@ -563,8 +593,12 @@ class MofidBrokerSession:
             raise BrokerSnapshotError("BROKER_MARKETDATA_HTTP_" + str(response.status))
         return parse_market_data_row(
             response.json(),
-            isin=isin,
+            isin=instrument.isin,
             headers=response.headers,
+            max_age_seconds=max_age_seconds,
+            minimum_notional_rial=minimum_notional_for_instrument(
+                instrument.market_class, instrument.metadata
+            ),
         )
 
     def _money(self) -> dict[str, Any]:
@@ -662,7 +696,15 @@ class MofidBrokerSession:
         side = str(side).strip().upper()
         if side not in {"BUY", "SELL"}:
             raise BrokerSnapshotError("ORDER_SIDE_INVALID")
-        quote = self._market_limits(instrument.isin)
+        current = now or datetime.now(timezone.utc)
+        instrument_state = market_state(instrument.market_class, current)
+        quote_age_limit = (
+            OFFLINE_REFERENCE_MAX_AGE_SECONDS
+            if instrument_state == "CLOSED" else MAX_QUOTE_AGE_SECONDS
+        )
+        quote = self._market_limits(
+            instrument, max_age_seconds=quote_age_limit
+        )
         money = self._money()
         online = self._online_order_book(now=now)
         offline = self._offline_order_book()
@@ -684,8 +726,6 @@ class MofidBrokerSession:
                     self.page.keyboard.press("Escape")
                 except Exception:
                     pass
-        current = now or datetime.now(timezone.utc)
-        instrument_state = market_state(instrument.market_class, current)
         return {
             "authenticated": True,
             "instrument_verified": True,
@@ -715,27 +755,76 @@ class MofidBrokerSession:
             "sellable_quantity": None,
         }
 
-    def revalidate(self, plan: Any) -> bool:
-        """Re-read the account and both order books immediately before submission.
+    def _offline_ticket_matches_plan(self, plan: Any) -> bool:
+        """Verify the prepared ticket in-place; never change its price or side."""
+        try:
+            side = str(getattr(plan, "side", "") or "").strip().lower()
+            if side not in {"buy", "sell"} or self.page is None:
+                return False
+            tabs = self.page.locator(f"button.order-form-{side}-tab")
+            offline_tabs = []
+            for index in range(tabs.count()):
+                item = tabs.nth(index)
+                if (
+                    item.is_visible()
+                    and (item.inner_text(timeout=1_000) or "").strip() == "آفلاین"
+                ):
+                    offline_tabs.append(item)
+            if len(offline_tabs) != 1:
+                return False
+            if "active" not in str(offline_tabs[0].get_attribute("class") or "").split():
+                return False
+            header = self.page.locator(FORM_SYMBOL)
+            price = self.page.locator(PRICE_INPUT)
+            quantity = self.page.locator(QUANTITY_INPUT)
+            if any(
+                locator.count() != 1 or not locator.first.is_visible()
+                for locator in (header, price, quantity)
+            ):
+                return False
+            if str(plan.symbol).strip() not in (header.first.inner_text(timeout=1_000) or "").strip():
+                return False
+            return (
+                _number(price.first.input_value()) == int(plan.price_rial)
+                and _number(quantity.first.input_value()) == int(plan.quantity)
+            )
+        except Exception:
+            return False
 
-        This routine performs no browser navigation, so it leaves the prepared
-        order ticket visible and untouched.
-        """
+    def revalidate(self, plan: Any) -> bool:
+        """Re-read account books and validate the actual broker order ticket."""
         try:
             instrument = self._catalogue_instrument(str(plan.isin))
             if not instrument.active or instrument.symbol != str(plan.symbol):
                 return False
-            quote = self._market_limits(instrument.isin)
+            current = datetime.now(timezone.utc)
+            state = market_state(instrument.market_class, current)
+            channel = str(getattr(plan, "channel", "") or "").strip().lower()
+            side = str(getattr(plan, "side", "") or "").strip().upper()
+            if channel == "offline":
+                if state != "CLOSED" or not self._offline_ticket_matches_plan(plan):
+                    return False
+                quote_age_limit = OFFLINE_REFERENCE_MAX_AGE_SECONDS
+            elif channel == "online":
+                if state != "OPEN":
+                    return False
+                quote_age_limit = MAX_QUOTE_AGE_SECONDS
+            else:
+                return False
+            quote = self._market_limits(
+                instrument, max_age_seconds=quote_age_limit
+            )
             money = self._money()
-            online = self._online_order_book()
+            online = self._online_order_book(now=current)
             offline = self._offline_order_book()
             if (
-                quote["quote_age_seconds"] > MAX_QUOTE_AGE_SECONDS
+                quote["quote_age_seconds"] > quote_age_limit
                 or quote["low_allowed_price_rial"] > int(plan.price_rial)
                 or quote["high_allowed_price_rial"] < int(plan.price_rial)
                 or int(plan.price_rial) % quote["price_tick_size_rial"] != 0
                 or int(plan.quantity) < quote["min_quantity"]
                 or int(plan.quantity) > quote["max_quantity"]
+                or int(plan.price_rial) * int(plan.quantity) < quote["minimum_notional_rial"]
             ):
                 return False
             active_rows = online["rows"] + offline["rows"]
@@ -754,10 +843,16 @@ class MofidBrokerSession:
             notional_toman = int(plan.price_rial) * int(plan.quantity) / 10.0
             if notional_toman > int(plan.max_order_value_toman):
                 return False
-            reserve_factor = 1.0 - float(plan.cash_reserve_pct) / 100.0
-            fee_factor = 1.0 + float(plan.fee_buffer_pct) / 100.0
-            required_toman = notional_toman * fee_factor
-            if required_toman > money["available_cash_toman"] * reserve_factor:
+            if side == "BUY":
+                reserve_factor = 1.0 - float(plan.cash_reserve_pct) / 100.0
+                fee_factor = 1.0 + float(plan.fee_buffer_pct) / 100.0
+                required_toman = notional_toman * fee_factor
+                if required_toman > money["available_cash_toman"] * reserve_factor:
+                    return False
+            elif side == "SELL":
+                # Total holdings do not prove sellable quantity; do not infer it.
+                return False
+            else:
                 return False
             return True
         except Exception:
