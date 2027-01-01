@@ -7,7 +7,7 @@ const EXPECTED = Object.freeze({
   repositoryId: "1485086477",
   ownerId: "208072431",
   ref: "refs/heads/main",
-  subject: "repo:Mehran0960/mofid-ai-trader:ref:refs/heads/main",
+  subject: "repo:Mehran0960@208072431/mofid-ai-trader@1485086477:ref:refs/heads/main",
   workflowRef: "Mehran0960/mofid-ai-trader/.github/workflows/mofid-order-ledger-check.yml@refs/heads/main",
   eventNames: new Set(["workflow_dispatch", "push"]),
 });
