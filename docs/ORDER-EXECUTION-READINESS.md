@@ -66,3 +66,68 @@ Reviewed: 9 December 2026.
 | `mofid-fundai-market-feed` | Disabled | Waiting for a configured data-provider key |
 
 No new paid service, VPS, Make.com subscription, or Replit subscription is required for the current monitoring architecture. Free-tier request, browser, and job-duration quotas still apply; the system cannot promise uninterrupted 24/7 execution from free services.
+
+
+## Scoped one-shot and three visible broker modes (reviewed 1 January 2027)
+
+The feature branch `feat/scoped-one-shot-order-release` now has an isolated
+ledger authorization design that does not switch off the global kill switch.
+Unlike `/v1/execution/arm`, which permits the active automatic filter profile
+for ten minutes, the one-shot ledger routes hold one exact, short-lived
+request with a fingerprint and idempotency key. The Worker requires the
+global switch to remain active during one-shot authorization and begin.
+
+The branch also extends online order-form preparation to preserve Mofid's own
+prefilled price, adds a common online/offline prefilled-price reader, and
+introduces a pure validator for documented Smart Order eligibility. These are
+not a live release: the Worker changes are not deployed; the one-shot request
+runner and owner-only manual workflow are not complete; and no one-shot broker
+order was submitted.
+
+Route status must not be overstated:
+
+- Online / `عادی`: a visible online UI executor and broker order-book
+  reconciliation exist. The new prefilled-price-preservation path has tests.
+  A fully wired isolated live one-shot workflow is still missing.
+- Offline / `آفلاین`: the UI exposes the mode and the code can read Mofid's
+  prefilled price. The generic offline BUY executor can click once and
+  reconcile a unique draft ID. Offline SELL, cancellation, partial-fill race
+  handling and pre-open revalidation remain unverified for ordinary funds.
+- Smart / `هوشمند`: policy checks are implemented, but no live smart-order
+  submission/stop/reconciliation adapter is released. Mofid's native Smart
+  Order has separate requirements and is not interchangeable with an
+  ordinary online/offline limit order.
+
+All three visible controls are subject to per-instrument/account route
+verification. A UI label alone does not prove that the selected asset or
+account is authorized for that channel. No global kill-switch change was
+made; no broker order was placed by this branch work.
+
+
+## Current automation-control design (1 January 2027)
+
+A default-OFF persistent scheduler flag has been added on the PR branch.
+Manual owner dispatch of the existing **Mofid automatic order runner**
+workflow can enable or disable it with an explicit confirmation. Enabling
+records the persistent state only; it does not submit an order or arm the
+broker. Each subsequent scheduled supervisor cycle must re-validate the
+active profile and renew a ten-minute execution lease. The global kill
+switch/disarm operation and profile activation clear the persistent flag.
+
+The quote collector is scheduled every five minutes during broad Tehran
+session windows and enforces the actual per-asset session calendar in code.
+The health monitor runs every fifteen minutes. This is best-effort scheduling
+with GitHub Actions and Cloudflare free-tier constraints, not a guaranteed
+always-on SLA.
+
+The market-feed Worker now has a D1-independent liveness endpoint and a
+bounded hot-cache read model with 48 recent five-minute observations per
+instrument; archive rows are written on fifteen-minute slots. This is intended
+to avoid repeated full-archive reads and reduce unnecessary archive writes.
+
+The feature remains **branch-only**. The production ledger still had no active
+filter profile at last verification, the global kill switch remained ON, and
+live submission remained OFF. Continuous automation is not enabled. Offline
+and online automatic BUY paths exist in the supervisor, but SELL remains
+blocked until free-to-sell quantity is independently verified. Existing
+broker orders are not canceled by a scheduler disable action.

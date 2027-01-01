@@ -8,9 +8,18 @@ on:
       - "mofid/auto_order_profile.py"
       - "mofid/auto_order_planner.py"
       - "mofid/auto_order_ui_executor.py"
+      - "mofid/ui_order_execution.py"
+      - "mofid/ui_offline_order_submission.py"
+      - "mofid/one_shot_order_policy.py"
+      - "tests/test_ui_order_execution.py"
+      - "tests/test_order_form_prefilled_price.py"
+      - "tests/test_one_shot_order_policy.py"
       - "mofid/auto_order_online_executor.py"
       - "mofid/order_ledger_callbacks.py"
       - "mofid/auto_order_supervisor.py"
+      - "mofid/auto_order_control.py"
+      - "tests/test_auto_order_control.py"
+      - ".github/workflows/mofid-automatic-order-runner.yml"
       - "mofid/opportunity_scan.py"
       - "tests/test_order_ledger_callbacks.py"
       - "tests/test_auto_order_supervisor.py"
@@ -28,6 +37,12 @@ on:
       - "mofid/auto_order_profile.py"
       - "mofid/auto_order_planner.py"
       - "mofid/auto_order_ui_executor.py"
+      - "tests/test_one_shot_order_policy.py"
+      - "tests/test_order_form_prefilled_price.py"
+      - "tests/test_ui_order_execution.py"
+      - "mofid/one_shot_order_policy.py"
+      - "mofid/ui_offline_order_submission.py"
+      - "mofid/ui_order_execution.py"
       - "mofid/auto_order_online_executor.py"
       - "mofid/order_ledger_callbacks.py"
       - "tests/test_order_ledger_callbacks.py"
@@ -68,8 +83,12 @@ jobs:
             mofid/auto_order_profile.py \
             mofid/auto_order_planner.py \
             mofid/auto_order_ui_executor.py \
+            mofid/ui_order_execution.py \
+            mofid/ui_offline_order_submission.py \
+            mofid/one_shot_order_policy.py \
             mofid/auto_order_online_executor.py \
             mofid/auto_order_supervisor.py \
+            mofid/auto_order_control.py \
             mofid/opportunity_scan.py \
             mofid/order_ledger_callbacks.py
       - name: Test read-only broker snapshot parsers
@@ -82,6 +101,14 @@ jobs:
         run: python -m unittest discover -s tests -p "test_order_ledger_callbacks.py" -v
       - name: Test supervisor fail-closed and market-candidate mapping
         run: python -m unittest discover -s tests -p "test_auto_order_supervisor.py" -v
+      - name: Test owner-only continuous automation controls
+        run: python -m unittest discover -s tests -p "test_auto_order_control.py" -v
+      - name: Test one-shot order and native smart-order policy
+        run: python -m unittest discover -s tests -p "test_one_shot_order_policy.py" -v
+      - name: Test UI order preparation preserves broker-prefilled price
+        run: |
+          python -m unittest discover -s tests -p "test_ui_order_execution.py" -v
+          python -m unittest discover -s tests -p "test_order_form_prefilled_price.py" -v
       - name: Test online and after-hours candidate generation
         run: python -m unittest discover -s tests -p "test_opportunity_scan.py" -v
       - name: Test one-click offline UI execution and reconciliation

@@ -149,7 +149,7 @@ def _prepare_offline_order_form(
         confirmed = []
         for index in range(tabs.count()):
             candidate = tabs.nth(index)
-            if candidate.is_visible() and (candidate.inner_text(timeout=1_000) or "").strip() == "آفلاین":
+            if candidate.is_visible() and (candidate.inner_text(timeout=1_000) or "").strip() == mode_label:
                 confirmed.append(candidate)
         if len(confirmed) != 1:
             raise OfflineOrderPreparationError("OFFLINE_TAB_NOT_UNIQUE_AFTER_SWITCH")
@@ -214,11 +214,12 @@ def _parse_ui_positive_integer(value: object, *, error_code: str) -> int:
     return parsed
 
 
-def open_offline_order_form_with_prefilled_price(
+def open_order_form_with_prefilled_price(
     page,
     *,
     side: str,
     symbol_name: str,
+    mode_label: str,
     timeout_ms: int = 10_000,
 ) -> tuple[str, int]:
     """Open the exact offline ticket and read its broker-prefilled price.
@@ -230,6 +231,8 @@ def open_offline_order_form_with_prefilled_price(
     side = str(side).upper()
     if side not in {"BUY", "SELL"}:
         raise OfflineOrderPreparationError("INVALID_ORDER_SIDE")
+    if mode_label not in {"عادی", "آفلاین"}:
+        raise OfflineOrderPreparationError("INVALID_ORDER_MODE")
     if not str(symbol_name or "").strip():
         raise OfflineOrderPreparationError("MISSING_SYMBOL_IDENTITY")
 
@@ -284,13 +287,13 @@ def open_offline_order_form_with_prefilled_price(
         offline_tabs = []
         for index in range(tabs.count()):
             candidate = tabs.nth(index)
-            if candidate.is_visible() and (candidate.inner_text(timeout=1_000) or "").strip() == "آفلاین":
+            if candidate.is_visible() and (candidate.inner_text(timeout=1_000) or "").strip() == mode_label:
                 offline_tabs.append(candidate)
         if len(offline_tabs) != 1:
-            raise OfflineOrderPreparationError("OFFLINE_TAB_NOT_UNIQUE")
+            raise OfflineOrderPreparationError("ORDER_MODE_TAB_NOT_UNIQUE")
         offline_tab = offline_tabs[0]
         if (offline_tab.get_attribute("type") or "") != "button":
-            raise OfflineOrderPreparationError("OFFLINE_TAB_NOT_A_BUTTON")
+            raise OfflineOrderPreparationError("ORDER_MODE_TAB_NOT_A_BUTTON")
 
         active_class = str(offline_tab.get_attribute("class") or "")
         if "active" not in active_class.split():
@@ -302,12 +305,12 @@ def open_offline_order_form_with_prefilled_price(
         confirmed = []
         for index in range(tabs.count()):
             candidate = tabs.nth(index)
-            if candidate.is_visible() and (candidate.inner_text(timeout=1_000) or "").strip() == "آفلاین":
+            if candidate.is_visible() and (candidate.inner_text(timeout=1_000) or "").strip() == mode_label:
                 confirmed.append(candidate)
         if len(confirmed) != 1:
-            raise OfflineOrderPreparationError("OFFLINE_TAB_NOT_UNIQUE_AFTER_SWITCH")
+            raise OfflineOrderPreparationError("ORDER_MODE_TAB_NOT_UNIQUE_AFTER_SWITCH")
         if "active" not in str(confirmed[0].get_attribute("class") or "").split():
-            raise OfflineOrderPreparationError("OFFLINE_TAB_NOT_CONFIRMED_ACTIVE")
+            raise OfflineOrderPreparationError("ORDER_MODE_TAB_NOT_CONFIRMED_ACTIVE")
 
         price = page.locator(PRICE_INPUT)
         quantity = page.locator(QUANTITY_INPUT)
@@ -329,7 +332,27 @@ def open_offline_order_form_with_prefilled_price(
             page.keyboard.press("Escape")
         except Exception:
             pass
-        raise OfflineOrderPreparationError("OFFLINE_FORM_OPEN_OR_PRICE_READ_UNCERTAIN") from exc
+        raise OfflineOrderPreparationError("ORDER_FORM_OPEN_OR_PRICE_READ_UNCERTAIN") from exc
+
+
+def open_offline_order_form_with_prefilled_price(
+    page, *, side: str, symbol_name: str, timeout_ms: int = 10_000,
+) -> tuple[str, int]:
+    """Open Mofid's offline ticket and return its prefilled price unchanged."""
+    return open_order_form_with_prefilled_price(
+        page, side=side, symbol_name=symbol_name,
+        mode_label="آفلاین", timeout_ms=timeout_ms,
+    )
+
+
+def open_online_order_form_with_prefilled_price(
+    page, *, side: str, symbol_name: str, timeout_ms: int = 10_000,
+) -> tuple[str, int]:
+    """Open Mofid's ordinary online ticket and return its prefilled price unchanged."""
+    return open_order_form_with_prefilled_price(
+        page, side=side, symbol_name=symbol_name,
+        mode_label="عادی", timeout_ms=timeout_ms,
+    )
 
 
 def fill_offline_quantity_without_price_change(

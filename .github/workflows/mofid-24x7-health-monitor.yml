@@ -1,0 +1,83 @@
+name: Mofid 24x7 service health monitor
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofid-24x7-health-monitor
+  cancel-in-progress: false
+
+jobs:
+  liveness-and-readiness:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.actor == 'Mehran0960'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check public liveness and bounded market-cache readiness
+        env:
+          MOFID_FEED_URL: https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev
+          MOFID_LEDGER_URL: https://mofid-order-ledger.m-hoseyni-6966.workers.dev
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          def read(base, path):
+              request = urllib.request.Request(
+                  base.rstrip("/") + path,
+                  headers={"Accept": "application/json", "User-Agent": "mofid-24x7-health-monitor/1.0"},
+                  method="GET",
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=12) as response:
+                      status = int(response.status)
+                      payload = json.loads(response.read(64_000).decode("utf-8"))
+              except urllib.error.HTTPError as error:
+                  status = int(error.code)
+                  try:
+                      payload = json.loads(error.read(64_000).decode("utf-8"))
+                  except Exception:
+                      payload = {}
+              except Exception as error:
+                  raise SystemExit(path + "_UNAVAILABLE_" + type(error).__name__)
+              return status, payload
+
+          feed = os.environ["MOFID_FEED_URL"]
+          ledger = os.environ["MOFID_LEDGER_URL"]
+
+          feed_status, feed_health = read(feed, "/health")
+          if feed_status != 200 or feed_health.get("liveness") != "OK":
+              raise SystemExit("MARKET_FEED_LIVENESS_FAILED")
+
+          ready_status, feed_ready = read(feed, "/ready")
+          if ready_status != 200 or feed_ready.get("readiness") != "READY":
+              print(json.dumps({
+                  "service": "mofid-broker-market-feed",
+                  "liveness": "OK",
+                  "readiness": feed_ready.get("readiness", "UNKNOWN"),
+                  "instruments": feed_ready.get("instruments"),
+                  "result": "DEGRADED"
+              }, ensure_ascii=False))
+              raise SystemExit("MARKET_FEED_HOT_CACHE_NOT_READY")
+
+          ledger_status, ledger_health = read(ledger, "/health")
+          if ledger_status != 200 or ledger_health.get("ok") is not True:
+              raise SystemExit("ORDER_LEDGER_LIVENESS_FAILED")
+
+          print(json.dumps({
+              "market_feed_liveness": "OK",
+              "market_feed_readiness": feed_ready.get("readiness"),
+              "market_feed_instruments": feed_ready.get("instruments"),
+              "market_feed_latest_snapshot_ms": feed_ready.get("latest_snapshot_ms"),
+              "order_ledger_liveness": "OK",
+              "order_ledger_mode": ledger_health.get("mode"),
+              "broker_orders_submitted": False
+          }, ensure_ascii=False))
+          PY

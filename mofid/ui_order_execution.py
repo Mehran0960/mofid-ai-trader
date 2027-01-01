@@ -69,6 +69,7 @@ def prepare_ui_order(
     decision: OrderDecision,
     *,
     timeout_ms: int = 8_000,
+    preserve_prefilled_price: bool = False,
 ) -> UiOrderDraftResult:
     """Populate and verify a single order draft without submitting it.
 
@@ -133,7 +134,32 @@ def prepare_ui_order(
         quantity = page.locator(QUANTITY_INPUT)
         price.wait_for(state="visible", timeout=timeout_ms)
         quantity.wait_for(state="visible", timeout=timeout_ms)
-        price.fill(str(int(draft.price)))
+        if preserve_prefilled_price:
+            tabs = page.locator(f"button.order-form-{side.lower()}-tab")
+            matches = []
+            for index in range(tabs.count()):
+                item = tabs.nth(index)
+                if item.is_visible() and (item.inner_text(timeout=1_000) or "").strip() == "عادی":
+                    matches.append(item)
+            if len(matches) != 1:
+                raise UiOrderPreparationError("ONLINE_MODE_TAB_NOT_UNIQUE")
+            active_class = str(matches[0].get_attribute("class") or "")
+            if "active" not in active_class.split():
+                matches[0].click(timeout=timeout_ms)
+                page.wait_for_timeout(250)
+            tabs = page.locator(f"button.order-form-{side.lower()}-tab")
+            confirmed = []
+            for index in range(tabs.count()):
+                item = tabs.nth(index)
+                if item.is_visible() and (item.inner_text(timeout=1_000) or "").strip() == "عادی":
+                    confirmed.append(item)
+            if (
+                len(confirmed) != 1
+                or "active" not in str(confirmed[0].get_attribute("class") or "").split()
+            ):
+                raise UiOrderPreparationError("ONLINE_MODE_TAB_NOT_ACTIVE")
+        else:
+            price.fill(str(int(draft.price)))
         quantity.fill(str(int(decision.quantity)))
 
         if _digits_only(price.input_value()) != str(int(draft.price)):

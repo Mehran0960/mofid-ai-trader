@@ -1,0 +1,10 @@
+name = "mofid-order-ledger"
+main = "index.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = true
+usage_model = "standard"
+
+# Reuse the already deployed Durable Object class; do not create or rename a namespace.
+[[durable_objects.bindings]]
+name = "ORDER_LEDGER"
+class_name = "MofidOrderLedger"

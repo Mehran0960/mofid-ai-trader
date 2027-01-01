@@ -24,7 +24,7 @@ DEFAULT_CENTRAL_INTELLIGENCE_URL="https://mofid-cross-asset-watch.m-hoseyni-6966
 INTRADAY_HISTORY_HOURS=12
 SYMBOL_LIMIT=300
 DISCOVERY_CANDIDATE_LIMIT=100
-SAMPLES_PER_SYMBOL=40
+SAMPLES_PER_SYMBOL=48
 MAX_QUOTE_AGE_SECONDS=20*60
 
 
@@ -36,7 +36,7 @@ def fetch_opportunity_history(*, base_url: str=DEFAULT_FEED_URL, opener: Callabl
         with opener(request,timeout=25) as response:
             if not 200 <= int(getattr(response,"status",200)) < 300:
                 raise RuntimeError("OPPORTUNITY_HISTORY_HTTP_ERROR")
-            payload=json.loads(response.read(4_000_000).decode("utf-8"))
+            payload=json.loads(response.read(8_000_000).decode("utf-8"))
     except HTTPError as exc:
         raise RuntimeError("OPPORTUNITY_HISTORY_HTTP_"+str(exc.code)) from None
     except (URLError,TimeoutError,OSError,json.JSONDecodeError):

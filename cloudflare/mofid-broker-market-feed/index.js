@@ -328,6 +328,138 @@ async function bourseViewProbe(request, env) {
   return json(await probeBourseView());
 }
 
+const HOT_HISTORY_LIMIT = 48;
+
+async function ensureHotMarketTable(env) {
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS broker_market_hot (" +
+    "isin TEXT PRIMARY KEY NOT NULL," +
+    "snapshot_slot_ms INTEGER NOT NULL," +
+    "captured_at_ms INTEGER NOT NULL," +
+    "trade_date INTEGER NOT NULL," +
+    "symbol TEXT NOT NULL," +
+    "tsetmc_ins_code TEXT," +
+    "market_class TEXT NOT NULL," +
+    "last_price REAL NOT NULL," +
+    "close_price REAL NOT NULL," +
+    "traded_value_rial REAL NOT NULL," +
+    "traded_shares REAL NOT NULL," +
+    "best_bid REAL," +
+    "best_ask REAL," +
+    "spread_pct REAL," +
+    "tsetmc_event_date INTEGER," +
+    "tsetmc_event_time INTEGER," +
+    "market_watch_age_seconds INTEGER," +
+    "history_json TEXT NOT NULL" +
+    ")"
+  ).run();
+  await env.DB.prepare(
+    "CREATE INDEX IF NOT EXISTS broker_market_hot_rank " +
+    "ON broker_market_hot (market_class, traded_value_rial DESC, captured_at_ms DESC)"
+  ).run();
+}
+
+function hotPointSql(prefix="excluded") {
+  return "json_object(" +
+    "'snapshot_slot_ms'," + prefix + ".snapshot_slot_ms," +
+    "'captured_at_ms'," + prefix + ".captured_at_ms," +
+    "'trade_date'," + prefix + ".trade_date," +
+    "'isin'," + prefix + ".isin," +
+    "'symbol'," + prefix + ".symbol," +
+    "'market_class'," + prefix + ".market_class," +
+    "'last_price'," + prefix + ".last_price," +
+    "'close_price'," + prefix + ".close_price," +
+    "'traded_value_rial'," + prefix + ".traded_value_rial," +
+    "'traded_shares'," + prefix + ".traded_shares," +
+    "'best_bid'," + prefix + ".best_bid," +
+    "'best_ask'," + prefix + ".best_ask," +
+    "'spread_pct'," + prefix + ".spread_pct," +
+    "'tsetmc_event_date'," + prefix + ".tsetmc_event_date," +
+    "'tsetmc_event_time'," + prefix + ".tsetmc_event_time," +
+    "'market_watch_age_seconds'," + prefix + ".market_watch_age_seconds" +
+  ")";
+}
+
+function hotHistoryUpdateSql(point) {
+  const prior = "broker_market_hot.history_json";
+  const append = "json_insert(" + prior + ",'$[#]'," + point + ")";
+  const replaceLast = "json_set(" + prior + ",'$[#-1]'," + point + ")";
+  const appendBounded =
+    "CASE WHEN json_array_length(" + prior + ") >= " + HOT_HISTORY_LIMIT +
+    " THEN json_remove(" + append + ",'$[0]') ELSE " + append + " END";
+  return "CASE " +
+    "WHEN excluded.trade_date > broker_market_hot.trade_date THEN json_array(" + point + ") " +
+    "WHEN json_extract(" + prior + ",'$[#-1].snapshot_slot_ms') = excluded.snapshot_slot_ms " +
+      "THEN " + replaceLast + " " +
+    "ELSE " + appendBounded + " END";
+}
+
+async function updateHotMarketTable(env, quotes, slot, capturedAt, tradeDate) {
+  const updatePoint = hotPointSql("excluded");
+  const insertPoint =
+    "json_object('snapshot_slot_ms',?,'captured_at_ms',?,'trade_date',?,'isin',?,'symbol',?," +
+    "'market_class',?,'last_price',?,'close_price',?,'traded_value_rial',?,'traded_shares',?," +
+    "'best_bid',?,'best_ask',?,'spread_pct',?,'tsetmc_event_date',?,'tsetmc_event_time',?," +
+    "'market_watch_age_seconds',?)";
+  const historyUpdate = hotHistoryUpdateSql(updatePoint);
+  const statement =
+    "INSERT INTO broker_market_hot (" +
+    "isin,snapshot_slot_ms,captured_at_ms,trade_date,symbol,tsetmc_ins_code,market_class," +
+    "last_price,close_price,traded_value_rial,traded_shares,best_bid,best_ask,spread_pct," +
+    "tsetmc_event_date,tsetmc_event_time,market_watch_age_seconds,history_json" +
+    ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,json_array(" + insertPoint + ")) " +
+    "ON CONFLICT(isin) DO UPDATE SET " +
+    "snapshot_slot_ms=excluded.snapshot_slot_ms," +
+    "captured_at_ms=excluded.captured_at_ms," +
+    "trade_date=excluded.trade_date," +
+    "symbol=excluded.symbol," +
+    "tsetmc_ins_code=excluded.tsetmc_ins_code," +
+    "market_class=excluded.market_class," +
+    "last_price=excluded.last_price," +
+    "close_price=excluded.close_price," +
+    "traded_value_rial=excluded.traded_value_rial," +
+    "traded_shares=excluded.traded_shares," +
+    "best_bid=excluded.best_bid," +
+    "best_ask=excluded.best_ask," +
+    "spread_pct=excluded.spread_pct," +
+    "tsetmc_event_date=excluded.tsetmc_event_date," +
+    "tsetmc_event_time=excluded.tsetmc_event_time," +
+    "market_watch_age_seconds=excluded.market_watch_age_seconds," +
+    "history_json=CASE WHEN excluded.trade_date > broker_market_hot.trade_date " +
+      "THEN json_array(" + updatePoint + ") " +
+      "WHEN json_extract(broker_market_hot.history_json,'$[#-1].snapshot_slot_ms') = excluded.snapshot_slot_ms " +
+        "THEN json_set(broker_market_hot.history_json,'$[#-1]'," + updatePoint + ") " +
+      "WHEN excluded.captured_at_ms > broker_market_hot.captured_at_ms " +
+        "THEN CASE WHEN json_array_length(broker_market_hot.history_json) >= " + HOT_HISTORY_LIMIT +
+          " THEN json_remove(json_insert(broker_market_hot.history_json,'$[#]'," + updatePoint + "),'$[0]') " +
+          "ELSE json_insert(broker_market_hot.history_json,'$[#]'," + updatePoint + ") END " +
+      "ELSE broker_market_hot.history_json END " +
+    "WHERE excluded.trade_date > broker_market_hot.trade_date " +
+      "OR (excluded.trade_date = broker_market_hot.trade_date " +
+      "AND excluded.captured_at_ms >= broker_market_hot.captured_at_ms)";
+
+  const statements = quotes.map(q => {
+    const values = [
+      slot,capturedAt,tradeDate,q.isin,q.symbol,q.market_class,q.last_price,q.close_price,
+      q.traded_value_rial,q.traded_shares,q.best_bid,q.best_ask,q.spread_pct,
+      q.tsetmc_event_date,q.tsetmc_event_time,q.market_watch_age_seconds
+    ];
+    // INSERT's history_json is built from the same public quote fields; UPDATE
+    // uses excluded.*. The repeated arguments are only the initial JSON sample.
+    return env.DB.prepare(statement).bind(
+      q.isin, slot, capturedAt, tradeDate, q.symbol, q.tsetmc_ins_code, q.market_class,
+      q.last_price, q.close_price, q.traded_value_rial, q.traded_shares,
+      q.best_bid, q.best_ask, q.spread_pct, q.tsetmc_event_date,
+      q.tsetmc_event_time, q.market_watch_age_seconds,
+      slot, capturedAt, tradeDate, q.isin, q.symbol, q.market_class, q.last_price,
+      q.close_price, q.traded_value_rial, q.traded_shares, q.best_bid, q.best_ask,
+      q.spread_pct, q.tsetmc_event_date, q.tsetmc_event_time, q.market_watch_age_seconds
+    );
+  });
+  for (let offset=0;offset<statements.length;offset+=50) {
+    await env.DB.batch(statements.slice(offset,offset+50));
+  }
+}
 async function ingest(request, env) {
   const auth = request.headers.get("authorization") || "";
   const match = auth.match(/^Bearer ([A-Za-z0-9._-]+)$/);
@@ -369,20 +501,32 @@ async function ingest(request, env) {
     return json({error:"QUOTE_SCHEMA_INVALID",valid_quotes:quotes.length},400);
   }
 
+  // Prepare the compact current-market cache. If this fails, the archive ingest
+  // still runs, but the readiness endpoint reports the cache as unavailable.
+  let hotCacheReady = false;
+  try { await ensureHotMarketTable(env); hotCacheReady = true; } catch {}
+
   // Every batch uses a one-time GitHub OIDC jti; replay is rejected.
   const jtiResult = await env.DB.prepare(
     "INSERT OR IGNORE INTO broker_ingest_jti (jti,expires_at_ms) VALUES (?,?)"
   ).bind(identity.jti,(identity.issuedAt+MAX_TOKEN_AGE_SECONDS)*1000).run();
   if (Number(jtiResult?.meta?.changes || 0) !== 1) return json({error:"OIDC_TOKEN_REPLAYED"},409);
 
-  const slot = Math.floor(capturedAt/60000)*60000;
+  // Keep the compact intraday read model at every five-minute scan,
+  // while sampling the longer-lived archive only once per fifteen minutes.
+  const hotSlot = Math.floor(capturedAt/300000)*300000;
+  const archiveSlot = Math.floor(capturedAt/900000)*900000;
   const statements = quotes.map(q => env.DB.prepare(
     "INSERT INTO broker_market_snapshots (snapshot_slot_ms,captured_at_ms,trade_date,isin,symbol,tsetmc_ins_code,market_class,last_price,close_price,traded_value_rial,traded_shares,best_bid,best_ask,spread_pct,tsetmc_event_date,tsetmc_event_time,market_watch_age_seconds) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(snapshot_slot_ms,isin) DO UPDATE SET captured_at_ms=excluded.captured_at_ms,trade_date=excluded.trade_date,symbol=excluded.symbol,tsetmc_ins_code=excluded.tsetmc_ins_code,market_class=excluded.market_class,last_price=excluded.last_price,close_price=excluded.close_price,traded_value_rial=excluded.traded_value_rial,traded_shares=excluded.traded_shares,best_bid=excluded.best_bid,best_ask=excluded.best_ask,spread_pct=excluded.spread_pct,tsetmc_event_date=excluded.tsetmc_event_date,tsetmc_event_time=excluded.tsetmc_event_time,market_watch_age_seconds=excluded.market_watch_age_seconds"
-  ).bind(slot,capturedAt,tradeDate,q.isin,q.symbol,q.tsetmc_ins_code,q.market_class,
+  ).bind(archiveSlot,capturedAt,tradeDate,q.isin,q.symbol,q.tsetmc_ins_code,q.market_class,
     q.last_price,q.close_price,q.traded_value_rial,q.traded_shares,q.best_bid,q.best_ask,q.spread_pct,
     q.tsetmc_event_date,q.tsetmc_event_time,q.market_watch_age_seconds));
   for (let offset=0;offset<statements.length;offset+=50) {
     await env.DB.batch(statements.slice(offset,offset+50));
+  }
+  if (hotCacheReady) {
+    try { await updateHotMarketTable(env,quotes,hotSlot,capturedAt,tradeDate); }
+    catch { hotCacheReady = false; }
   }
 
   // Opportunistic retention cleanup, no additional scheduled trigger required.
@@ -398,7 +542,7 @@ async function ingest(request, env) {
     await env.DB.prepare("DELETE FROM broker_ingest_jti WHERE expires_at_ms < ?")
       .bind(now).run();
   }
-  return json({accepted:true,stored_quotes:quotes.length,broker_orders_enabled:false});
+  return json({accepted:true,stored_quotes:quotes.length,hot_cache_ready:hotCacheReady,broker_orders_enabled:false});
 }
 
 
@@ -512,27 +656,53 @@ export default {
     }
     if (request.method !== "GET") return json({error:"METHOD_NOT_ALLOWED"},405);
     if (url.pathname === "/health") {
-      const row = await env.DB.prepare(
-        "SELECT COUNT(*) AS rows,MAX(captured_at_ms) AS latest_ms,COUNT(DISTINCT isin) AS instruments FROM broker_market_snapshots"
-      ).first();
-      return json({service:"mofid-broker-market-feed",mode:"public-market-data-only",
-        live_orders_enabled:false,rows:row?.rows||0,instruments:row?.instruments||0,
-        latest_snapshot_ms:row?.latest_ms??null});
+      // Liveness must not scan D1 or fail when the account reaches its daily
+      // row-read cap. Use /ready for the bounded hot-cache probe.
+      return json({
+        service:"mofid-broker-market-feed",
+        mode:"public-market-data-only",
+        liveness:"OK",
+        database_query_performed:false,
+        live_orders_enabled:false
+      });
+    }
+    if (url.pathname === "/ready") {
+      try {
+        await ensureHotMarketTable(env);
+        const row = await env.DB.prepare(
+          "SELECT COUNT(*) AS instruments,MAX(captured_at_ms) AS latest_ms FROM broker_market_hot"
+        ).first();
+        return json({
+          service:"mofid-broker-market-feed",
+          readiness:Number(row?.instruments||0)>0 ? "READY" : "CACHE_EMPTY",
+          instruments:Number(row?.instruments||0),
+          latest_snapshot_ms:row?.latest_ms??null,
+          live_orders_enabled:false
+        });
+      } catch {
+        return json({
+          service:"mofid-broker-market-feed",
+          readiness:"DATABASE_OR_HOT_CACHE_UNAVAILABLE",
+          live_orders_enabled:false
+        },503);
+      }
     }
     if (url.pathname === "/identities") {
       const limit = Math.max(1,Math.min(1000,Number(url.searchParams.get("limit"))||500));
+      await ensureHotMarketTable(env);
       // Public instrument identity crosswalk only; this endpoint never returns account or order data.
       const rows = await env.DB.prepare(
-        "SELECT tsetmc_ins_code,isin,symbol,market_class,captured_at_ms FROM (SELECT tsetmc_ins_code,isin,symbol,market_class,captured_at_ms,ROW_NUMBER() OVER (PARTITION BY tsetmc_ins_code ORDER BY captured_at_ms DESC) AS identity_rank FROM broker_market_snapshots WHERE tsetmc_ins_code IS NOT NULL) WHERE identity_rank=1 ORDER BY captured_at_ms DESC LIMIT ?"
+        "SELECT tsetmc_ins_code,isin,symbol,market_class,captured_at_ms FROM broker_market_hot WHERE tsetmc_ins_code IS NOT NULL ORDER BY captured_at_ms DESC LIMIT ?"
       ).bind(limit).all();
       return json({rows:rows.results||[],purpose:"PUBLIC_INSTRUMENT_IDENTITY_CACHE_ONLY",live_orders_enabled:false});
     }
     if (url.pathname === "/latest") {
       const limit = Math.max(1,Math.min(1000,Number(url.searchParams.get("limit"))||500));
+      await ensureHotMarketTable(env);
       const freshness = Math.max(60,Math.min(1800,Number(url.searchParams.get("freshness_seconds"))||900));
       const cutoff = Date.now()-freshness*1000;
       const rows = await env.DB.prepare(
-        "SELECT b.snapshot_slot_ms,b.captured_at_ms,b.trade_date,b.isin,b.symbol,b.tsetmc_ins_code,b.market_class,b.last_price,b.close_price,b.traded_value_rial,b.traded_shares,b.best_bid,b.best_ask,b.spread_pct,b.tsetmc_event_date,b.tsetmc_event_time,b.market_watch_age_seconds FROM broker_market_snapshots b JOIN (SELECT isin,MAX(captured_at_ms) AS latest_ms FROM broker_market_snapshots WHERE captured_at_ms>=? GROUP BY isin) x ON x.isin=b.isin AND x.latest_ms=b.captured_at_ms ORDER BY b.traded_value_rial DESC LIMIT ?"
+        "SELECT snapshot_slot_ms,captured_at_ms,trade_date,isin,symbol,tsetmc_ins_code,market_class,last_price,close_price,traded_value_rial,traded_shares,best_bid,best_ask,spread_pct,tsetmc_event_date,tsetmc_event_time,market_watch_age_seconds FROM broker_market_hot WHERE captured_at_ms>=? ORDER BY traded_value_rial DESC LIMIT ?"
       ).bind(cutoff,limit).all();
       return json({rows:rows.results||[],freshness_seconds:freshness,live_orders_enabled:false});
     }
@@ -572,109 +742,74 @@ export default {
     }
     if (url.pathname === "/opportunity-history") {
       const symbolLimit = Math.max(20, Math.min(300, Number(url.searchParams.get("symbols")) || 300));
-      const samples = Math.max(6, Math.min(40, Number(url.searchParams.get("samples")) || 40));
-      // The response-level date is diagnostic only. Every ISIN chooses its
-      // own most recent real trade session and keeps that reference until
-      // that same instrument records a newer trade_date.
-      const latest = await env.DB.prepare(
-        "SELECT MAX(trade_date) AS trade_date FROM broker_market_snapshots"
-      ).first();
-      const tradeDate = Number(latest?.trade_date || 0);
-      if (!Number.isInteger(tradeDate) || tradeDate < 20100101 || tradeDate > 29991231) {
-        return json({
-          rows: [], trade_date: null, symbol_limit: symbolLimit,
-          samples_per_symbol: samples, row_count: 0, symbol_count: 0,
-          purpose: "PUBLIC_PRICE_HISTORY_FOR_OPPORTUNITY_WATCH_ONLY",
-          execution_authorized: false, live_orders_enabled: false
-        });
-      }
+      const samples = Math.max(6, Math.min(HOT_HISTORY_LIMIT, Number(url.searchParams.get("samples")) || 20));
+      // One hot row per ISIN; history samples are packed in a bounded JSON array.
+      // This avoids scanning or ranking the multi-day archive on every 5-minute run.
+      await ensureHotMarketTable(env);
       const rotationSlot = Math.floor(Date.now() / 180_000);
-      const result = await env.DB.prepare(`
-        WITH latest_ranked AS (
-          SELECT isin,COALESCE(NULLIF(market_class,''),'instrument_specific') AS market_class,
-            traded_value_rial,captured_at_ms,trade_date,
-            ROW_NUMBER() OVER (
-              PARTITION BY isin
-              ORDER BY trade_date DESC,captured_at_ms DESC,snapshot_slot_ms DESC
-            ) AS latest_rank
-          FROM broker_market_snapshots
-        ),
-        class_ranked AS (
-          SELECT isin,market_class,trade_date,traded_value_rial,captured_at_ms,
-            ROW_NUMBER() OVER (PARTITION BY market_class ORDER BY traded_value_rial DESC,captured_at_ms DESC,isin) AS class_rank,
-            COUNT(*) OVER (PARTITION BY market_class) AS class_count,
-            ROW_NUMBER() OVER (ORDER BY traded_value_rial DESC,captured_at_ms DESC,isin) AS global_rank
-          FROM latest_ranked WHERE latest_rank=1
-        ),
-        quota_rows AS (
-          SELECT *,
-            CASE market_class
-              WHEN 'equity' THEN 130
-              WHEN 'gold_silver' THEN 60
-              WHEN 'fixed_income' THEN 80
-              WHEN 'agriculture' THEN 20
-              ELSE 10
-            END AS class_quota
-          FROM class_ranked
-        ),
-        rotated_rows AS (
-          SELECT *,
-            CASE WHEN class_count<=class_quota THEN class_rank ELSE
-              ((class_rank-1-((?*class_quota)%class_count)+class_count)%class_count)+1
-            END AS rotated_class_rank
-          FROM quota_rows
-        ),
-        prioritised_rows AS (
-          SELECT *,
-            CASE WHEN rotated_class_rank<=class_quota THEN 0 ELSE 1 END AS class_bucket
-          FROM rotated_rows
-        ),
-        top_symbols AS (
-          SELECT isin,market_class,trade_date FROM prioritised_rows
-          ORDER BY class_bucket,global_rank LIMIT ?
-        ),
-        history_ranked AS (
-          SELECT b.snapshot_slot_ms,b.captured_at_ms,b.trade_date,b.isin,b.symbol,
-            b.tsetmc_ins_code,b.market_class,b.last_price,b.close_price,
-            b.traded_value_rial,b.traded_shares,b.best_bid,b.best_ask,b.spread_pct,
-            b.tsetmc_event_date,b.tsetmc_event_time,b.market_watch_age_seconds,
-            ROW_NUMBER() OVER (PARTITION BY b.isin ORDER BY b.captured_at_ms DESC,b.snapshot_slot_ms DESC) AS sample_rank
-          FROM broker_market_snapshots b
-          INNER JOIN top_symbols t ON t.isin=b.isin AND t.trade_date=b.trade_date
-        )
-        SELECT * FROM history_ranked WHERE sample_rank<=? ORDER BY captured_at_ms ASC,isin ASC
-      `).bind(rotationSlot,symbolLimit,samples).all();
-      const rows = result.results || [];
+      const result = await env.DB.prepare(
+        "WITH class_ranked AS (" +
+          "SELECT isin,market_class,trade_date,traded_value_rial,captured_at_ms,history_json," +
+          "ROW_NUMBER() OVER (PARTITION BY market_class ORDER BY traded_value_rial DESC,captured_at_ms DESC,isin) AS class_rank," +
+          "COUNT(*) OVER (PARTITION BY market_class) AS class_count," +
+          "ROW_NUMBER() OVER (ORDER BY traded_value_rial DESC,captured_at_ms DESC,isin) AS global_rank " +
+          "FROM broker_market_hot" +
+        "), quota_rows AS (" +
+          "SELECT *,CASE market_class WHEN 'equity' THEN 130 WHEN 'gold_silver' THEN 60 " +
+          "WHEN 'fixed_income' THEN 80 WHEN 'agriculture' THEN 20 ELSE 10 END AS class_quota " +
+          "FROM class_ranked" +
+        "), rotated_rows AS (" +
+          "SELECT *,CASE WHEN class_count<=class_quota THEN class_rank ELSE " +
+          "((class_rank-1-((?*class_quota)%class_count)+class_count)%class_count)+1 END AS rotated_class_rank " +
+          "FROM quota_rows" +
+        ") SELECT isin,market_class,trade_date,traded_value_rial,captured_at_ms,history_json " +
+        "FROM rotated_rows ORDER BY CASE WHEN rotated_class_rank<=class_quota THEN 0 ELSE 1 END,global_rank LIMIT ?"
+      ).bind(rotationSlot,symbolLimit).all();
+      const selected = result.results || [];
+      const rows = [];
+      let latestTradeDate = null;
       const classSymbols = {};
-      const symbolsByClass = new Map();
       const sessionsByClass = {};
-      for (const row of rows) {
-        const marketClass = String(row.market_class || "instrument_specific");
-        if (!symbolsByClass.has(marketClass)) symbolsByClass.set(marketClass, new Set());
-        symbolsByClass.get(marketClass).add(row.isin);
+      for (const item of selected) {
+        const marketClass = String(item.market_class || "instrument_specific");
+        classSymbols[marketClass] = (classSymbols[marketClass] || 0) + 1;
         if (!sessionsByClass[marketClass]) sessionsByClass[marketClass] = new Set();
-        sessionsByClass[marketClass].add(Number(row.trade_date));
+        sessionsByClass[marketClass].add(Number(item.trade_date));
+        latestTradeDate = Math.max(Number(item.trade_date) || 0,latestTradeDate || 0);
+        let history = [];
+        try {
+          history = JSON.parse(String(item.history_json || "[]"));
+        } catch {
+          history = [];
+        }
+        if (!Array.isArray(history)) continue;
+        for (const point of history.slice(-samples)) {
+          if (!point || typeof point !== "object") continue;
+          rows.push(point);
+        }
       }
-      for (const [marketClass, isins] of symbolsByClass) classSymbols[marketClass] = isins.size;
       const sessionCounts = Object.fromEntries(
-        Object.entries(sessionsByClass).map(([marketClass, dates]) => [marketClass, dates.size])
+        Object.entries(sessionsByClass).map(([name,dates]) => [name,dates.size])
+      );
+      rows.sort((a,b) =>
+        (Number(a.captured_at_ms)||0) - (Number(b.captured_at_ms)||0) ||
+        String(a.isin||"").localeCompare(String(b.isin||""))
       );
       return json({
         rows,
-        trade_date: tradeDate,
-        reference_mode: "LATEST_TRADE_SESSION_PER_INSTRUMENT_UNTIL_ITS_NEXT_SESSION",
-        symbol_limit: symbolLimit,
-        samples_per_symbol: samples,
-        row_count: rows.length,
-        symbol_count: new Set(rows.map(row => row.isin)).size,
-        selected_class_symbol_counts: classSymbols,
-        selected_class_session_date_counts: sessionCounts,
-        selection_policy: "CLASS_STRATIFIED_ROTATING_TURNOVER",
-        rotation_slot: rotationSlot,
-        latest_snapshot_ms: rows.reduce((v,row) => Math.max(v,Number(row.captured_at_ms)||0),0)||null,
-        purpose: "PUBLIC_PRICE_HISTORY_FOR_OPPORTUNITY_WATCH_ONLY",
-        execution_authorized: false,
-        live_orders_enabled: false
+        trade_date:latestTradeDate,
+        reference_mode:"LATEST_TRADE_SESSION_PER_INSTRUMENT_UNTIL_ITS_NEXT_SESSION",
+        symbol_limit:symbolLimit,
+        samples_per_symbol:samples,
+        row_count:rows.length,
+        symbol_count:selected.length,
+        selected_class_symbol_counts:classSymbols,
+        selected_class_session_date_counts:sessionCounts,
+        selection_policy:"CLASS_STRATIFIED_ROTATING_TURNOVER_FROM_INGESTED_HOT_ROWS",
+        purpose:"PUBLIC_PRICE_HISTORY_FOR_OPPORTUNITY_WATCH_ONLY",
+        cache_state:selected.length ? "HOT_CACHE" : "EMPTY_OR_WARMING",
+        execution_authorized:false,
+        live_orders_enabled:false
       });
     }
     if (url.pathname === "/history") {

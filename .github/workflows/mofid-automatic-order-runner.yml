@@ -1,15 +1,6 @@
 name: Mofid automatic order runner
 
 on:
-  # A workflow-file-only push permits a single safe OIDC smoke check when its
-  # configuration changes; ordinary repository pushes do not launch broker sessions.
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/mofid-automatic-order-runner.yml"
-      - "mofid/auto_order_supervisor.py"
-      - "cloudflare/mofid-order-ledger/index.mjs"
-      - "mofid/order_ledger_client.py"
   # Iran market sessions: Sat-Wed 08:20-18:05 and Thu 11:40-15:05 (Asia/Tehran).
   # GitHub cron is UTC; the Python runner performs an exact local-session guard.
   schedule:
@@ -18,6 +9,28 @@ on:
     - cron: "*/5 14-20 * * 0-3,6"
     - cron: "*/5 11-20 * * 4"
   workflow_dispatch:
+    inputs:
+      automation_action:
+        description: Run one cycle, or explicitly enable/disable continuous scheduling
+        required: true
+        default: run
+        type: choice
+        options:
+          - run
+          - enable
+          - disable
+      profile_id:
+        description: Exact active filter-profile ID (required only for enable)
+        required: false
+        type: string
+      profile_version:
+        description: Exact active filter-profile version (required only for enable)
+        required: false
+        type: string
+      confirmation:
+        description: Type ENABLE_CONTINUOUS_MOFID_AUTOMATION or DISABLE_CONTINUOUS_MOFID_AUTOMATION exactly
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -29,7 +42,7 @@ concurrency:
 
 jobs:
   automatic-order-supervisor:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.actor == 'Mehran0960'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.actor == 'Mehran0960'))
     environment: mofid-live
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -44,7 +57,19 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Apply explicitly requested persistent automation control
+        if: github.event_name == 'workflow_dispatch' && inputs.automation_action != 'run'
+        env:
+          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+          MOFID_AUTOMATION_ACTION: ${{ inputs.automation_action }}
+          MOFID_AUTOMATION_CONFIRMATION: ${{ inputs.confirmation }}
+          MOFID_AUTOMATION_PROFILE_ID: ${{ inputs.profile_id }}
+          MOFID_AUTOMATION_PROFILE_VERSION: ${{ inputs.profile_version }}
+          ORDER_LEDGER_BASE_URL: https://mofid-order-ledger.m-hoseyni-6966.workers.dev
+        run: python -m mofid.auto_order_control
+
       - name: Install stable Chrome and Playwright system dependencies
+        if: github.event_name != 'workflow_dispatch' || inputs.automation_action == 'run'
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
@@ -57,6 +82,7 @@ jobs:
           google-chrome --version
 
       - name: Compile the automatic order pipeline
+        if: github.event_name != 'workflow_dispatch' || inputs.automation_action == 'run'
         run: |
           python -m py_compile \
             mofid/auto_order_profile.py \
@@ -65,9 +91,11 @@ jobs:
             mofid/auto_order_ui_executor.py \
             mofid/auto_order_online_executor.py \
             mofid/auto_order_supervisor.py \
+            mofid/auto_order_control.py \
             mofid/order_ledger_client.py
 
       - name: Run one guarded automatic-order cycle
+        if: github.event_name != 'workflow_dispatch' || inputs.automation_action == 'run'
         env:
           MOFID_USERNAME: ${{ secrets.MOFID_USERNAME }}
           MOFID_PASSWORD: ${{ secrets.MOFID_PASSWORD }}

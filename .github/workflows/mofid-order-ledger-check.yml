@@ -7,23 +7,45 @@ on:
     branches: [main]
     paths:
       - "cloudflare/mofid-order-ledger/**"
+      - "cloudflare/mofid-order-ledger/wrangler.toml"
+      - ".github/workflows/deploy-mofid-order-ledger.yml"
       - "mofid/order_ledger_rules.mjs"
       - "mofid/order_ledger_client.py"
       - "mofid/order_ledger_bridge.py"
       - "tests/order_ledger_rules.test.mjs"
       - "tests/test_order_ledger_client.py"
       - "tests/test_order_ledger_bridge.py"
+      - "mofid/one_shot_order_runner.py"
+      - "mofid/portfolio_threshold_strategy.py"
+      - "tests/test_one_shot_order_runner.py"
+      - "tests/test_portfolio_threshold_strategy.py"
+      - "mofid/auto_order_control.py"
+      - "tests/test_auto_order_control.py"
+      - "tests/test_order_ledger_continuous_automation.test.mjs"
+      - ".github/workflows/mofid-automatic-order-runner.yml"
+      - "docs/SCOPED-ONE-SHOT-RELEASE.md"
       - ".github/workflows/mofid-order-ledger-check.yml"
   pull_request:
     branches: [main]
     paths:
       - "cloudflare/mofid-order-ledger/**"
+      - "cloudflare/mofid-order-ledger/wrangler.toml"
+      - ".github/workflows/deploy-mofid-order-ledger.yml"
       - "mofid/order_ledger_rules.mjs"
       - "mofid/order_ledger_client.py"
       - "mofid/order_ledger_bridge.py"
       - "tests/order_ledger_rules.test.mjs"
       - "tests/test_order_ledger_client.py"
       - "tests/test_order_ledger_bridge.py"
+      - "mofid/one_shot_order_runner.py"
+      - "mofid/portfolio_threshold_strategy.py"
+      - "tests/test_one_shot_order_runner.py"
+      - "tests/test_portfolio_threshold_strategy.py"
+      - "mofid/auto_order_control.py"
+      - "tests/test_auto_order_control.py"
+      - "tests/test_order_ledger_continuous_automation.test.mjs"
+      - ".github/workflows/mofid-automatic-order-runner.yml"
+      - "docs/SCOPED-ONE-SHOT-RELEASE.md"
       - ".github/workflows/mofid-order-ledger-check.yml"
   workflow_dispatch:
 
@@ -44,14 +66,27 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - name: Install Python project dependencies
+        run: python -m pip install -r requirements.txt
       - name: Check Worker JavaScript syntax
         run: node --check cloudflare/mofid-order-ledger/index.mjs
+      - name: Validate Wrangler deployment configuration without deploying
+        working-directory: cloudflare/mofid-order-ledger
+        run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/mofid-order-ledger-dry-run
       - name: Test shared order lifecycle rules
         run: node --test tests/order_ledger_rules.test.mjs
       - name: Test OIDC client
         run: python -m unittest discover -s tests -p "test_order_ledger_client.py" -v
       - name: Test prepared-intent bridge
         run: python -m unittest discover -s tests -p "test_order_ledger_bridge.py" -v
+      - name: Test offline one-shot BUY planning constraints
+        run: python -m unittest discover -s tests -p "test_one_shot_order_runner.py" -v
+      - name: Test two-sided portfolio +/-2 percent signal policy
+        run: python -m unittest discover -s tests -p "test_portfolio_threshold_strategy.py" -v
+      - name: Test persistent automation control actions
+        run: python -m unittest discover -s tests -p "test_auto_order_control.py" -v
+      - name: Test continuous automation ledger safety contract
+        run: node --test tests/test_order_ledger_continuous_automation.test.mjs
 
   deployed-ledger-smoke:
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
