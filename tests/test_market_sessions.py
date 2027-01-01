@@ -39,7 +39,7 @@ class MarketSessionTests(unittest.TestCase):
         self.assertEqual(market_state("fixed_income", self.tehran(2026, 12, 27, 17, 59)), "OPEN")
         self.assertEqual(market_state("extended_fund", self.tehran(2026, 12, 27, 18, 1)), "CLOSED")
 
-    def test_gold_and_ayar_hours_include_thursday_but_not_friday(self):
+    def test_gold_etf_hours_are_saturday_to_wednesday_only(self):
         self.assertEqual(
             market_state("gold_silver", self.tehran(2026, 12, 27, 11, 50)),
             "PREOPEN",
@@ -49,15 +49,27 @@ class MarketSessionTests(unittest.TestCase):
             "OPEN",
         )
         self.assertEqual(
-            market_state("gold_silver", self.tehran(2026, 12, 31, 14, 59)),
-            "OPEN",
-        )
-        self.assertEqual(
-            market_state("gold_silver", self.tehran(2026, 12, 31, 15, 1)),
+            market_state("gold_silver", self.tehran(2026, 12, 31, 14, 0)),
             "CLOSED",
         )
         self.assertEqual(
             market_state("gold_silver", self.tehran(2026, 12, 25, 14, 0)),
+            "CLOSED",
+        )
+
+    def test_thursday_gold_certificates_are_not_gold_etfs(self):
+        self.assertEqual(
+            market_state(
+                "gold_silver_certificates",
+                self.tehran(2026, 12, 31, 14, 0),
+            ),
+            "OPEN",
+        )
+        self.assertEqual(
+            market_state(
+                "gold_silver_certificates",
+                self.tehran(2026, 12, 31, 15, 1),
+            ),
             "CLOSED",
         )
 
@@ -97,6 +109,10 @@ class MarketSessionTests(unittest.TestCase):
         self.assertEqual(classify_instrument("صندوق نمونه", "درآمد ثابت"), "fixed_income")
         self.assertEqual(classify_instrument("صندوق نمونه", "ملکی و مستغلات"), "extended_fund")
         self.assertEqual(classify_instrument("صندوق عیار", "ETF طلا"), "gold_silver")
+        self.assertEqual(
+            classify_instrument("گواهی سپرده شمش طلا"),
+            "gold_silver_certificates",
+        )
         self.assertEqual(classify_instrument("گواهی سپرده زعفران"), "instrument_specific")
         self.assertEqual(classify_instrument("گواهی سپرده گندم"), "agriculture")
         self.assertEqual(classify_instrument("صندوق سهامی"), "equity")
@@ -113,9 +129,10 @@ class MarketSessionTests(unittest.TestCase):
             "INSTRUMENT_SPECIFIC",
         )
 
-    def test_thursday_is_supported_for_gold_and_commodities_but_not_shares(self):
+    def test_thursday_is_supported_for_commodity_certificates_but_not_etfs_or_shares(self):
         thursday = self.tehran(2026, 12, 31, 14, 0)
-        self.assertEqual(market_state("gold_silver", thursday), "OPEN")
+        self.assertEqual(market_state("gold_silver", thursday), "CLOSED")
+        self.assertEqual(market_state("gold_silver_certificates", thursday), "OPEN")
         self.assertEqual(market_state("agriculture", thursday), "OPEN")
         self.assertEqual(market_state("equity", thursday), "CLOSED")
 
