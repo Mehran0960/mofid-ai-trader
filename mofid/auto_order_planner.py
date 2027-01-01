@@ -38,6 +38,12 @@ class PlannedOrder:
     quantity: int | None = None
     estimated_notional_toman: int | None = None
     expires_at: str | None = None
+    max_order_value_toman: int | None = None
+    max_orders_per_day: int | None = None
+    max_open_orders: int | None = None
+    max_open_orders_per_symbol: int | None = None
+    cash_reserve_pct: float | None = None
+    fee_buffer_pct: float | None = None
 
 
 def _positive_int(value: object) -> bool:
@@ -171,6 +177,8 @@ def plan_candidate_order(
         return _fail("MAX_OPEN_ORDERS_FOR_SYMBOL_REACHED")
 
     if profile.price_policy == "broker_prefilled":
+        if channel != "offline":
+            return _fail("BROKER_PREFILLED_PRICE_REQUIRES_OFFLINE_TICKET")
         price = broker.get("broker_prefilled_price_rial")
     else:
         price = profile.explicit_limit_price_rial
@@ -289,4 +297,10 @@ def plan_candidate_order(
         quantity=int(quantity),
         estimated_notional_toman=notional_toman,
         expires_at=expiry,
+        max_order_value_toman=profile.risk.max_order_value_toman,
+        max_orders_per_day=profile.risk.max_orders_per_day,
+        max_open_orders=profile.risk.max_open_orders,
+        max_open_orders_per_symbol=profile.risk.max_open_orders_per_symbol,
+        cash_reserve_pct=profile.risk.cash_reserve_pct,
+        fee_buffer_pct=profile.risk.fee_buffer_pct,
     )

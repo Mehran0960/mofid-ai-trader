@@ -79,7 +79,7 @@ class BrokerSnapshotParserTests(unittest.TestCase):
                 },
                 {
                     "orderId": "ord-2", "symbolName": "نماد",
-                    "symbolIsin": "IRO3OTHER0001", "side": 1,
+                    "symbolIsin": "IRO3OTHR0001", "side": 1,
                     "orderState": 1, "quantity": 1, "price": 200000,
                     "createDateTime": (self.now - timedelta(days=1)).isoformat(),
                 },

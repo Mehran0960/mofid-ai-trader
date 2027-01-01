@@ -18,8 +18,9 @@ from urllib.parse import urlparse
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
-from .market_sessions import classify_instrument, market_state
+from .market_sessions import TEHRAN, classify_instrument, market_state
 from .offline_order_probe import read_active_offline_order_rows
+from .ui_offline_order_submission import open_offline_order_form_with_prefilled_price
 from .order_execution import _OPEN_ORDER_STATES, _TERMINAL_ORDER_STATES, MIN_NOTIONAL_RIAL
 from .ui_order_reconciliation import classify_order_status
 from .order_form_probe import probe_order_forms
@@ -186,7 +187,7 @@ def parse_market_data_row(
 def _side(value: object) -> str:
     if isinstance(value, bool):
         return "UNKNOWN"
-    text = str(value or "").strip().casefold()
+    text = str(value if value is not None else "").strip().casefold()
     if text in {"0", "buy", "خرید"}:
         return "BUY"
     if text in {"1", "sell", "فروش"}:
@@ -262,7 +263,7 @@ def parse_online_orders(
     if not isinstance(payload, Mapping) or not isinstance(payload.get("orders"), list):
         raise BrokerSnapshotError("ONLINE_ORDER_BOOK_SCHEMA_INVALID")
     current = now or datetime.now(timezone.utc)
-    today = current.astimezone(timezone.utc).date()
+    today = current.astimezone(TEHRAN).date()
     result: list[dict[str, Any]] = []
     open_count = daily_count = unknown_count = 0
 
@@ -305,7 +306,7 @@ def parse_online_orders(
         ):
             unknown_count += 1
             continue
-        if created.date() == today:
+        if created.astimezone(TEHRAN).date() == today:
             daily_count += 1
         if state in {"OPEN", "UNKNOWN"}:
             open_count += 1
@@ -459,6 +460,8 @@ class MofidBrokerSession:
         user.fill(self._username)
         password.fill(self._password)
         submit.first.click()
+        self._username = ""
+        self._password = ""
         try:
             self.page.locator(SUCCESS_SELECTOR).first.wait_for(
                 state="visible", timeout=30_000
@@ -597,20 +600,43 @@ class MofidBrokerSession:
             raise BrokerSnapshotError("BROKER_ORDER_CHANNELS_NOT_VERIFIED")
         return channels
 
-    def snapshot(self, isin: str, *, now: datetime | None = None, inspect_ui: bool = True) -> dict[str, Any]:
-        """Produce the exact schema expected by plan_candidate_order."""
+    def snapshot(
+        self,
+        isin: str,
+        *,
+        side: str = "BUY",
+        now: datetime | None = None,
+        inspect_ui: bool = True,
+    ) -> dict[str, Any]:
+        """Produce a fresh broker snapshot; never claims a channel without UI proof."""
         instrument = self._catalogue_instrument(isin)
         if not instrument.active:
             raise BrokerSnapshotError("BROKER_INSTRUMENT_NOT_ACTIVE")
+        side = str(side).strip().upper()
+        if side not in {"BUY", "SELL"}:
+            raise BrokerSnapshotError("ORDER_SIDE_INVALID")
         quote = self._market_limits(instrument.isin)
         money = self._money()
         online = self._online_order_book(now=now)
         offline = self._offline_order_book()
         all_rows = online["rows"] + offline["rows"]
-        supported_channels = (
-            self.inspect_channels(instrument.symbol) if inspect_ui
-            else ["online", "offline"]
-        )
+        supported_channels = self.inspect_channels(instrument.symbol) if inspect_ui else []
+        prefilled_price = None
+        if inspect_ui and "offline" in supported_channels:
+            try:
+                _submit_selector, prefilled_price = open_offline_order_form_with_prefilled_price(
+                    self.page,
+                    side=side,
+                    symbol_name=instrument.symbol,
+                    timeout_ms=10_000,
+                )
+            except Exception:
+                prefilled_price = None
+            finally:
+                try:
+                    self.page.keyboard.press("Escape")
+                except Exception:
+                    pass
         current = now or datetime.now(timezone.utc)
         instrument_state = market_state(instrument.market_class, current)
         return {
@@ -632,6 +658,7 @@ class MofidBrokerSession:
             "minimum_notional_rial": quote["minimum_notional_rial"],
             "broker_reference_buy_price_rial": quote["broker_reference_buy_price_rial"],
             "broker_reference_sell_price_rial": quote["broker_reference_sell_price_rial"],
+            "broker_prefilled_price_rial": prefilled_price,
             "available_cash_toman": money["available_cash_toman"],
             "open_order_count": online["open_count"] + offline["open_count"],
             "daily_orders_count": online["daily_count"] + offline["open_count"],
@@ -664,17 +691,26 @@ class MofidBrokerSession:
                 or int(plan.quantity) > quote["max_quantity"]
             ):
                 return False
+            active_rows = online["rows"] + offline["rows"]
             if any(
                 row.get("isin") == instrument.isin and row.get("state") in {
                     "OPEN", "PARTIALLY_FILLED", "SUBMITTING", "UNKNOWN"
                 }
-                for row in online["rows"] + offline["rows"]
+                for row in active_rows
             ):
                 return False
-            required_toman = (
-                int(plan.price_rial) * int(plan.quantity) * 1.01 / 10.0
-            )
-            if required_toman > money["available_cash_toman"]:
+            if len(active_rows) >= int(plan.max_open_orders):
+                return False
+            daily_count = online["daily_count"] + offline["open_count"]
+            if daily_count >= int(plan.max_orders_per_day):
+                return False
+            notional_toman = int(plan.price_rial) * int(plan.quantity) / 10.0
+            if notional_toman > int(plan.max_order_value_toman):
+                return False
+            reserve_factor = 1.0 - float(plan.cash_reserve_pct) / 100.0
+            fee_factor = 1.0 + float(plan.fee_buffer_pct) / 100.0
+            required_toman = notional_toman * fee_factor
+            if required_toman > money["available_cash_toman"] * reserve_factor:
                 return False
             return True
         except Exception:
