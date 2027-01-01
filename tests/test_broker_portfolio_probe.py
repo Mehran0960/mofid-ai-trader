@@ -4,6 +4,7 @@ import unittest
 from mofid.broker_portfolio_probe import (
     summarise_portfolio_performance,
     summarise_portfolio_holdings_against_catalogue,
+    first_held_portfolio_symbol,
     verify_portfolio_asset_crosscheck,
 )
 
@@ -98,6 +99,36 @@ class BrokerPortfolioProbeTests(unittest.TestCase):
             result = summarise_portfolio_performance(payload)
             self.assertEqual(result["status"], "PORTFOLIO_PERFORMANCE_SCHEMA_INVALID")
             self.assertEqual(result["item_count"], 0)
+
+    def test_first_held_portfolio_symbol_requires_unambiguous_positive_holding(self):
+        structure = {
+            "tables": [{
+                "headers": ["نماد", "تعداد", "ارزش", "نماد"],
+                "rows": [
+                    ["", "", "", ""],
+                    ["سهام-الف", "0", "0", "سهام-الف"],
+                    ["صندوق-ب", "25", "100", "صندوق-ب"],
+                ],
+            }]
+        }
+        self.assertEqual("صندوق-ب", first_held_portfolio_symbol(structure))
+        self.assertIsNone(first_held_portfolio_symbol({"tables": []}))
+
+    def test_first_held_portfolio_symbol_refuses_ambiguous_or_diverged_grid(self):
+        ambiguous = {
+            "tables": [
+                {"headers": ["نماد", "تعداد"], "rows": [["الف", "10"]]},
+                {"headers": ["نماد", "تعداد"], "rows": [["ب", "20"]]},
+            ]
+        }
+        self.assertIsNone(first_held_portfolio_symbol(ambiguous))
+        diverged = {
+            "tables": [{
+                "headers": ["نماد", "تعداد", "نماد", "تعداد"],
+                "rows": [["الف", "10", "ب", "5"]],
+            }]
+        }
+        self.assertIsNone(first_held_portfolio_symbol(diverged))
 
     def test_portfolio_quantity_crosscheck_collapses_repeated_grid_columns_and_rows(self):
         headers = [
