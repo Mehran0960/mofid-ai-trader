@@ -26,10 +26,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: mofid-order-ledger-check
-  cancel-in-progress: true
-
 jobs:
   unit-tests:
     runs-on: ubuntu-latest
