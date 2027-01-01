@@ -25,6 +25,7 @@ on:
       - "tests/test_auto_order_online_executor.py"
       - ".github/workflows/auto-order-engine-v2-check.yml"
 
+
   pull_request:
     branches: [main]
     paths:
@@ -44,6 +45,7 @@ on:
       - "tests/test_always_on_health_probe.py"
       - ".github/workflows/mofid-24x7-health-watchdog.yml"
       - ".github/workflows/auto-order-engine-v2-check.yml"
+
 
   workflow_dispatch:
 
