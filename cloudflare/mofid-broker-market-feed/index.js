@@ -328,7 +328,7 @@ async function bourseViewProbe(request, env) {
   return json(await probeBourseView());
 }
 
-const HOT_HISTORY_LIMIT = 20;
+const HOT_HISTORY_LIMIT = 48;
 
 async function ensureHotMarketTable(env) {
   await env.DB.prepare(
@@ -512,17 +512,20 @@ async function ingest(request, env) {
   ).bind(identity.jti,(identity.issuedAt+MAX_TOKEN_AGE_SECONDS)*1000).run();
   if (Number(jtiResult?.meta?.changes || 0) !== 1) return json({error:"OIDC_TOKEN_REPLAYED"},409);
 
-  const slot = Math.floor(capturedAt/60000)*60000;
+  // Keep the compact intraday read model at every five-minute scan,
+  // while sampling the longer-lived archive only once per fifteen minutes.
+  const hotSlot = Math.floor(capturedAt/300000)*300000;
+  const archiveSlot = Math.floor(capturedAt/900000)*900000;
   const statements = quotes.map(q => env.DB.prepare(
     "INSERT INTO broker_market_snapshots (snapshot_slot_ms,captured_at_ms,trade_date,isin,symbol,tsetmc_ins_code,market_class,last_price,close_price,traded_value_rial,traded_shares,best_bid,best_ask,spread_pct,tsetmc_event_date,tsetmc_event_time,market_watch_age_seconds) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(snapshot_slot_ms,isin) DO UPDATE SET captured_at_ms=excluded.captured_at_ms,trade_date=excluded.trade_date,symbol=excluded.symbol,tsetmc_ins_code=excluded.tsetmc_ins_code,market_class=excluded.market_class,last_price=excluded.last_price,close_price=excluded.close_price,traded_value_rial=excluded.traded_value_rial,traded_shares=excluded.traded_shares,best_bid=excluded.best_bid,best_ask=excluded.best_ask,spread_pct=excluded.spread_pct,tsetmc_event_date=excluded.tsetmc_event_date,tsetmc_event_time=excluded.tsetmc_event_time,market_watch_age_seconds=excluded.market_watch_age_seconds"
-  ).bind(slot,capturedAt,tradeDate,q.isin,q.symbol,q.tsetmc_ins_code,q.market_class,
+  ).bind(archiveSlot,capturedAt,tradeDate,q.isin,q.symbol,q.tsetmc_ins_code,q.market_class,
     q.last_price,q.close_price,q.traded_value_rial,q.traded_shares,q.best_bid,q.best_ask,q.spread_pct,
     q.tsetmc_event_date,q.tsetmc_event_time,q.market_watch_age_seconds));
   for (let offset=0;offset<statements.length;offset+=50) {
     await env.DB.batch(statements.slice(offset,offset+50));
   }
   if (hotCacheReady) {
-    try { await updateHotMarketTable(env,quotes,slot,capturedAt,tradeDate); }
+    try { await updateHotMarketTable(env,quotes,hotSlot,capturedAt,tradeDate); }
     catch { hotCacheReady = false; }
   }
 
