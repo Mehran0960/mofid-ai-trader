@@ -45,6 +45,17 @@ assert.match(renew, /AMBIGUOUS_ORDER_STATE_BLOCKS_CONTINUOUS_AUTOMATION/);
 assert.match(renew, /live_submission_enabled = 1, global_kill_switch_active = 0, live_until = \?/);
 assert.match(renew, /CONTINUOUS_EXECUTION_LEASE_RENEWED/);
 
+const leaseExpiry = section("async expireLiveExecutionLease()", "async scheduleNextExpiry()");
+assert.match(leaseExpiry, /EXECUTION_LEASE_EXPIRED/);
+assert.match(leaseExpiry, /live_submission_enabled = 0, global_kill_switch_active = 1, live_until = NULL/);
+assert.doesNotMatch(leaseExpiry, /continuous_automation_enabled = 0/);
+const alarm = section("async alarm()", "async getStatus()");
+assert.match(alarm, /expireLiveExecutionLease/);
+const status = section("async getStatus()", "async listProfiles()");
+assert.match(status, /await this\\.expireLiveExecutionLease\\(\\)/);
+assert.match(status, /SELECT live_submission_enabled, global_kill_switch_active, continuous_automation_enabled/);
+assert.match(status, /continuous_automation_enabled: control\\.continuous_automation_enabled === 1/);
+
 const manualArm = section("async armExecution(input)", "async disarmExecution(input)");
 assert.match(manualArm, /CONTINUOUS_AUTOMATION_ENABLED_USE_LEASE_RENEWAL/);
 
