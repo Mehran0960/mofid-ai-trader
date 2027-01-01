@@ -1332,11 +1332,12 @@ export class MofidOrderLedger extends DurableObject {
       const control = this.sql().exec(
         "SELECT live_submission_enabled, global_kill_switch_active, active_profile_id, active_profile_version, live_until FROM system_control WHERE singleton = 1"
       ).one();
+      const liveUntilMs = typeof control.live_until === "string" ? Date.parse(control.live_until) : NaN;
       if (
         control.live_submission_enabled !== 1 ||
         control.global_kill_switch_active !== 0 ||
-        !control.live_until ||
-        Date.parse(control.live_until) <= Date.parse(now)
+        !Number.isFinite(liveUntilMs) ||
+        liveUntilMs <= Date.parse(now)
       ) return { ok: false, error: "LIVE_EXECUTION_NOT_ARMED" };
 
       const row = this.sql().exec(
