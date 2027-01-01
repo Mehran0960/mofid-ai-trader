@@ -67,14 +67,19 @@ def qualify_native_quote_candidates(
         except (TypeError, ValueError, OverflowError):
             continue
         offline_reference = row.get("offline_reference_eligible") is True
-        max_age = 72 * 60 * 60 if offline_reference else rules.max_quote_age_seconds
+        trade_date = row.get("market_trade_date")
+        try:
+            trade_date_valid = isinstance(trade_date, int) and not isinstance(trade_date, bool) and trade_date >= 20100101
+        except (TypeError, ValueError, OverflowError):
+            trade_date_valid = False
         if (
             not isin
             or str(row.get("market_class") or "") != market_class
             or sample_count < rules.min_samples
             or quote_age is None
             or quote_age < 0
-            or quote_age > max_age
+            or (not offline_reference and quote_age > rules.max_quote_age_seconds)
+            or (offline_reference and not trade_date_valid)
             or _finite(row, "change_1h_pct") is None
         ):
             continue
