@@ -30,6 +30,7 @@ class ExecutionAuthority:
     active_profile_matches: bool
     broker_session_verified: bool
     order_route_verified: bool
+    one_shot_order_authorized: bool = False
 
 
 @dataclass(frozen=True)
@@ -129,13 +130,22 @@ def execute_offline_buy_once(
             intent_id or "unknown",
         )
 
-    if (
-        authority.live_submission_enabled is not True
-        or authority.global_kill_switch_active is not False
-        or authority.active_profile_matches is not True
-        or authority.broker_session_verified is not True
-        or authority.order_route_verified is not True
-    ):
+    if authority.one_shot_order_authorized is True:
+        authority_valid = (
+            authority.live_submission_enabled is False
+            and authority.global_kill_switch_active is True
+            and authority.broker_session_verified is True
+            and authority.order_route_verified is True
+        )
+    else:
+        authority_valid = (
+            authority.live_submission_enabled is True
+            and authority.global_kill_switch_active is False
+            and authority.active_profile_matches is True
+            and authority.broker_session_verified is True
+            and authority.order_route_verified is True
+        )
+    if not authority_valid:
         return UiExecutionResult(
             "BLOCKED", "LIVE_EXECUTION_AUTHORITY_NOT_VERIFIED", intent_id
         )
