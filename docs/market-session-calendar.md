@@ -28,4 +28,4 @@ Last reviewed: 2027-01-01. These are baseline sessions, not a substitute for the
 - Sana report republished on 2026-12-29: https://taminmali.com/news/n-718/
 - Tasnim, energy-market schedule effective 2026-04-19 (1405/01/30): https://www.tasnimnews.ir/fa/news/1405/01/29/3568141/
 - Current broker schedule summary (updated 2026-12-31): https://idbr.ir/market-hours
-- Tasnim report on extended-hours investment funds: https://www.tasnimnews.ir/fa/news/1405/07/16/
+- Tasnim report on extended-hours investment funds: https://www.tasnimnews.ir/fa/news/1405/07/03/3705567/
