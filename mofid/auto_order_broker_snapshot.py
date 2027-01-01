@@ -61,8 +61,12 @@ def minimum_notional_for_instrument(market_class: str, metadata: str = "") -> in
     description = str(metadata or "").casefold()
     if any(token in description for token in ("بازار پایه", "پایه فرابورس", "base market")):
         return 50_000_000
-    if str(market_class).strip().lower() in {
-        "fixed_income", "extended_fund", "gold_silver"
+    explicit_fund = any(
+        token in description
+        for token in ("صندوق", "etf", "investment fund", "fund unit")
+    )
+    if explicit_fund or str(market_class).strip().lower() in {
+        "extended_fund", "gold_silver"
     }:
         return 1_000_000
     return MIN_NOTIONAL_RIAL
