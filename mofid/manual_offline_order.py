@@ -413,70 +413,11 @@ def submit_manual_offline_once(
     pre_submit_validate,
     manual_confirmation: bool,
 ) -> str:
-    """Prepare a verified offline ticket, click once, and verify a new draft ID."""
-    if manual_confirmation is not True:
-        raise RuntimeError("MANUAL_ORDER_CONFIRMATION_REQUIRED")
-    if baseline_verified is not True:
-        raise RuntimeError("OFFLINE_ORDER_BASELINE_NOT_VERIFIED")
-    if decision.allowed is not True or decision.quantity != EXPECTED_QUANTITY:
-        raise RuntimeError("MANUAL_ORDER_DECISION_INVALID")
-    if draft.side != "BUY" or not ISIN_PATTERN.fullmatch(str(draft.isin or "").upper()):
-        raise RuntimeError("MANUAL_ORDER_IDENTITY_MISMATCH")
-    before_ids = validate_offline_baseline(before_rows, draft.isin)
-    for row in before_rows:
-        if (
-            str(row.get("symbol_isin") or "").strip().upper() == draft.isin.upper()
-            and _is_buy_side(row.get("side"))
-        ):
-            raise RuntimeError("AN_ACTIVE_AYAR_BUY_ORDER_ALREADY_EXISTS")
-
-    submit_selector = _prepare_offline_order_form(
-        page, draft, decision, timeout_ms=10_000
+    """Retired direct submit helper. It cannot access UI or place an order."""
+    from .order_execution import LiveTradingDisabled
+    raise LiveTradingDisabled(
+        "LEGACY_MANUAL_OFFLINE_SUBMIT_DISABLED_USE_UNIFIED_ORDER_ENGINE"
     )
-    # Re-read same-day funds, live broker limits and open orders after the form
-    # is prepared and immediately before the single irreversible click.
-    try:
-        revalidated = pre_submit_validate()
-    except Exception:
-        revalidated = False
-    if revalidated is not True:
-        raise RuntimeError("OFFLINE_PRE_SUBMIT_REVALIDATION_FAILED")
-
-    # Irreversible action: one click only. Any uncertainty stops the workflow.
-    try:
-        submit = page.locator(submit_selector)
-        if submit.count() != 1 or not submit.first.is_visible() or not submit.first.is_enabled():
-            raise RuntimeError("OFFLINE_SUBMIT_CONTROL_NOT_UNIQUE")
-        submit.first.click(timeout=10_000)
-    except Exception as exc:
-        raise OrderSubmissionUncertain("OFFLINE_SUBMIT_OUTCOME_UNCERTAIN_DO_NOT_RETRY") from exc
-
-    try:
-        observed = reconcile()
-    except Exception as exc:
-        raise OrderSubmissionUncertain("OFFLINE_ORDER_RECONCILIATION_FAILED_DO_NOT_RETRY") from exc
-
-    if not isinstance(observed, list):
-        raise OrderSubmissionUncertain("OFFLINE_ORDER_LIST_INVALID_AFTER_CLICK_DO_NOT_RETRY")
-
-    matches = []
-    for row in observed:
-        if not isinstance(row, Mapping):
-            continue
-        draft_id = str(row.get("draft_id") or "").strip()
-        if (
-            draft_id
-            and draft_id not in before_ids
-            and str(row.get("symbol_isin") or "").strip().upper() == draft.isin.upper()
-            and _is_buy_side(row.get("side"))
-            and row.get("volume") == int(decision.quantity)
-            and row.get("price") == int(draft.price)
-        ):
-            matches.append(row)
-
-    if len(matches) != 1:
-        raise OrderSubmissionUncertain("NEW_OFFLINE_ORDER_NOT_UNIQUELY_VERIFIED_DO_NOT_RETRY")
-    return str(matches[0]["draft_id"])
 
 
 def main() -> int:

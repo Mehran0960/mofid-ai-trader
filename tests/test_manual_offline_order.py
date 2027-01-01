@@ -7,10 +7,32 @@ from mofid.manual_offline_order import (
     select_ayar_symbol,
     validate_manual_intent,
     validate_offline_baseline,
+    submit_manual_offline_once,
 )
 
 
 class ManualOfflineOrderTests(unittest.TestCase):
+    def test_retired_manual_submit_helper_is_hard_disabled_before_page_access(self):
+        from mofid.order_execution import LiveTradingDisabled
+
+        class NeverTouchPage:
+            def locator(self, selector):
+                raise AssertionError("legacy helper must not inspect the UI")
+
+        with self.assertRaisesRegex(
+            LiveTradingDisabled, "LEGACY_MANUAL_OFFLINE_SUBMIT_DISABLED"
+        ):
+            submit_manual_offline_once(
+                NeverTouchPage(),
+                draft=None,
+                decision=None,
+                before_rows=[],
+                baseline_verified=True,
+                reconcile=lambda: [],
+                pre_submit_validate=lambda: True,
+                manual_confirmation=True,
+            )
+
     def test_resolves_exact_active_ayar_symbol_from_live_catalogue(self):
         row = {
             "symbolIsin": "IRTKMOFD0001",
