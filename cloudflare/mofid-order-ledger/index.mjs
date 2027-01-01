@@ -9,7 +9,7 @@ const EXPECTED = Object.freeze({
   ref: "refs/heads/main",
   subject: "repo:Mehran0960/mofid-ai-trader:ref:refs/heads/main",
   workflowRef: "Mehran0960/mofid-ai-trader/.github/workflows/mofid-order-ledger-check.yml@refs/heads/main",
-  eventName: "workflow_dispatch",
+  eventNames: new Set(["workflow_dispatch", "push"]),
 });
 
 const ACTIVE_ORDER_STATUSES = [
@@ -128,7 +128,7 @@ async function verifyGithubActionsToken(request) {
     claims.ref !== EXPECTED.ref ||
     claims.sub !== EXPECTED.subject ||
     claims.workflow_ref !== EXPECTED.workflowRef ||
-    claims.event_name !== EXPECTED.eventName
+    !EXPECTED.eventNames.has(claims.event_name)
   ) return false;
 
   let jwk;
