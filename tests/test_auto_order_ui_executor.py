@@ -171,6 +171,7 @@ class AutoOrderUiExecutorTests(unittest.TestCase):
             result = execute_offline_buy_once(
                 page, object(), "token", plan(), limits(), [], authority(),
                 begin_submission=lambda *_: True,
+                pre_submit_revalidate=lambda _plan: True,
                 record_result=lambda i, s, r, *extra: events.append((s, r, *extra)),
                 reconcile_attempts=3,
                 sleeper=lambda _seconds: None,
