@@ -170,7 +170,6 @@ class LiveOpportunityTests(unittest.TestCase):
         result = engine.rank(
             now=after_close,
             allow_closed_market_reference=True,
-            max_offline_reference_age_seconds=72 * 60 * 60,
         )
         self.assertEqual(len(result), 1)
         self.assertTrue(result[0]["offline_reference_eligible"])
