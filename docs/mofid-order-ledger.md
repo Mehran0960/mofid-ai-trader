@@ -12,9 +12,9 @@ The Worker is deployed as `mofid-order-ledger` and uses a SQLite-backed Durable 
 
 - `mofid/unified_order_engine.py`: common online/offline validation gateway. It requires fresh timestamped evidence, instrument identity, channel support, price/lot constraints, cash or holdings, risk approval, duplicate checks and kill switch.
 - `mofid/order_ledger_rules.mjs`: shared order-state model, intent validation and filter-profile validation.
-- `mofid/order_ledger_client.py`: Python control-plane client. In GitHub Actions it requests a short-lived OIDC token at runtime; it stores no permanent API token.
+- `mofid/order_ledger_client.py`: Python control-plane client.\n- `mofid/order_ledger_bridge.py`: the safe one-way bridge from a passing `ExecutionPlan` and typed `ExecutionEvidence` to a stored ledger intent. It sends a digest of the evidence, not the cash/holding details themselves. In GitHub Actions it requests a short-lived OIDC token at runtime; it stores no permanent API token.
 - `cloudflare/mofid-order-ledger/index.mjs`: authenticated Worker API and one SQLite-backed Durable Object. It serializes reservations and state changes for one Mofid account.
-- `tests/order_ledger_rules.test.mjs` and `tests/test_order_ledger_client.py`: deterministic unit tests.
+- `tests/order_ledger_rules.test.mjs` and `tests/test_order_ledger_client.py` / `tests/test_order_ledger_bridge.py`: deterministic unit tests.
 
 ## Authentication
 
