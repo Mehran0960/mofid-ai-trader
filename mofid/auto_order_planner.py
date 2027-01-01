@@ -12,9 +12,7 @@ import hashlib
 import json
 from typing import Any, Mapping, Sequence
 
-from .auto_order_profile import (
-    AutoOrderProfile, evaluate_candidate, OFFLINE_REFERENCE_MAX_AGE_SECONDS,
-)
+from .auto_order_profile import AutoOrderProfile, evaluate_candidate
 
 
 OPEN_STATES = frozenset({
@@ -159,10 +157,11 @@ def plan_candidate_order(
         channel == "offline" and broker.get("market_state") == "CLOSED"
     )
     maximum_snapshot_age = (
-        OFFLINE_REFERENCE_MAX_AGE_SECONDS
-        if offline_snapshot else profile.risk.quote_max_age_seconds
+        None if offline_snapshot else profile.risk.quote_max_age_seconds
     )
-    if age < 0 or age > maximum_snapshot_age:
+    if age < 0 or (
+        maximum_snapshot_age is not None and age > maximum_snapshot_age
+    ):
         return _fail("BROKER_SNAPSHOT_STALE_OR_FUTURE")
     if offline_snapshot and not _positive_int(broker.get("broker_prefilled_price_rial")):
         return _fail("ORDER_PRICE_UNAVAILABLE")
