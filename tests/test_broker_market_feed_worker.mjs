@@ -5,7 +5,7 @@ const worker=await import("data:text/javascript;base64,"+Buffer.from(source).toS
 const sampleRows=[
  {isin:"ISIN1",market_class:"equity",trade_date:20261230,captured_at_ms:1000},
  {isin:"ISIN1",market_class:"equity",trade_date:20261230,captured_at_ms:2000},
- {isin:"ISIN2",market_class:"gold_silver",trade_date:20261230,captured_at_ms:3000}
+ {isin:"ISIN2",market_class:"gold_silver",trade_date:20261229,captured_at_ms:3000}
 ];
 function mockEnv(){const calls=[];return {calls,DB:{prepare(sql){return {
  first:async()=>{calls.push({sql,args:[]});return {trade_date:20261230}},
@@ -18,27 +18,31 @@ function mockEnv(){const calls=[];return {calls,DB:{prepare(sql){return {
  assert.equal(r.status,200);assert.equal(b.purpose,"PUBLIC_PRICE_HISTORY_FOR_OPPORTUNITY_WATCH_ONLY");
  assert.equal(b.execution_authorized,false);assert.equal(b.live_orders_enabled,false);
  assert.equal(b.row_count,3);assert.equal(b.symbol_count,2);assert.equal(b.trade_date,20261230);
- assert.equal(b.reference_mode,"LATEST_ACTUAL_TRADE_SESSION_UNTIL_NEXT_SESSION");
+ assert.equal(b.reference_mode,"LATEST_TRADE_SESSION_PER_INSTRUMENT_UNTIL_ITS_NEXT_SESSION");
  assert.equal(b.symbol_limit,200);assert.equal(b.samples_per_symbol,40);assert.equal(env.calls.length,2);
  assert.match(env.calls[0].sql,/MAX\(trade_date\)/);
  assert.match(env.calls[1].sql,/ROW_NUMBER\(\) OVER/);
- assert.equal(env.calls[1].args[0],20261230);assert.equal(env.calls[1].args[2],200);
- assert.equal(env.calls[1].args[3],20261230);assert.equal(env.calls[1].args[4],40);
- assert.ok(Number.isInteger(env.calls[1].args[1]));
+ assert.match(env.calls[1].sql,/PARTITION BY isin\s+ORDER BY trade_date DESC/);
+ assert.match(env.calls[1].sql,/t\.trade_date=b\.trade_date/);
+ assert.equal(env.calls[1].args[1],200);
+ assert.equal(env.calls[1].args[2],40);
+ assert.ok(Number.isInteger(env.calls[1].args[0]));
  assert.match(env.calls[1].sql,/PARTITION BY market_class/);
  assert.match(env.calls[1].sql,/'gold_silver' THEN 60/);
  assert.equal(b.selection_policy,"CLASS_STRATIFIED_ROTATING_TURNOVER");
  assert.equal(b.selected_class_symbol_counts.equity,1);
  assert.equal(b.selected_class_symbol_counts.gold_silver,1);
+ assert.equal(b.selected_class_session_date_counts.equity,1);
+ assert.equal(b.selected_class_session_date_counts.gold_silver,1);
 }
 {
  const env=mockEnv();
  const r=await worker.default.fetch(new Request("https://worker.test/opportunity-history?hours=9999&symbols=9999&samples=1"),env);
  const b=await r.json();
  assert.equal(b.trade_date,20261230);assert.equal(b.symbol_limit,300);assert.equal(b.samples_per_symbol,6);
- assert.equal(env.calls[1].args[2],300);assert.equal(env.calls[1].args[4],6);
+ assert.equal(env.calls[1].args[1],300);assert.equal(env.calls[1].args[2],6);
  assert.ok(Number.isInteger(env.calls[1].args[1]));
- assert.equal(b.reference_mode,"LATEST_ACTUAL_TRADE_SESSION_UNTIL_NEXT_SESSION");
+ assert.equal(b.reference_mode,"LATEST_TRADE_SESSION_PER_INSTRUMENT_UNTIL_ITS_NEXT_SESSION");
  assert.equal(b.selection_policy,"CLASS_STRATIFIED_ROTATING_TURNOVER");
 }
 {
@@ -46,7 +50,7 @@ function mockEnv(){const calls=[];return {calls,DB:{prepare(sql){return {
  const r=await worker.default.fetch(new Request("https://worker.test/opportunity-history",{method:"POST"}),env);
  assert.equal(r.status,405);assert.equal(env.calls.length,0);
 }
-assert.match(source,/trade_date < \(SELECT COALESCE\(MAX\(trade_date\),0\) FROM broker_market_snapshots\)/);
+assert.match(source,/trade_date < \(SELECT COALESCE\(MAX\(newer\.trade_date\),0\) FROM broker_market_snapshots newer WHERE newer\.isin = broker_market_snapshots\.isin\)/);
 
 {
  const originalFetch = globalThis.fetch;

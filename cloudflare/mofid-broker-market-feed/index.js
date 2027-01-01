@@ -387,11 +387,13 @@ async function ingest(request, env) {
 
   // Opportunistic retention cleanup, no additional scheduled trigger required.
   if (new Date(now).getUTCMinutes() === 0) {
-    // Retain every sample from the latest actual trade session indefinitely.
-    // Older sessions remain bounded by RETENTION_DAYS; this preserves an
-    // after-hours reference across weekends and extended market holidays.
+    // Retain the latest actual trade session for EACH instrument indefinitely.
+    // Other instruments may trade on later/earlier calendar days; a global
+    // latest date must not expire a symbol whose own market has not reopened.
+    // Older sessions are bounded by RETENTION_DAYS only when that same ISIN
+    // has a newer trade_date.
     await env.DB.prepare(
-      "DELETE FROM broker_market_snapshots WHERE captured_at_ms < ? AND trade_date < (SELECT COALESCE(MAX(trade_date),0) FROM broker_market_snapshots)"
+      "DELETE FROM broker_market_snapshots WHERE captured_at_ms < ? AND trade_date < (SELECT COALESCE(MAX(newer.trade_date),0) FROM broker_market_snapshots newer WHERE newer.isin = broker_market_snapshots.isin)"
     ).bind(now-RETENTION_DAYS*86400000).run();
     await env.DB.prepare("DELETE FROM broker_ingest_jti WHERE expires_at_ms < ?")
       .bind(now).run();
@@ -571,9 +573,9 @@ export default {
     if (url.pathname === "/opportunity-history") {
       const symbolLimit = Math.max(20, Math.min(300, Number(url.searchParams.get("symbols")) || 300));
       const samples = Math.max(6, Math.min(40, Number(url.searchParams.get("samples")) || 40));
-      // Select the latest real trade_date, not a rolling wall-clock window.
-      // During a closed market this remains the most recent session no matter
-      // how long the exchange holiday/weekend lasts.
+      // The response-level date is diagnostic only. Every ISIN chooses its
+      // own most recent real trade session and keeps that reference until
+      // that same instrument records a newer trade_date.
       const latest = await env.DB.prepare(
         "SELECT MAX(trade_date) AS trade_date FROM broker_market_snapshots"
       ).first();
@@ -590,12 +592,15 @@ export default {
       const result = await env.DB.prepare(`
         WITH latest_ranked AS (
           SELECT isin,COALESCE(NULLIF(market_class,''),'instrument_specific') AS market_class,
-            traded_value_rial,captured_at_ms,
-            ROW_NUMBER() OVER (PARTITION BY isin ORDER BY captured_at_ms DESC,snapshot_slot_ms DESC) AS latest_rank
-          FROM broker_market_snapshots WHERE trade_date=?
+            traded_value_rial,captured_at_ms,trade_date,
+            ROW_NUMBER() OVER (
+              PARTITION BY isin
+              ORDER BY trade_date DESC,captured_at_ms DESC,snapshot_slot_ms DESC
+            ) AS latest_rank
+          FROM broker_market_snapshots
         ),
         class_ranked AS (
-          SELECT isin,market_class,traded_value_rial,captured_at_ms,
+          SELECT isin,market_class,trade_date,traded_value_rial,captured_at_ms,
             ROW_NUMBER() OVER (PARTITION BY market_class ORDER BY traded_value_rial DESC,captured_at_ms DESC,isin) AS class_rank,
             COUNT(*) OVER (PARTITION BY market_class) AS class_count,
             ROW_NUMBER() OVER (ORDER BY traded_value_rial DESC,captured_at_ms DESC,isin) AS global_rank
@@ -625,7 +630,7 @@ export default {
           FROM rotated_rows
         ),
         top_symbols AS (
-          SELECT isin,market_class FROM prioritised_rows
+          SELECT isin,market_class,trade_date FROM prioritised_rows
           ORDER BY class_bucket,global_rank LIMIT ?
         ),
         history_ranked AS (
@@ -634,29 +639,36 @@ export default {
             b.traded_value_rial,b.traded_shares,b.best_bid,b.best_ask,b.spread_pct,
             b.tsetmc_event_date,b.tsetmc_event_time,b.market_watch_age_seconds,
             ROW_NUMBER() OVER (PARTITION BY b.isin ORDER BY b.captured_at_ms DESC,b.snapshot_slot_ms DESC) AS sample_rank
-          FROM broker_market_snapshots b INNER JOIN top_symbols t ON t.isin=b.isin
-          WHERE b.trade_date=?
+          FROM broker_market_snapshots b
+          INNER JOIN top_symbols t ON t.isin=b.isin AND t.trade_date=b.trade_date
         )
         SELECT * FROM history_ranked WHERE sample_rank<=? ORDER BY captured_at_ms ASC,isin ASC
-      `).bind(tradeDate,rotationSlot,symbolLimit,tradeDate,samples).all();
+      `).bind(rotationSlot,symbolLimit,samples).all();
       const rows = result.results || [];
       const classSymbols = {};
       const symbolsByClass = new Map();
+      const sessionsByClass = {};
       for (const row of rows) {
         const marketClass = String(row.market_class || "instrument_specific");
         if (!symbolsByClass.has(marketClass)) symbolsByClass.set(marketClass, new Set());
         symbolsByClass.get(marketClass).add(row.isin);
+        if (!sessionsByClass[marketClass]) sessionsByClass[marketClass] = new Set();
+        sessionsByClass[marketClass].add(Number(row.trade_date));
       }
       for (const [marketClass, isins] of symbolsByClass) classSymbols[marketClass] = isins.size;
+      const sessionCounts = Object.fromEntries(
+        Object.entries(sessionsByClass).map(([marketClass, dates]) => [marketClass, dates.size])
+      );
       return json({
         rows,
         trade_date: tradeDate,
-        reference_mode: "LATEST_ACTUAL_TRADE_SESSION_UNTIL_NEXT_SESSION",
+        reference_mode: "LATEST_TRADE_SESSION_PER_INSTRUMENT_UNTIL_ITS_NEXT_SESSION",
         symbol_limit: symbolLimit,
         samples_per_symbol: samples,
         row_count: rows.length,
         symbol_count: new Set(rows.map(row => row.isin)).size,
         selected_class_symbol_counts: classSymbols,
+        selected_class_session_date_counts: sessionCounts,
         selection_policy: "CLASS_STRATIFIED_ROTATING_TURNOVER",
         rotation_slot: rotationSlot,
         latest_snapshot_ms: rows.reduce((v,row) => Math.max(v,Number(row.captured_at_ms)||0),0)||null,
