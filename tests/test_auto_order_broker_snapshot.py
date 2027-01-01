@@ -113,6 +113,21 @@ class BrokerSnapshotParserTests(unittest.TestCase):
                 ],
             )
 
+    def test_offline_market_data_can_be_older_than_any_wall_clock_ttl(self):
+        stale_headers = {
+            "date": format_datetime(self.now - timedelta(days=10), usegmt=True),
+            "age": "0",
+        }
+        result = parse_market_data_row(
+            self.market_payload(),
+            isin="IRO3AYAR0001",
+            headers=stale_headers,
+            now=self.now,
+            max_age_seconds=None,
+            minimum_notional_rial=1_000_000,
+        )
+        self.assertEqual(10 * 24 * 60 * 60, result["quote_age_seconds"])
+
     def test_market_class_specific_minimum_notional(self):
         self.assertEqual(1_000_000, minimum_notional_for_instrument("gold_silver"))
         self.assertEqual(
