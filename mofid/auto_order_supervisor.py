@@ -232,6 +232,13 @@ def run_supervisor(
     if not isinstance(ledger_status, Mapping):
         return _safe_result("BLOCKED", reason="ORDER_LEDGER_STATUS_INVALID")
 
+    continuous_mode = ledger_status.get("continuous_automation_enabled") is True
+    if not continuous_mode:
+        if ledger_status.get("global_kill_switch_active") is not False:
+            return _safe_result("LIVE_EXECUTION_DISARMED", reason="GLOBAL_KILL_SWITCH_ACTIVE")
+        if ledger_status.get("live_submission_enabled") is not True:
+            return _safe_result("LIVE_EXECUTION_DISARMED", reason="LIVE_SUBMISSION_NOT_ARMED")
+
     try:
         profile = _active_profile(ledger_status, profiles_response)
     except Exception as exc:
@@ -244,7 +251,6 @@ def run_supervisor(
     if not in_runner_window(current) and not in_offline_order_window(current):
         return _safe_result("OUTSIDE_MARKET_RUNNER_WINDOW", reason="NO_APPROVED_TRADING_SESSION")
 
-    continuous_mode = ledger_status.get("continuous_automation_enabled") is True
     if continuous_mode:
         try:
             lease = selected_client.renew_continuous_execution_lease(
@@ -273,10 +279,6 @@ def run_supervisor(
         ledger_status["live_submission_enabled"] = True
         ledger_status["global_kill_switch_active"] = False
         ledger_status["live_until"] = lease.get("live_until")
-    elif ledger_status.get("global_kill_switch_active") is not False:
-        return _safe_result("LIVE_EXECUTION_DISARMED", reason="GLOBAL_KILL_SWITCH_ACTIVE")
-    elif ledger_status.get("live_submission_enabled") is not True:
-        return _safe_result("LIVE_EXECUTION_DISARMED", reason="LIVE_SUBMISSION_NOT_ARMED")
 
     selected_username = username if username is not None else os.environ.get("MOFID_USERNAME", "")
     selected_password = password if password is not None else os.environ.get("MOFID_PASSWORD", "")
