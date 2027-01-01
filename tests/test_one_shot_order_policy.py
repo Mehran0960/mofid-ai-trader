@@ -48,6 +48,7 @@ class OneShotOrderPolicyTests(unittest.TestCase):
             result = evaluate_smart_order_eligibility(
                 side="BUY", order_value_rial=value, market_state="OPEN",
                 market_class="equity", ipo_age_days=10, queue_state="NONE",
+                agreement_confirmed=True, same_side_order_exists=False,
             )
             self.assertTrue(result.allowed, result.reason_code)
 
@@ -60,6 +61,34 @@ class OneShotOrderPolicyTests(unittest.TestCase):
             self.assertFalse(result.allowed)
             self.assertEqual("SMART_ORDER_VALUE_OUTSIDE_MOFID_LIMITS", result.reason_code)
 
+
+    def test_smart_order_requires_agreement_and_no_existing_same_side_order(self):
+        base = dict(
+            side="BUY", order_value_rial=1_000_000_000,
+            market_state="OPEN", market_class="equity",
+            ipo_age_days=10, queue_state="NONE",
+        )
+        missing_agreement = evaluate_smart_order_eligibility(
+            **base, agreement_confirmed=False, same_side_order_exists=False
+        )
+        self.assertFalse(missing_agreement.allowed)
+        self.assertEqual("SMART_ORDER_AGREEMENT_NOT_CONFIRMED", missing_agreement.reason_code)
+        duplicate = evaluate_smart_order_eligibility(
+            **base, agreement_confirmed=True, same_side_order_exists=True
+        )
+        self.assertFalse(duplicate.allowed)
+        self.assertEqual("SMART_ORDER_ALREADY_EXISTS_FOR_SYMBOL_AND_SIDE", duplicate.reason_code)
+
+    def test_smart_order_rejects_unverified_asset_class(self):
+        result = evaluate_smart_order_eligibility(
+            side="BUY", order_value_rial=1_000_000_000,
+            market_state="OPEN", market_class="commodity_receipt",
+            ipo_age_days=10, queue_state="NONE",
+            agreement_confirmed=True, same_side_order_exists=False,
+        )
+        self.assertFalse(result.allowed)
+        self.assertEqual("SMART_ORDER_ASSET_CLASS_NOT_VERIFIED", result.reason_code)
+
     def test_smart_order_rejects_closed_market_options_recent_ipo_and_queue(self):
         scenarios = [
             ({"market_state": "CLOSED"}, "SMART_ORDERS_NOT_ALLOWED_OUTSIDE_CONTINUOUS_SESSION"),
@@ -71,7 +100,8 @@ class OneShotOrderPolicyTests(unittest.TestCase):
             params = dict(
                 side="BUY", order_value_rial=1_000_000_000,
                 market_state="OPEN", market_class="equity",
-                ipo_age_days=10, queue_state="NONE",
+                ipo_age_days=10, queue_state="NONE", agreement_confirmed=True,
+                same_side_order_exists=False,
             )
             params.update(change)
             result = evaluate_smart_order_eligibility(**params)
