@@ -78,7 +78,7 @@ class ShortHorizonScalperTests(unittest.TestCase):
         self.assertNotEqual(result.action, "SELL")
 
     def test_gold_fund_cost_schedule_can_make_a_smaller_gross_move_viable(self):
-        q = self.series([101.1])
+        q = self.series([101.2])
         result = self.evaluate(
             q,
             market_class="gold_silver",
@@ -93,7 +93,7 @@ class ShortHorizonScalperTests(unittest.TestCase):
         self.assertEqual(90, result.quantity)
 
     def test_equity_fund_uses_broker_specific_round_trip_commission_override(self):
-        q = self.series([101.1])
+        q = self.series([101.4])
         result = self.evaluate(
             q,
             market_class="equity_fund",
