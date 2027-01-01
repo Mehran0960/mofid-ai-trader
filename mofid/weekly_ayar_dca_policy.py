@@ -19,8 +19,8 @@ MAX_QUOTE_AGE_SECONDS = 10
 MAX_SPREAD_PCT = 1.0
 CASH_BUFFER_BPS = 100
 
-# AYAR follows the shared gold/silver commodity-ETF calendar:
-# Saturday-Wednesday 12:00-18:00; Thursday 12:00-15:00.
+# AYAR is a gold ETF: Saturday-Wednesday 12:00-18:00.
+# Thursday 12:00-15:00 applies to commodity certificates, not the ETF.
 # DCA adds a five-minute safety buffer at both ends.
 GOLD_SILVER_SCHEDULE = SCHEDULES["gold_silver"]
 SESSION_BUFFER = timedelta(minutes=5)
@@ -65,12 +65,8 @@ def is_dca_evaluation_window(now: datetime) -> bool:
         datetime.combine(local.date(), GOLD_SILVER_SCHEDULE.open_start, tzinfo=TEHRAN)
         + SESSION_BUFFER
     ).time()
-    if local.weekday() == 3:
-        close_time = GOLD_SILVER_SCHEDULE.thursday_close or GOLD_SILVER_SCHEDULE.close
-    else:
-        close_time = GOLD_SILVER_SCHEDULE.close
     close_before_buffer = (
-        datetime.combine(local.date(), close_time, tzinfo=TEHRAN)
+        datetime.combine(local.date(), GOLD_SILVER_SCHEDULE.close, tzinfo=TEHRAN)
         - SESSION_BUFFER
     ).time()
     local_clock = local.time().replace(tzinfo=None)
@@ -100,7 +96,7 @@ def calculate_weekly_order(
     symbol: str,
     best_ask_rial: int,
     best_bid_rial: int,
-    quote_age_seconds: float,
+    quote_response_age_seconds: float,
     low_allowed_price_rial: int,
     high_allowed_price_rial: int,
     price_tick_size_rial: int,
@@ -129,10 +125,13 @@ def calculate_weekly_order(
         raise DcaPolicyError("NEGATIVE_BROKER_VALUE")
     if best_ask_rial <= 0 or best_bid_rial <= 0 or best_bid_rial > best_ask_rial:
         raise DcaPolicyError("INVALID_BEST_BID_ASK")
-    if quote_age_seconds < 0 or not math.isfinite(float(quote_age_seconds)):
-        raise DcaPolicyError("INVALID_QUOTE_AGE")
-    if quote_age_seconds > MAX_QUOTE_AGE_SECONDS:
-        raise DcaPolicyError("STALE_BROKER_QUOTE")
+    if (
+        quote_response_age_seconds < 0
+        or not math.isfinite(float(quote_response_age_seconds))
+    ):
+        raise DcaPolicyError("INVALID_QUOTE_RESPONSE_AGE")
+    if quote_response_age_seconds > MAX_QUOTE_AGE_SECONDS:
+        raise DcaPolicyError("STALE_BROKER_RESPONSE")
     spread_pct = (best_ask_rial - best_bid_rial) * 100.0 / best_ask_rial
     if spread_pct > MAX_SPREAD_PCT:
         raise DcaPolicyError("SPREAD_TOO_WIDE")
