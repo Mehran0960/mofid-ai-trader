@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   public-control-plane-health:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.actor == 'Mehran0960'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.actor == 'Mehran0960') || (github.event_name == 'push' && github.actor == 'Mehran0960'))
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
