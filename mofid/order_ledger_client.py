@@ -123,6 +123,64 @@ class MofidOrderLedgerClient:
     def profiles(self) -> dict[str, Any]:
         return self._request("GET", "/v1/profiles")
 
+    def diagnostic(self) -> dict[str, Any]:
+        """Return a non-sensitive execution-control and active-profile summary."""
+        status = self.status()
+        profile_response = self.profiles()
+        active = status.get("active_filter_profile")
+        rows = profile_response.get("profiles") if isinstance(profile_response, dict) else None
+        if not isinstance(rows, list):
+            rows = []
+        active_row = None
+        if isinstance(active, dict):
+            for row in rows:
+                if (
+                    isinstance(row, dict)
+                    and row.get("profile_id") == active.get("profile_id")
+                    and row.get("version") == active.get("version")
+                    and row.get("status") == "ACTIVE"
+                ):
+                    active_row = row
+                    break
+        config = active_row.get("config") if isinstance(active_row, dict) else None
+        if not isinstance(config, dict):
+            config = {}
+        sizing = config.get("sizing") if isinstance(config.get("sizing"), dict) else {}
+        risk = config.get("risk") if isinstance(config.get("risk"), dict) else {}
+        filters = config.get("filters")
+        return {
+            "live_submission_enabled": status.get("live_submission_enabled") is True,
+            "global_kill_switch_active": status.get("global_kill_switch_active") is True,
+            "live_until": status.get("live_until"),
+            "active_filter_profile": (
+                {
+                    "profile_id": active.get("profile_id"),
+                    "version": active.get("version"),
+                    "name": active_row.get("name"),
+                    "enabled": config.get("enabled") is True,
+                    "market_classes": config.get("market_classes") if isinstance(config.get("market_classes"), list) else [],
+                    "sides": config.get("sides") if isinstance(config.get("sides"), list) else [],
+                    "channel_policy": config.get("channel_policy"),
+                    "price_policy": config.get("price_policy"),
+                    "sizing": {
+                        "mode": sizing.get("mode"),
+                        "value_toman": sizing.get("value"),
+                    },
+                    "filter_count": len(filters) if isinstance(filters, list) else 0,
+                    "risk": {
+                        key: risk.get(key) for key in (
+                            "max_order_value_toman", "max_orders_per_day",
+                            "max_open_orders", "max_open_orders_per_symbol",
+                            "cash_reserve_pct", "quote_max_age_seconds", "fee_buffer_pct",
+                        ) if key in risk
+                    },
+                }
+                if active_row is not None else None
+            ),
+            "order_counts": status.get("order_counts", []),
+            "execution_capability": status.get("execution_capability"),
+        }
+
     def save_profile_draft(self, profile: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/v1/profiles/draft", profile)
 
@@ -195,11 +253,16 @@ class MofidOrderLedgerClient:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Mofid order-ledger control client (no broker writes)")
-    parser.add_argument("command", choices=("status", "profiles"))
+    parser.add_argument("command", choices=("status", "profiles", "diagnostic"))
     args = parser.parse_args()
     try:
         client = MofidOrderLedgerClient()
-        result = client.status() if args.command == "status" else client.profiles()
+        if args.command == "status":
+            result = client.status()
+        elif args.command == "profiles":
+            result = client.profiles()
+        else:
+            result = client.diagnostic()
     except OrderLedgerError as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return 2
