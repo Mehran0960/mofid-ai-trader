@@ -143,6 +143,23 @@ class OrderLedgerClientTests(unittest.TestCase):
         )
 
     @patch("mofid.order_ledger_client.urlopen")
+    def test_one_shot_readback_uses_exact_request_id_route(self, mocked):
+        mocked.return_value = FakeResponse({
+            "ok": True,
+            "order": {"request_id": "oneshot_123456", "status": "ACKNOWLEDGED"},
+            "events": [],
+        })
+        client = MofidOrderLedgerClient("https://ledger.example.test", token="oidc.jwt")
+        result = client.get_one_shot_order("oneshot_123456")
+        self.assertEqual("ACKNOWLEDGED", result["order"]["status"])
+        request = mocked.call_args.args[0]
+        self.assertEqual(
+            "https://ledger.example.test/v1/one-shot/oneshot_123456",
+            request.full_url,
+        )
+        self.assertEqual("GET", request.method)
+
+    @patch("mofid.order_ledger_client.urlopen")
     def test_arm_requires_explicit_confirmation_and_uses_fixed_ten_minute_phrase(self, mocked):
         mocked.return_value = FakeResponse({"ok": True, "live_until": "2027-01-01T10:10:00Z"})
         client = MofidOrderLedgerClient("https://ledger.example.test", token="oidc.jwt")
