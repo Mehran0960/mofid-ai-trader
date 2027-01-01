@@ -12,7 +12,7 @@ const EXPECTED = Object.freeze({
     "Mehran0960/mofid-ai-trader/.github/workflows/mofid-order-ledger-check.yml@refs/heads/main",
     "Mehran0960/mofid-ai-trader/.github/workflows/mofid-automatic-order-runner.yml@refs/heads/main",
   ]),
-  eventNames: new Set(["workflow_dispatch", "push", "schedule"]),
+  eventNames: new Set(["workflow_dispatch", "push"]),
 });
 
 
@@ -619,12 +619,15 @@ export class MofidOrderLedger extends DurableObject {
     });
     const result = this.ctx.storage.transactionSync(() => {
       const control = this.sql().exec(
-        "SELECT active_profile_id, active_profile_version FROM system_control WHERE singleton = 1"
+        "SELECT active_profile_id, active_profile_version, live_submission_enabled, global_kill_switch_active FROM system_control WHERE singleton = 1"
       ).one();
       if (
         control.active_profile_id !== input.profile_id ||
         control.active_profile_version !== input.profile_version
       ) return { ok: false, error: "ACTIVE_FILTER_PROFILE_MISMATCH" };
+      if (control.live_submission_enabled === 1 || control.global_kill_switch_active === 0) {
+        return { ok: false, error: "EXECUTION_ALREADY_ARMED_DISARM_FIRST" };
+      }
 
       const activeProfile = this.sql().exec(
         "SELECT config_json FROM filter_profiles WHERE profile_id = ? AND version = ? AND status = 'ACTIVE'",
@@ -633,8 +636,16 @@ export class MofidOrderLedger extends DurableObject {
       if (!activeProfile) return { ok: false, error: "ACTIVE_FILTER_PROFILE_NOT_FOUND" };
       let config;
       try { config = JSON.parse(activeProfile.config_json); } catch { config = null; }
-      if (!config || config.enabled !== true) {
-        return { ok: false, error: "ACTIVE_FILTER_PROFILE_DISABLED" };
+      if (
+        !config ||
+        config.enabled !== true ||
+        config.schema_version !== 1 ||
+        !Array.isArray(config.filters) ||
+        config.filters.length < 1 ||
+        !isRecord(config.sizing) ||
+        !isRecord(config.risk)
+      ) {
+        return { ok: false, error: "ACTIVE_FILTER_PROFILE_DISABLED_OR_INVALID" };
       }
 
       const ambiguous = this.sql().exec(
@@ -717,6 +728,9 @@ export class MofidOrderLedger extends DurableObject {
       if (row.idempotency_key !== input.idempotency_key) {
         return { ok: false, error: "IDEMPOTENCY_KEY_MISMATCH" };
       }
+      if (row.channel !== "offline" || row.side !== "BUY") {
+        return { ok: false, error: "BROKER_ADAPTER_NOT_ENABLED_FOR_INTENT" };
+      }
       if (row.status !== "PREPARED_NOT_SUBMITTED") {
         return { ok: false, error: "INTENT_NOT_PREPARED", current_status: row.status };
       }
@@ -774,12 +788,12 @@ export class MofidOrderLedger extends DurableObject {
         input.intent_id
       ).toArray()[0];
       if (!row) return { ok: false, error: "INTENT_NOT_FOUND" };
+      if (row.broker_order_id && brokerOrderId && row.broker_order_id !== brokerOrderId) {
+        return { ok: false, error: "BROKER_ORDER_ID_CONFLICT" };
+      }
       if (row.status === to) return { ok: true, duplicate: true, status: to, broker_order_id: row.broker_order_id };
       if (!TRANSITIONS[row.status]?.has(to)) {
         return { ok: false, error: "INVALID_BROKER_STATUS_TRANSITION", current_status: row.status };
-      }
-      if (row.broker_order_id && brokerOrderId && row.broker_order_id !== brokerOrderId) {
-        return { ok: false, error: "BROKER_ORDER_ID_CONFLICT" };
       }
       const finalBrokerId = brokerOrderId || row.broker_order_id || null;
       if (["ACKNOWLEDGED", "OPEN", "PARTIALLY_FILLED", "FILLED", "CANCELLED"].includes(to) && !finalBrokerId) {
