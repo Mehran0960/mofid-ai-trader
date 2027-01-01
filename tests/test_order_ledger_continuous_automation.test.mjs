@@ -52,9 +52,9 @@ assert.doesNotMatch(leaseExpiry, /continuous_automation_enabled = 0/);
 const alarm = section("async alarm()", "async getStatus()");
 assert.match(alarm, /expireLiveExecutionLease/);
 const status = section("async getStatus()", "async listProfiles()");
-assert.match(status, /await this\\.expireLiveExecutionLease\\(\\)/);
+assert.match(status, /await this\.expireLiveExecutionLease\(\)/);
 assert.match(status, /SELECT live_submission_enabled, global_kill_switch_active, continuous_automation_enabled/);
-assert.match(status, /continuous_automation_enabled: control\\.continuous_automation_enabled === 1/);
+assert.match(status, /continuous_automation_enabled: control\.continuous_automation_enabled === 1/);
 
 const begin = section("async beginSubmission(input)", "async recordBrokerResult(input)");
 assert.match(begin, /const liveUntilMs = typeof control\.live_until === "string" \? Date\.parse\(control\.live_until\) : NaN/);
