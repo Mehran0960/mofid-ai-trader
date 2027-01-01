@@ -20,19 +20,30 @@ class Quote:
     session_id: str = ""
 
 
+ROUND_TRIP_FEES_PCT = {
+    # Current published round-trip fee schedules; equity is the conservative
+    # ordinary-share rate. Equity ETFs can pass an explicit lower override.
+    "equity": 1.2512,
+    "equity_fund": 0.4545,
+    "gold_silver": 0.24,
+}
+
+
 @dataclass(frozen=True)
 class ScalperConfig:
     order_value_rial: int = 2_000_000  # 200,000 toman; paper sizing only
+    min_buy_order_value_rial: int = 1_000_000  # 100,000 toman
+    min_partial_sell_order_value_rial: int = 5_000_000  # 500,000 toman
     interval_seconds: int = 15 * 60
     max_quote_age_seconds: int = 20 * 60
     cooldown_seconds: int = 45 * 60
     min_samples: int = 5
     pullback_1h_pct: float = 0.60
     min_completed_session_trend_pct: float = 0.10
-    max_spread_pct: float = 1.50
-    estimated_round_trip_cost_pct: float = 1.30
-    min_net_profit_pct: float = 0.70
-    stop_loss_pct: float = 2.50
+    max_spread_pct: float = 0.50
+    slippage_buffer_pct: float = 0.20  # round-trip allowance, both legs
+    min_net_profit_pct: float = 0.50
+    stop_loss_pct: float = 1.50
     max_daily_entries: int = 2
 
 
@@ -49,6 +60,46 @@ def _pct(a: float, b: float) -> float | None:
     if a <= 0 or b <= 0:
         return None
     return (a / b - 1.0) * 100.0
+
+
+def _round_trip_cost_pct(
+    market_class: str,
+    spread_pct: float,
+    *,
+    commission_override_pct: float | None,
+    config: ScalperConfig,
+) -> float | None:
+    commission = commission_override_pct
+    if commission is None:
+        commission = ROUND_TRIP_FEES_PCT.get(market_class)
+    if (
+        isinstance(commission, bool)
+        or not isinstance(commission, (int, float))
+        or not isfinite(float(commission))
+        or float(commission) < 0
+    ):
+        return None
+    if (
+        not isfinite(spread_pct)
+        or spread_pct < 0
+        or not isfinite(config.slippage_buffer_pct)
+        or config.slippage_buffer_pct < 0
+    ):
+        return None
+    return float(commission) + spread_pct + config.slippage_buffer_pct
+
+
+def _partial_sell_quantity(
+    quantity: int,
+    price: float,
+    config: ScalperConfig,
+) -> tuple[int, str]:
+    """Avoid a partial sale below the normal minimum; full liquidation remains allowed."""
+    partial = max(1, quantity // 3)
+    partial_notional_rial = int(partial * price)
+    if partial_notional_rial < config.min_partial_sell_order_value_rial:
+        return quantity, "FULL_EXIT_TO_RESPECT_PARTIAL_SELL_MINIMUM"
+    return partial, "PARTIAL_EXIT"
 
 
 def _one_hour_reference(quotes: Sequence[Quote], latest: Quote) -> Quote | None:
@@ -74,6 +125,7 @@ def evaluate_scalper(
     completed_sessions_trend_pct: float | None = None,
     last_trade_at: float = 0.0,
     entries_today: int = 0,
+    round_trip_commission_pct: float | None = None,
     config: ScalperConfig = ScalperConfig(),
 ) -> ScalperIntent:
     """Return BUY/SELL/WAIT for one instrument; never authorizes execution.
@@ -82,7 +134,7 @@ def evaluate_scalper(
     sessions only (for example, latest completed close vs close five sessions
     earlier). Quotes from different session_id values are never combined.
     """
-    if market_class not in {"equity", "gold_silver", "agriculture"}:
+    if market_class not in {"equity", "equity_fund", "gold_silver"}:
         return ScalperIntent("WAIT", "ASSET_CLASS_NOT_ENABLED")
     if not isfinite(now) or now <= 0 or not quotes:
         return ScalperIntent("WAIT", "NO_VALID_TIME_OR_QUOTES")
@@ -102,6 +154,14 @@ def evaluate_scalper(
         return ScalperIntent("WAIT", "STALE_OR_FUTURE_QUOTE")
     if latest.spread_pct > config.max_spread_pct:
         return ScalperIntent("WAIT", "SPREAD_TOO_WIDE")
+    round_trip_cost_pct = _round_trip_cost_pct(
+        market_class,
+        latest.spread_pct,
+        commission_override_pct=round_trip_commission_pct,
+        config=config,
+    )
+    if round_trip_cost_pct is None:
+        return ScalperIntent("WAIT", "COMMISSION_SCHEDULE_UNVERIFIED")
 
     # Restrict all intraday comparisons to the latest market session.
     session_quotes: list[Quote] = []
@@ -117,16 +177,21 @@ def evaluate_scalper(
     if quantity > 0 and isfinite(average_cost) and average_cost > 0:
         gross = _pct(latest.price, average_cost)
         if gross is not None:
-            net = gross - config.estimated_round_trip_cost_pct
+            net = gross - round_trip_cost_pct
             if gross <= -config.stop_loss_pct:
                 return ScalperIntent(
                     "SELL", "PAPER_STOP_LOSS", quantity=quantity,
                     net_return_pct=round(net, 3),
                 )
             if net >= config.min_net_profit_pct:
+                exit_quantity, exit_mode = _partial_sell_quantity(
+                    quantity, latest.price, config
+                )
                 return ScalperIntent(
-                    "SELL", "COST_AWARE_PARTIAL_PROFIT",
-                    quantity=max(1, quantity // 3),
+                    "SELL",
+                    "COST_AWARE_PARTIAL_PROFIT" if exit_mode == "PARTIAL_EXIT"
+                    else "COST_AWARE_FULL_EXIT_FOR_PARTIAL_MINIMUM",
+                    quantity=exit_quantity,
                     net_return_pct=round(net, 3),
                 )
 
@@ -150,9 +215,11 @@ def evaluate_scalper(
         ):
             return ScalperIntent(
                 "SELL", "CURRENT_SESSION_AND_MULTISESSION_MOMENTUM_BREAKDOWN",
-                quantity=max(1, quantity // 3),
+                quantity=_partial_sell_quantity(
+                    quantity, latest.price, config
+                )[0],
                 net_return_pct=round(
-                    _pct(latest.price, average_cost) - config.estimated_round_trip_cost_pct,
+                    _pct(latest.price, average_cost) - round_trip_cost_pct,
                     3,
                 ) if average_cost > 0 else None,
             )
@@ -182,14 +249,16 @@ def evaluate_scalper(
 
     value = min(config.order_value_rial, max(0, int(cash_rial)))
     value = (value // 10_000) * 10_000
-    if value <= 0:
-        return ScalperIntent("WAIT", "INSUFFICIENT_CASH")
+    if value < config.min_buy_order_value_rial:
+        return ScalperIntent("WAIT", "BUY_VALUE_BELOW_100K_TOMAN_MINIMUM")
     unit_price = int(latest.price)
     if unit_price <= 0:
         return ScalperIntent("WAIT", "INVALID_ORDER_PRICE")
     order_quantity = value // unit_price
     if order_quantity <= 0:
         return ScalperIntent("WAIT", "ORDER_VALUE_BELOW_ONE_UNIT")
+    if order_quantity * unit_price < config.min_buy_order_value_rial:
+        return ScalperIntent("WAIT", "ORDER_NOTIONAL_BELOW_100K_TOMAN_MINIMUM")
     return ScalperIntent(
         "BUY", "CURRENT_SESSION_PULLBACK_WITH_COMPLETED_SESSION_TREND",
         value_rial=order_quantity * unit_price,
