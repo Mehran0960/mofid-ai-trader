@@ -73,6 +73,15 @@ class Locator:
     def nth(self, index):
         return self.items[index]
 
+    def wait_for(self, **kwargs):
+        return self.first.wait_for(**kwargs)
+
+    def fill(self, value):
+        return self.first.fill(value)
+
+    def input_value(self):
+        return self.first.input_value()
+
 
 class FakeKeyboard:
     def press(self, _key):
