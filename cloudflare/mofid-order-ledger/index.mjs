@@ -7,7 +7,10 @@ const EXPECTED = Object.freeze({
   repositoryId: "1485086477",
   ownerId: "208072431",
   ref: "refs/heads/main",
-  subject: "repo:Mehran0960@208072431/mofid-ai-trader@1485086477:ref:refs/heads/main",
+  subjects: new Set([
+    "repo:Mehran0960@208072431/mofid-ai-trader@1485086477:ref:refs/heads/main",
+    "repo:Mehran0960@208072431/mofid-ai-trader@1485086477:environment:mofid-live",
+  ]),
   workflowRefs: new Set([
     "Mehran0960/mofid-ai-trader/.github/workflows/mofid-order-ledger-check.yml@refs/heads/main",
     "Mehran0960/mofid-ai-trader/.github/workflows/mofid-automatic-order-runner.yml@refs/heads/main",
@@ -126,7 +129,7 @@ async function verifyGithubActionsToken(request) {
   if (String(claims.repository_id) !== EXPECTED.repositoryId) identityMismatches.push("REPOSITORY_ID");
   if (String(claims.repository_owner_id) !== EXPECTED.ownerId) identityMismatches.push("OWNER_ID");
   if (claims.ref !== EXPECTED.ref) identityMismatches.push("REF");
-  if (claims.sub !== EXPECTED.subject) identityMismatches.push("SUBJECT");
+  if (!EXPECTED.subjects.has(claims.sub)) identityMismatches.push("SUBJECT");
   if (!EXPECTED.workflowRefs.has(claims.workflow_ref)) identityMismatches.push("WORKFLOW_REF");
   if (!EXPECTED.eventNames.has(claims.event_name)) identityMismatches.push("EVENT_NAME");
   if (identityMismatches.length) {
