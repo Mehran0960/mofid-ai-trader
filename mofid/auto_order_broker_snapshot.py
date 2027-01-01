@@ -563,29 +563,28 @@ class MofidBrokerSession:
             "login.emofid.com", "easytrader.emofid.com",
         }:
             raise BrokerSnapshotError("BROKER_LOGIN_LEFT_ALLOWED_DOMAIN")
-        if self._confirmed_shell():
-            return
-        if _page_requires_challenge(self.page):
-            raise BrokerSnapshotError("BROKER_SECOND_FACTOR_OR_CHALLENGE_REQUIRED")
-        user = self.page.locator(USER_SELECTOR)
-        password = self.page.locator(PASSWORD_SELECTOR)
-        try:
-            user.wait_for(state="visible", timeout=20_000)
-            password.wait_for(state="visible", timeout=5_000)
-        except PlaywrightTimeoutError:
-            raise BrokerSnapshotError("BROKER_CURRENT_LOGIN_FORM_NOT_FOUND") from None
-        submit = self.page.locator(SUBMIT_SELECTOR)
-        if submit.count() != 1 or not submit.first.is_visible() or not submit.first.is_enabled():
-            raise BrokerSnapshotError("BROKER_LOGIN_SUBMIT_CONTROL_NOT_UNIQUE")
-        user.fill(self._username)
-        password.fill(self._password)
-        submit.first.click()
-        self._username = ""
-        self._password = ""
-        if not self._wait_for_confirmed_shell(30_000):
+        if not self._confirmed_shell():
             if _page_requires_challenge(self.page):
-                raise BrokerSnapshotError("BROKER_SECOND_FACTOR_OR_CHALLENGE_REQUIRED") from None
-            raise BrokerSnapshotError("BROKER_LOGIN_NOT_CONFIRMED") from None
+                raise BrokerSnapshotError("BROKER_SECOND_FACTOR_OR_CHALLENGE_REQUIRED")
+            user = self.page.locator(USER_SELECTOR)
+            password = self.page.locator(PASSWORD_SELECTOR)
+            try:
+                user.wait_for(state="visible", timeout=20_000)
+                password.wait_for(state="visible", timeout=5_000)
+            except PlaywrightTimeoutError:
+                raise BrokerSnapshotError("BROKER_CURRENT_LOGIN_FORM_NOT_FOUND") from None
+            submit = self.page.locator(SUBMIT_SELECTOR)
+            if submit.count() != 1 or not submit.first.is_visible() or not submit.first.is_enabled():
+                raise BrokerSnapshotError("BROKER_LOGIN_SUBMIT_CONTROL_NOT_UNIQUE")
+            user.fill(self._username)
+            password.fill(self._password)
+            submit.first.click()
+            self._username = ""
+            self._password = ""
+            if not self._wait_for_confirmed_shell(30_000):
+                if _page_requires_challenge(self.page):
+                    raise BrokerSnapshotError("BROKER_SECOND_FACTOR_OR_CHALLENGE_REQUIRED") from None
+                raise BrokerSnapshotError("BROKER_LOGIN_NOT_CONFIRMED") from None
         try:
             self.page.goto(APP_URL, wait_until="domcontentloaded", timeout=30_000)
         except PlaywrightTimeoutError:
