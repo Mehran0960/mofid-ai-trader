@@ -185,7 +185,7 @@ def run_supervisor(
     client: Any | None = None,
     username: str | None = None,
     password: str | None = None,
-    feed_url: str = DEFAULT_FEED_URL,
+    feed_url: str | None = None,
     now: datetime | None = None,
     history_fetcher: Callable[..., Mapping[str, Any]] = fetch_opportunity_history,
     report_builder: Callable[..., Mapping[str, Any]] = build_opportunity_report,
@@ -231,7 +231,7 @@ def run_supervisor(
         return _safe_result("BLOCKED", reason="MOFID_CREDENTIALS_MISSING")
 
     try:
-        history = history_fetcher(base_url=feed_url)
+        history = history_fetcher(base_url=feed_url or os.environ.get("MOFID_MARKET_FEED_URL", DEFAULT_FEED_URL))
         if not isinstance(history, Mapping) or not isinstance(history.get("rows"), list):
             return _safe_result("BLOCKED", reason="OPPORTUNITY_HISTORY_INVALID")
         report = report_builder(history["rows"], now=current)
