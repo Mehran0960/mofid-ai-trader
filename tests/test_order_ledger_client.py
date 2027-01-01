@@ -80,6 +80,68 @@ class OrderLedgerClientTests(unittest.TestCase):
             json.loads(request.data.decode()),
         )
 
+
+    @patch("mofid.order_ledger_client.urlopen")
+    def test_one_shot_authorization_uses_isolated_ledger_route(self, mocked):
+        mocked.return_value = FakeResponse({
+            "ok": True, "duplicate": False, "status": "AUTHORIZED",
+            "fingerprint": "f" * 64, "global_kill_switch_unchanged": True,
+        })
+        client = MofidOrderLedgerClient("https://ledger.example.test", token="oidc.jwt")
+        payload = {
+            "request_id": "oneshot_123456_1",
+            "idempotency_key": "a" * 64,
+            "symbol": "صنم",
+            "isin": "IRO3SANAM001",
+            "side": "BUY",
+            "channel": "offline",
+            "limit_price": 123456,
+            "quantity": 1,
+            "price_policy": "broker_prefilled",
+            "evidence_sha256": "b" * 64,
+            "created_at": "2027-01-01T10:00:00+00:00",
+            "expires_at": "2027-01-01T10:04:00+00:00",
+            "confirmation": "AUTHORIZE_EXACTLY_ONE_MOFID_ORDER",
+        }
+        result = client.authorize_one_shot_order(payload)
+        self.assertEqual("AUTHORIZED", result["status"])
+        request = mocked.call_args.args[0]
+        self.assertEqual("POST", request.method)
+        self.assertEqual("https://ledger.example.test/v1/one-shot/authorize", request.full_url)
+        self.assertEqual(payload, json.loads(request.data.decode()))
+
+    @patch("mofid.order_ledger_client.urlopen")
+    def test_one_shot_begin_sends_fingerprint_for_atomic_transition(self, mocked):
+        mocked.return_value = FakeResponse({"ok": True, "status": "SUBMITTING", "duplicate": False})
+        client = MofidOrderLedgerClient("https://ledger.example.test", token="oidc.jwt")
+        result = client.begin_one_shot_order("oneshot_123456_1", "a" * 64, "f" * 64)
+        self.assertEqual("SUBMITTING", result["status"])
+        request = mocked.call_args.args[0]
+        self.assertEqual("https://ledger.example.test/v1/one-shot/begin", request.full_url)
+        self.assertEqual(
+            {"request_id": "oneshot_123456_1", "idempotency_key": "a" * 64, "fingerprint": "f" * 64},
+            json.loads(request.data.decode()),
+        )
+
+    @patch("mofid.order_ledger_client.urlopen")
+    def test_one_shot_result_persists_broker_reconciliation(self, mocked):
+        mocked.return_value = FakeResponse({"ok": True, "status": "ACKNOWLEDGED"})
+        client = MofidOrderLedgerClient("https://ledger.example.test", token="oidc.jwt")
+        client.record_one_shot_order_result(
+            "oneshot_123456_1", "ACKNOWLEDGED", "BROKER_OFFLINE_DRAFT_RECONCILED", "draft-123"
+        )
+        request = mocked.call_args.args[0]
+        self.assertEqual("https://ledger.example.test/v1/one-shot/result", request.full_url)
+        self.assertEqual(
+            {
+                "request_id": "oneshot_123456_1",
+                "to_status": "ACKNOWLEDGED",
+                "reason_code": "BROKER_OFFLINE_DRAFT_RECONCILED",
+                "broker_order_id": "draft-123",
+            },
+            json.loads(request.data.decode()),
+        )
+
     @patch("mofid.order_ledger_client.urlopen")
     def test_arm_requires_explicit_confirmation_and_uses_fixed_ten_minute_phrase(self, mocked):
         mocked.return_value = FakeResponse({"ok": True, "live_until": "2027-01-01T10:10:00Z"})
