@@ -70,6 +70,8 @@ def evaluate_smart_order_eligibility(
         return OneShotDecision(False, "SMART_ORDER_AGREEMENT_NOT_CONFIRMED")
     if same_side_order_exists is not False:
         return OneShotDecision(False, "SMART_ORDER_ALREADY_EXISTS_FOR_SYMBOL_AND_SIDE")
+    if str(market_class or "").strip().lower() == "option":
+        return OneShotDecision(False, "SMART_ORDERS_UNAVAILABLE_FOR_OPTIONS")
     if str(market_class or "").strip().lower() not in {
         "equity", "gold_silver", "fixed_income", "extended_fund"
     }:
@@ -80,8 +82,6 @@ def evaluate_smart_order_eligibility(
         return OneShotDecision(False, "SMART_ORDER_VALUE_OUTSIDE_MOFID_LIMITS")
     if str(market_state or "").strip().upper() != "OPEN":
         return OneShotDecision(False, "SMART_ORDERS_NOT_ALLOWED_OUTSIDE_CONTINUOUS_SESSION")
-    if str(market_class or "").strip().lower() == "option":
-        return OneShotDecision(False, "SMART_ORDERS_UNAVAILABLE_FOR_OPTIONS")
     if ipo_age_days is None:
         return OneShotDecision(False, "IPO_AGE_NOT_VERIFIED")
     if isinstance(ipo_age_days, bool) or not isinstance(ipo_age_days, int) or ipo_age_days < 0:
