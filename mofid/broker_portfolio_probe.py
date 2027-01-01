@@ -150,6 +150,78 @@ def _quantity(value: object) -> int | None:
         return None
 
 
+def summarise_portfolio_holdings_against_catalogue(
+    holdings: object,
+    catalogue_rows: object,
+) -> dict[str, Any]:
+    """Summarise held ISIN mapping and minimum-order eligibility without values."""
+    from .market_sessions import classify_instrument
+    from .auto_order_broker_snapshot import minimum_notional_for_instrument
+
+    if not isinstance(holdings, Mapping):
+        raise ValueError("PORTFOLIO_HOLDINGS_SCHEMA_INVALID")
+    if not isinstance(catalogue_rows, list):
+        raise ValueError("PORTFOLIO_CATALOGUE_SCHEMA_INVALID")
+
+    by_isin: dict[str, Mapping[str, Any]] = {}
+    for row in catalogue_rows:
+        if not isinstance(row, Mapping):
+            raise ValueError("PORTFOLIO_CATALOGUE_ROW_INVALID")
+        isin = str(row.get("symbolIsin") or "").strip().upper()
+        if len(isin) != 12:
+            continue
+        if isin in by_isin:
+            raise ValueError("PORTFOLIO_CATALOGUE_ISIN_DUPLICATE")
+        by_isin[isin] = row
+
+    class_counts: dict[str, int] = defaultdict(int)
+    minimum_counts: dict[str, int] = defaultdict(int)
+    mapped = unclassified = under_100k = 0
+
+    for raw_isin, quantity in holdings.items():
+        isin = str(raw_isin or "").strip().upper()
+        numeric_quantity = _quantity(quantity)
+        if len(isin) != 12 or numeric_quantity is None or numeric_quantity <= 0:
+            raise ValueError("PORTFOLIO_HOLDING_IDENTITY_OR_QUANTITY_INVALID")
+        row = by_isin.get(isin)
+        if row is None:
+            unclassified += 1
+            continue
+        name = str(row.get("symbolName") or row.get("symbolTitle") or "").strip()
+        if not name:
+            unclassified += 1
+            continue
+        metadata = " ".join(
+            str(row.get(key)).strip()
+            for key in (
+                "marketName", "marketType", "boardName", "symbolType",
+                "instrumentType", "groupName", "category", "industryName",
+            )
+            if isinstance(row.get(key), (str, int, float)) and str(row.get(key)).strip()
+        )
+        market_class = classify_instrument(name, metadata)
+        minimum_rial = minimum_notional_for_instrument(
+            market_class, metadata, held_in_portfolio=True
+        )
+        if minimum_rial <= 1_000_000:
+            under_100k += 1
+        class_counts[market_class] += 1
+        minimum_counts[str(minimum_rial // 10)] += 1
+        mapped += 1
+
+    return {
+        "status": "PORTFOLIO_HOLDINGS_MAPPED" if unclassified == 0 else "PORTFOLIO_HOLDINGS_PARTIALLY_MAPPED",
+        "held_instruments": len(holdings),
+        "mapped_instruments": mapped,
+        "unclassified_instruments": unclassified,
+        "100k_minimum_eligible_instruments": under_100k,
+        "market_class_counts": dict(sorted(class_counts.items())),
+        "minimum_order_counts_toman": dict(sorted(minimum_counts.items(), key=lambda item: int(item[0]))),
+        "sellable_quantity_verified": False,
+        "automated_sell_authorized": False,
+    }
+
+
 def verify_portfolio_asset_crosscheck(
     performance_rows: object,
     portfolio_structure: object,
@@ -278,3 +350,40 @@ def verify_portfolio_asset_crosscheck(
         "sellable_quantity_verified": False,
         "reason": "ASSET_MATCHES_VISIBLE_GRID_ONLY",
     }
+
+
+def live_portfolio_readiness_summary() -> dict[str, Any]:
+    """Read holdings from Mofid and return only aggregate safe metadata."""
+    import os
+    from .auto_order_broker_snapshot import MofidBrokerSession, BrokerSnapshotError
+
+    username = os.environ.get("MOFID_USERNAME", "")
+    password = os.environ.get("MOFID_PASSWORD", "")
+    if not username or not password:
+        return {"status": "BROKER_CREDENTIALS_MISSING"}
+    try:
+        with MofidBrokerSession(username, password, headless=True) as session:
+            holdings = session._portfolio_holdings(refresh=True)
+            return summarise_portfolio_holdings_against_catalogue(
+                holdings, session.catalogue_rows()
+            )
+    except Exception as exc:
+        # Never log broker data, response bodies, account amounts, or tokens.
+        code = str(exc) if isinstance(exc, BrokerSnapshotError) else type(exc).__name__
+        return {
+            "status": "BROKER_PORTFOLIO_READ_FAILED",
+            "diagnostic_code": code[:100],
+            "sellable_quantity_verified": False,
+            "automated_sell_authorized": False,
+        }
+
+
+def main() -> int:
+    import json
+    result = live_portfolio_readiness_summary()
+    print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+    return 0 if result.get("status") == "PORTFOLIO_HOLDINGS_MAPPED" else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

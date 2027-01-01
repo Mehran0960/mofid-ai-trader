@@ -64,10 +64,10 @@ def minimum_notional_for_instrument(
     Unheld ordinary shares retain the standard 500,000-toman minimum.
     """
     description = str(metadata or "").casefold()
-    if any(token in description for token in ("بازار پایه", "پایه فرابورس", "base market")):
-        return 50_000_000
     if held_in_portfolio:
         return 1_000_000
+    if any(token in description for token in ("بازار پایه", "پایه فرابورس", "base market")):
+        return 50_000_000
     explicit_fund = any(
         token in description
         for token in ("صندوق", "etf", "investment fund", "fund unit")
