@@ -96,13 +96,13 @@ class BrokerSnapshotParserTests(unittest.TestCase):
             minimum_notional_for_instrument("equity", "بازار پایه فرابورس"),
         )
 
-    def test_held_portfolio_asset_uses_100k_minimum_but_base_market_stays_strict(self):
+    def test_held_portfolio_asset_uses_100k_minimum_for_all_current_holdings(self):
         self.assertEqual(
             1_000_000,
             minimum_notional_for_instrument("equity", held_in_portfolio=True),
         )
         self.assertEqual(
-            50_000_000,
+            1_000_000,
             minimum_notional_for_instrument(
                 "equity", "بازار پایه فرابورس", held_in_portfolio=True
             ),
