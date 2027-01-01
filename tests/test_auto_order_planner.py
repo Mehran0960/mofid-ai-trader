@@ -142,6 +142,41 @@ class AutoOrderPlannerTests(unittest.TestCase):
         )
         self.assertIn("NO_VERIFIED_ORDER_CHANNEL_AVAILABLE", result.reason_codes)
 
+    def test_route_aware_uses_online_best_ask_during_open_session(self):
+        config = profile_config()
+        config["price_policy"] = "route_aware"
+        profile = parse_profile_config("gold-rules-01", 1, "Gold rules", config)
+        broker = dict(
+            self.broker,
+            market_state="OPEN",
+            supported_channels=["online", "offline"],
+            broker_prefilled_price_rial=None,
+            broker_reference_buy_price_rial=100200,
+        )
+        result = plan_candidate_order(
+            profile, self.candidate, broker, side="BUY", now=self.now
+        )
+        self.assertEqual("PREPARED_NOT_SUBMITTED", result.status)
+        self.assertEqual("online", result.channel)
+        self.assertEqual(100200, result.price_rial)
+
+    def test_route_aware_uses_visible_prefilled_price_when_market_closed(self):
+        config = profile_config()
+        config["price_policy"] = "route_aware"
+        profile = parse_profile_config("gold-rules-01", 1, "Gold rules", config)
+        broker = dict(
+            self.broker,
+            market_state="CLOSED",
+            supported_channels=["offline"],
+            broker_prefilled_price_rial=100300,
+        )
+        result = plan_candidate_order(
+            profile, self.candidate, broker, side="BUY", now=self.now
+        )
+        self.assertEqual("PREPARED_NOT_SUBMITTED", result.status)
+        self.assertEqual("offline", result.channel)
+        self.assertEqual(100300, result.price_rial)
+
 
 if __name__ == "__main__":
     unittest.main()
