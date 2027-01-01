@@ -84,6 +84,18 @@ class BrokerSnapshotParserTests(unittest.TestCase):
                 max_age_seconds=15,
             )
 
+    def test_held_portfolio_asset_uses_100k_minimum_even_for_base_market(self):
+        self.assertEqual(
+            1_000_000,
+            minimum_notional_for_instrument(
+                "equity", "بازار پایه فرابورس", held_in_portfolio=True
+            ),
+        )
+        self.assertEqual(
+            50_000_000,
+            minimum_notional_for_instrument("equity", "بازار پایه فرابورس"),
+        )
+
     def test_held_portfolio_asset_uses_100k_minimum_but_base_market_stays_strict(self):
         self.assertEqual(
             1_000_000,
