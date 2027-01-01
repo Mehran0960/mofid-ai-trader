@@ -78,6 +78,7 @@ def limits():
         "low_allowed_price": 90000, "high_allowed_price": 110000, "price_tick_size": 100,
         "min_quantity": 1, "max_quantity": 100, "sellable_quantity": 5,
         "open_sell_quantity": 0,
+        "minimum_partial_sell_order_value_rial": 5_000_000,
     }
 
 
@@ -120,7 +121,7 @@ class AutoOrderOnlineExecutorTests(unittest.TestCase):
             patch("mofid.auto_order_online_executor.inspect_visible_order_book", return_value=baseline([new_order("SELL","sell-1")])),
         ):
             result = execute_online_order_once(
-                page, plan("SELL"), limits(), baseline(), [], authority(),
+                page, plan("SELL"), dict(limits(), sellable_quantity=2), baseline(), [], authority(),
                 begin_submission=lambda *_: True,
                 pre_submit_revalidate=lambda _plan: True,
                 record_result=lambda *_: None,
@@ -128,6 +129,24 @@ class AutoOrderOnlineExecutorTests(unittest.TestCase):
             )
         self.assertEqual("ACKNOWLEDGED", result.status)
         self.assertEqual(1, page.button.clicked)
+
+    def test_partial_sell_below_500k_minimum_is_blocked(self):
+        page = FakeOnlinePage("SELL")
+        with patch("mofid.auto_order_online_executor.prepare_ui_order") as prepare:
+            result = execute_online_order_once(
+                page, plan("SELL"), dict(limits(), sellable_quantity=5),
+                baseline(), [], authority(),
+                begin_submission=lambda *_: True,
+                pre_submit_revalidate=lambda _plan: True,
+                record_result=lambda *_: None,
+            )
+        self.assertEqual("BLOCKED", result.status)
+        self.assertEqual(
+            "PARTIAL_SELL_BELOW_MINIMUM_FULL_EXIT_REQUIRED",
+            result.reason_code,
+        )
+        self.assertEqual(0, page.button.clicked)
+        prepare.assert_not_called()
 
     def test_insufficient_sellable_holding_blocks_before_form(self):
         page = FakeOnlinePage("SELL")

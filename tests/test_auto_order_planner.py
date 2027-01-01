@@ -110,6 +110,67 @@ class AutoOrderPlannerTests(unittest.TestCase):
         )
         self.assertIn("ORDER_PRICE_UNAVAILABLE", result.reason_codes)
 
+    def _sell_profile(self, quantity):
+        config = profile_config()
+        config["sides"] = ["BUY", "SELL"]
+        config["sizing"] = {"mode": "fixed_quantity", "value": quantity}
+        config["risk"]["max_order_value_toman"] = 1_000_000
+        return parse_profile_config("gold-rules-01", 2, "Gold sell rules", config)
+
+    def test_full_liquidation_below_500k_sell_minimum_is_allowed(self):
+        profile = self._sell_profile(2)
+        broker = dict(
+            self.broker,
+            minimum_partial_sell_notional_rial=5_000_000,
+            sellable_quantity=2,
+        )
+        result = plan_candidate_order(
+            profile, self.candidate, broker, side="SELL", now=self.now
+        )
+        self.assertEqual("PREPARED_NOT_SUBMITTED", result.status)
+        self.assertEqual(2, result.quantity)
+        self.assertLess(result.estimated_notional_toman, 500_000)
+
+    def test_partial_liquidation_below_500k_sell_minimum_is_blocked(self):
+        profile = self._sell_profile(1)
+        broker = dict(
+            self.broker,
+            minimum_partial_sell_notional_rial=5_000_000,
+            sellable_quantity=2,
+        )
+        result = plan_candidate_order(
+            profile, self.candidate, broker, side="SELL", now=self.now
+        )
+        self.assertIn(
+            "PARTIAL_SELL_BELOW_MINIMUM_FULL_EXIT_REQUIRED",
+            result.reason_codes,
+        )
+
+    def test_partial_liquidation_at_500k_sell_minimum_is_allowed(self):
+        profile = self._sell_profile(50)
+        broker = dict(
+            self.broker,
+            minimum_partial_sell_notional_rial=5_000_000,
+            sellable_quantity=100,
+        )
+        result = plan_candidate_order(
+            profile, self.candidate, broker, side="SELL", now=self.now
+        )
+        self.assertEqual("PREPARED_NOT_SUBMITTED", result.status)
+        self.assertEqual(500_000, result.estimated_notional_toman)
+
+    def test_sellable_quantity_unverified_always_blocks_sell(self):
+        profile = self._sell_profile(2)
+        broker = dict(
+            self.broker,
+            minimum_partial_sell_notional_rial=5_000_000,
+            sellable_quantity=None,
+        )
+        result = plan_candidate_order(
+            profile, self.candidate, broker, side="SELL", now=self.now
+        )
+        self.assertIn("SELLABLE_HOLDING_UNVERIFIED", result.reason_codes)
+
     def test_unverified_online_or_offline_orderbook_blocks(self):
         broker = dict(self.broker, offline_order_book_verified=False)
         result = plan_candidate_order(

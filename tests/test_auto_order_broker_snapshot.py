@@ -169,8 +169,8 @@ class BrokerSnapshotParserTests(unittest.TestCase):
                 {
                     "orderId": "ord-1", "symbolName": "عیار",
                     "symbolIsin": "IRO3AYAR0001", "side": 0,
-                    "orderState": 0, "quantity": 2, "price": 100000,
-                    "createDateTime": self.now.isoformat(),
+                    "orderState": 0, "quantity": 5, "filledQuantity": 2,
+                    "price": 100000, "createDateTime": self.now.isoformat(),
                 },
                 {
                     "orderId": "ord-2", "symbolName": "نماد",
@@ -185,6 +185,9 @@ class BrokerSnapshotParserTests(unittest.TestCase):
         self.assertEqual(1, result["open_count"])
         self.assertEqual(1, result["daily_count"])
         self.assertEqual("OPEN", result["rows"][0]["state"])
+        self.assertEqual(5, result["rows"][0]["quantity"])
+        self.assertEqual(2, result["rows"][0]["filled_quantity"])
+        self.assertEqual(3, result["rows"][0]["remaining_quantity"])
         self.assertEqual("FILLED", result["rows"][1]["state"])
 
     def test_unknown_order_row_fails_closed(self):
@@ -201,10 +204,11 @@ class BrokerSnapshotParserTests(unittest.TestCase):
     def test_offline_order_book_requires_full_identity_and_values(self):
         result = parse_offline_orders([{
             "draft_id": "draft-1", "symbol_isin": "IRO3AYAR0001",
-            "side": "0", "price": 100000, "volume": 2,
+            "side": "0", "price": 100000, "volume": 5, "volume_done": 2,
         }])
         self.assertEqual(1, result["open_count"])
         self.assertEqual("OPEN", result["rows"][0]["state"])
+        self.assertEqual(3, result["rows"][0]["remaining_quantity"])
         with self.assertRaisesRegex(BrokerSnapshotError, "OFFLINE_ORDER_BOOK_IDENTITY_UNCERTAIN"):
             parse_offline_orders([{"draft_id": "draft-2", "side": "0"}])
 

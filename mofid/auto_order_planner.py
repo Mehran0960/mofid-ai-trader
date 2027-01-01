@@ -211,8 +211,11 @@ def plan_candidate_order(
     minimum = broker.get("min_quantity")
     maximum = broker.get("max_quantity")
     min_notional = broker.get("minimum_notional_rial")
+    min_partial_sell = broker.get("minimum_partial_sell_notional_rial", 5_000_000)
     if not all(_positive_int(item) for item in (low, high, tick, minimum, maximum, min_notional)):
         return _fail("BROKER_PRICE_OR_LOT_LIMITS_INCOMPLETE")
+    if side == "SELL" and not _positive_int(min_partial_sell):
+        return _fail("BROKER_PARTIAL_SELL_MINIMUM_UNVERIFIED")
     if int(high) < int(low) or int(maximum) < int(minimum):
         return _fail("BROKER_PRICE_OR_LOT_LIMITS_INVALID")
     if not int(low) <= price <= int(high):
@@ -256,7 +259,7 @@ def plan_candidate_order(
     required_toman = int(
         (notional_rial * (1.0 + profile.risk.fee_buffer_pct / 100.0) + 9) // 10
     )
-    if notional_rial < int(min_notional):
+    if side == "BUY" and notional_rial < int(min_notional):
         return _fail("ORDER_BELOW_BROKER_MINIMUM_NOTIONAL")
     if notional_toman > profile.risk.max_order_value_toman:
         return _fail("ORDER_EXCEEDS_PROFILE_MAX_ORDER_VALUE")
@@ -276,8 +279,24 @@ def plan_candidate_order(
             return _fail("ORDER_WOULD_BREACH_CASH_RESERVE")
     else:
         sellable = broker.get("sellable_quantity")
-        if not isinstance(sellable, int) or isinstance(sellable, bool) or sellable < quantity:
-            return _fail("SELLABLE_HOLDING_INSUFFICIENT")
+        if not isinstance(sellable, int) or isinstance(sellable, bool) or sellable < 0:
+            return _fail("SELLABLE_HOLDING_UNVERIFIED")
+        open_sell_quantity = sum(
+            int(row.get("remaining_quantity", row.get("quantity", 0)))
+            for row in same_symbol_orders
+            if str(row.get("side") or "").strip().upper() == "SELL"
+            and _positive_int(row.get("remaining_quantity", row.get("quantity")))
+        )
+        available_to_sell = max(0, sellable - open_sell_quantity)
+        if available_to_sell < quantity:
+            return _fail("SELLABLE_HOLDING_AFTER_OPEN_SELLS_INSUFFICIENT")
+        # A sub-500k sell is allowed only when it liquidates every currently
+        # sellable unit. Partial exits below the policy minimum must wait.
+        if (
+            notional_rial < int(min_partial_sell)
+            and quantity != available_to_sell
+        ):
+            return _fail("PARTIAL_SELL_BELOW_MINIMUM_FULL_EXIT_REQUIRED")
 
     intent_material = {
         "profile_id": profile.profile_id,

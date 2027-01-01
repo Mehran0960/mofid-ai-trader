@@ -37,6 +37,7 @@ SUBMIT_SELECTOR = "#primary_form button"
 SUCCESS_SELECTOR = 'li[data-cy="mw-menu-icon"]'
 CLOCK_SELECTOR = "#easy-clock-id"
 MAX_QUOTE_AGE_SECONDS = 15
+MINIMUM_PARTIAL_SELL_NOTIONAL_RIAL = 5_000_000  # 500,000 toman
 PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
 
@@ -264,6 +265,7 @@ def parse_market_data_row(
         "max_quantity": maximum,
         "price_tick_size_rial": tick,
         "minimum_notional_rial": minimum_notional_rial,
+        "minimum_partial_sell_notional_rial": MINIMUM_PARTIAL_SELL_NOTIONAL_RIAL,
         "observed_at": observed.isoformat(),
         "quote_age_seconds": max(0, int(quote_age)),
         "broker_reference_buy_price_rial": (
@@ -375,6 +377,12 @@ def parse_online_orders(
                          if row.get(key, item.get(key)) is not None), None)
         quantity = next((row.get(key, item.get(key)) for key in ("quantity", "orderQuantity")
                          if row.get(key, item.get(key)) is not None), None)
+        filled_quantity = next((row.get(key, item.get(key)) for key in (
+            "filledQuantity", "executedQuantity", "tradeQuantity"
+        ) if row.get(key, item.get(key)) is not None), None)
+        remaining_quantity = next((row.get(key, item.get(key)) for key in (
+            "remainingQuantity", "remainQuantity"
+        ) if row.get(key, item.get(key)) is not None), None)
         price = next((row.get(key, item.get(key)) for key in ("price", "orderPrice")
                       if row.get(key, item.get(key)) is not None), None)
         status = next((row.get(key, item.get(key)) for key in (
@@ -390,6 +398,8 @@ def parse_online_orders(
         isin_text = str(isin or "").strip().upper()
         symbol_text = str(symbol or "").strip()
         quantity_value = _number(quantity)
+        filled_value = _number(filled_quantity) or 0
+        remaining_value = _number(remaining_quantity)
         price_value = _number(price)
         if (
             not order_id_text or not isin_text or len(isin_text) != 12
@@ -410,6 +420,11 @@ def parse_online_orders(
             "side": side,
             "state": state,
             "quantity": quantity_value,
+            "filled_quantity": filled_value,
+            "remaining_quantity": (
+                remaining_value if remaining_value is not None
+                else max(0, quantity_value - filled_value)
+            ),
             "price": price_value,
             "created_at": created.isoformat(),
         })
@@ -436,6 +451,7 @@ def parse_offline_orders(rows: object) -> dict[str, Any]:
         side = _side(row.get("side"))
         price = _number(row.get("price"))
         quantity = _number(row.get("volume"))
+        filled_quantity = _number(row.get("volume_done")) or 0
         if not draft_id or not isin or len(isin) != 12 or side == "UNKNOWN":
             raise BrokerSnapshotError("OFFLINE_ORDER_BOOK_IDENTITY_UNCERTAIN")
         if price is None or quantity is None:
@@ -447,6 +463,8 @@ def parse_offline_orders(rows: object) -> dict[str, Any]:
             "state": "OPEN",
             "price": price,
             "quantity": quantity,
+            "filled_quantity": filled_quantity,
+            "remaining_quantity": max(0, quantity - filled_quantity),
         })
     return {"rows": result, "open_count": len(result), "verified": True}
 
@@ -621,16 +639,31 @@ class MofidBrokerSession:
         self._stage = "portfolio_grid_activation"
         from .account_snapshot import collect_portfolio_structure
         portfolio_structure = collect_portfolio_structure(self.page)
-        if portfolio_structure.get("available") is not True:
-            reason = str(portfolio_structure.get("error_code") or "GRID_NOT_AVAILABLE")
-            raise BrokerSnapshotError("BROKER_PORTFOLIO_GRID_" + reason[:60])
+
+        # The holdings grid is a useful trigger for the lazy private API call,
+        # but it is not itself a prerequisite when an authenticated Mofid token
+        # has already been observed on this session. A transient DOM timeout
+        # must not discard a valid read-only API session.
+        if not self._token and portfolio_structure.get("available") is not True:
+            self._stage = "portfolio_grid_activation_retry"
+            try:
+                tab = self.page.locator('li[data-cy="portfolio-menu-icon"]')
+                if tab.count() == 1 and tab.first.is_visible():
+                    # Navigation-only click. It cannot submit, edit or cancel an order.
+                    tab.first.evaluate("(element) => element.click()")
+                    self.page.wait_for_timeout(1_500)
+            except Exception:
+                pass
 
         self._stage = "portfolio_api_token_wait"
-        token_deadline = time.monotonic() + 15.0
+        token_deadline = time.monotonic() + (15.0 if not self._token else 0.0)
         while not self._token and time.monotonic() < token_deadline:
             self.page.wait_for_timeout(250)
         if not self._token:
-            raise BrokerSnapshotError("BROKER_AUTH_TOKEN_NOT_OBSERVED_AFTER_PORTFOLIO_TAB")
+            reason = str(portfolio_structure.get("error_code") or "GRID_NOT_AVAILABLE")
+            raise BrokerSnapshotError(
+                "BROKER_AUTH_TOKEN_NOT_OBSERVED_AFTER_PORTFOLIO_TAB_" + reason[:40]
+            )
 
     def _request_headers(self) -> dict[str, str]:
         if not self._token:
@@ -882,6 +915,7 @@ class MofidBrokerSession:
             "min_quantity": quote["min_quantity"],
             "max_quantity": quote["max_quantity"],
             "minimum_notional_rial": quote["minimum_notional_rial"],
+            "minimum_partial_sell_notional_rial": quote["minimum_partial_sell_notional_rial"],
             "held_in_portfolio": held_in_portfolio,
             "total_holding_quantity": holding_quantity,
             "broker_reference_buy_price_rial": quote["broker_reference_buy_price_rial"],
