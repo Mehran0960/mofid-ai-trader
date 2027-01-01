@@ -1,5 +1,7 @@
 name: Mofid order-ledger verification
 
+# Owner-only read-only verification rechecked after market reference and execution changes.
+
 on:
   push:
     branches: [main]
