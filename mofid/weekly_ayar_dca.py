@@ -484,14 +484,14 @@ def _probe_broker_schema(context, token: str, isin: str) -> dict[str, Any]:
                     for key in ("stateCode", "symbolState")
                     if matches[0].get(key) is not None
                 }
+        else:
+            result["quote_match_count"] = 0
+            result["quote_field_names"] = []
         result["quote_response_freshness"] = (
             "TIME_UNKNOWN" if quote_response_age is None
             else "FRESH" if quote_response_age <= 10
             else "STALE"
         )
-        else:
-            result["quote_match_count"] = 0
-            result["quote_field_names"] = []
 
     try:
         money_response = _request_with_retries(
