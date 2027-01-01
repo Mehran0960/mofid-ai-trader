@@ -21,6 +21,9 @@ boundary.
   or a cash budget; applies price-band, tick, lot, min-notional, cash-reserve,
   open-order and daily-order checks. For `broker_prefilled`, it accepts only a
   price freshly read from the visible broker ticket.
+- `mofid/order_ledger_callbacks.py`: maps the UI adapter's pre-click reservation
+  and post-click reconciliation callbacks to the durable order ledger. A duplicate
+  or non-`SUBMITTING` response cannot authorize a click.
 - `mofid/auto_order_ui_executor.py`: new UI-only offline BUY adapter. It reads
   the prefilled broker price, switches to the offline ticket, fills quantity
   without changing price, requires a durable `SUBMITTING` reservation, clicks
@@ -86,23 +89,42 @@ above illustrate the shape only; they are not user-approved settings.
 
 ## Current integration gaps
 
-This branch supplies the profile engine, deterministic planner and UI
-submission boundary with mocked regression tests. It does **not** yet connect a
-production supervisor to a live, successfully authenticated account, nor does
-it implement the durable begin-submission endpoint required by the executor's
-callback. The current Worker ledger still permits only prepared/local terminal
-transitions. The workflow added here runs tests only; it cannot place orders.
+This branch supplies the profile engine, deterministic planner, UI submission
+boundary and an atomic ledger lifecycle API. The Worker now contains a
+time-limited 10-minute arm/disarm control, atomic
+`PREPARED_NOT_SUBMITTED -> SUBMITTING` reservation, and broker-result
+reconciliation routes. The arm is still OFF by default and the Worker changes
+are not deployed from this branch. The current runner workflow performs only a
+fresh login preflight; it does not place orders.
 
 Before enabling automatic order writes:
-1. Implement and test atomic ledger `beginSubmission` and broker-result
-   transitions behind a time-limited arm/kill-switch control.
-2. Run a fresh login-only test using the current EasyTrader UI; stop on OTP,
-   CAPTCHA or any unexpected challenge.
+1. Merge and deploy the tested ledger API changes while preserving the OFF
+   default and verifying migration of the existing Durable Object database.
+2. Run the new login-only workflow; stop on OTP, CAPTCHA or any unexpected
+   challenge rather than attempting to bypass it.
 3. Prove a current private account snapshot, exact broker ISIN, fresh broker
    prefilled price, available cash and the active offline-order baseline.
-4. Reconcile the offline form and accepted draft against a fresh broker read.
-5. Connect a scheduled supervisor only after a real account-level end-to-end
-   rehearsal and the user's filter profile have been reviewed.
+4. Test ledger reservation and the offline ticket against a real broker session,
+   with a tiny manually supervised order only after the account-level review.
+5. Connect a scheduled supervisor only after fresh market candidates, the
+   user's filter profile, lifecycle reconciliation and risk limits are verified.
 
 A green unit test proves program behavior with mocks; it does not prove that
 Mofid accepts a live order.
+
+
+## Ledger controls added in this branch
+
+The ledger API adds the following authenticated routes:
+- `POST /v1/execution/arm`: exact confirmation phrase, active enabled profile,
+  no unresolved SUBMITTING/UNKNOWN order, and a hard-coded 10-minute expiry.
+- `POST /v1/execution/disarm`: immediately disables writes and reactivates the
+  global kill switch; the action is audit-logged.
+- `POST /v1/intents/begin-submission`: atomically checks the arm, profile,
+  expiry and idempotency key before moving a prepared intent to SUBMITTING.
+- `POST /v1/intents/broker-result`: records only valid lifecycle transitions
+  and stores the reconciled broker draft/order ID.
+
+The Durable Object alarm automatically disarms the system after the arm expires.
+The route code is in the PR branch only; it is not live until reviewed, merged,
+and deployed. No account order was placed by adding these routes.

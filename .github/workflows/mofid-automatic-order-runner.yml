@@ -1,0 +1,59 @@
+name: Mofid automatic-order runner (login preflight only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_login_preflight:
+        description: "Run one fresh, read-only EasyTrader login check; no account orders are read or written"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: mofid-automatic-order-runner
+  cancel-in-progress: false
+
+jobs:
+  fresh-ui-login-preflight:
+    if: github.ref == 'refs/heads/main' && github.actor == 'Mehran0960' && inputs.confirm_login_preflight == true
+    environment: mofid-readonly
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout trusted main branch only
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install browser dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chrome
+
+      - name: Compile isolated current-UI login probe
+        run: python -m py_compile mofid/ui_login_probe.py
+
+      - name: Verify the current EasyTrader UI login only
+        env:
+          MOFID_USERNAME: ${{ secrets.MOFID_USERNAME }}
+          MOFID_PASSWORD: ${{ secrets.MOFID_PASSWORD }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m mofid.ui_login_probe
+
+      - name: State the strict no-order boundary
+        if: always()
+        run: |
+          echo "BROKER_ORDER_SUBMISSION_ATTEMPTED=false"
+          echo "BROKER_ORDER_CREATED=false"
+          echo "ACCOUNT_DATA_UPLOADED=false"
+          echo "COOKIES_OR_TOKENS_PERSISTED=false"
