@@ -24,7 +24,7 @@ def scheduled_runner_url(api_url: str, repository: str) -> str:
     return (
         api_url.rstrip("/") + "/repos/" + repository
         + "/actions/workflows/mofid-automatic-order-runner.yml/runs?"
-        + urllib.parse.urlencode({"branch": "main", "event": "schedule", "per_page": 1})
+        + urllib.parse.urlencode({"branch": "main", "per_page": 1})
     )
 
 
@@ -62,8 +62,16 @@ def evaluate_health(
     if not runs or not isinstance(runs[0], Mapping):
         raise HealthProbeError("NO_SCHEDULED_ORDER_RUN_FOUND")
     latest = runs[0]
-    if latest.get("event") != "schedule" or latest.get("head_branch", "main") != "main":
-        raise HealthProbeError("LATEST_ORDER_RUN_IS_NOT_TRUSTED_SCHEDULE")
+    event = str(latest.get("event") or "")
+    actor = latest.get("actor")
+    actor_login = str(actor.get("login") or "") if isinstance(actor, Mapping) else ""
+    if (
+        event not in {"schedule", "workflow_dispatch", "push"}
+        or latest.get("head_branch", "main") != "main"
+    ):
+        raise HealthProbeError("LATEST_ORDER_RUN_IS_NOT_TRUSTED_MAIN_RUN")
+    if event == "workflow_dispatch" and actor_login not in {"Mehran0960", "github-actions[bot]"}:
+        raise HealthProbeError("WORKFLOW_DISPATCH_ACTOR_NOT_TRUSTED")
     raw_created = latest.get("created_at")
     if not isinstance(raw_created, str):
         raise HealthProbeError("LATEST_ORDER_RUN_TIMESTAMP_MISSING")
@@ -79,6 +87,13 @@ def evaluate_health(
     status = str(latest.get("status") or "")
     if status not in {"queued", "in_progress", "completed"}:
         raise HealthProbeError("SCHEDULED_ORDER_RUN_STATUS_INVALID")
+    if (
+        event == "workflow_dispatch"
+        and actor_login == "github-actions[bot]"
+        and status == "completed"
+        and latest.get("conclusion") != "success"
+    ):
+        raise HealthProbeError("AUTO_RECOVERY_RUN_FAILED_COOLDOWN")
     if status == "completed" and latest.get("conclusion") != "success":
         raise HealthProbeError("LATEST_SCHEDULED_ORDER_RUN_FAILED")
     return {
