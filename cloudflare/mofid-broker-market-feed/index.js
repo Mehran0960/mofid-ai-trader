@@ -396,7 +396,11 @@ function hotHistoryUpdateSql(point) {
 
 async function updateHotMarketTable(env, quotes, slot, capturedAt, tradeDate) {
   const updatePoint = hotPointSql("excluded");
-  const insertPoint = hotPointSql("?");
+  const insertPoint =
+    "json_object('snapshot_slot_ms',?,'captured_at_ms',?,'trade_date',?,'isin',?,'symbol',?," +
+    "'market_class',?,'last_price',?,'close_price',?,'traded_value_rial',?,'traded_shares',?," +
+    "'best_bid',?,'best_ask',?,'spread_pct',?,'tsetmc_event_date',?,'tsetmc_event_time',?," +
+    "'market_watch_age_seconds',?)";
   const historyUpdate = hotHistoryUpdateSql(updatePoint);
   const statement =
     "INSERT INTO broker_market_hot (" +
