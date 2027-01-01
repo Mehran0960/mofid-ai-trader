@@ -13,6 +13,11 @@ on:
       - "tests/order_ledger_rules.test.mjs"
       - "tests/test_order_ledger_client.py"
       - "tests/test_order_ledger_bridge.py"
+      - "mofid/one_shot_order_runner.py"
+      - "mofid/portfolio_threshold_strategy.py"
+      - "tests/test_one_shot_order_runner.py"
+      - "tests/test_portfolio_threshold_strategy.py"
+      - "docs/SCOPED-ONE-SHOT-RELEASE.md"
       - ".github/workflows/mofid-order-ledger-check.yml"
   pull_request:
     branches: [main]
@@ -24,6 +29,11 @@ on:
       - "tests/order_ledger_rules.test.mjs"
       - "tests/test_order_ledger_client.py"
       - "tests/test_order_ledger_bridge.py"
+      - "mofid/one_shot_order_runner.py"
+      - "mofid/portfolio_threshold_strategy.py"
+      - "tests/test_one_shot_order_runner.py"
+      - "tests/test_portfolio_threshold_strategy.py"
+      - "docs/SCOPED-ONE-SHOT-RELEASE.md"
       - ".github/workflows/mofid-order-ledger-check.yml"
   workflow_dispatch:
 
@@ -52,6 +62,10 @@ jobs:
         run: python -m unittest discover -s tests -p "test_order_ledger_client.py" -v
       - name: Test prepared-intent bridge
         run: python -m unittest discover -s tests -p "test_order_ledger_bridge.py" -v
+      - name: Test offline one-shot BUY planning constraints
+        run: python -m unittest discover -s tests -p "test_one_shot_order_runner.py" -v
+      - name: Test two-sided portfolio +/-2 percent signal policy
+        run: python -m unittest discover -s tests -p "test_portfolio_threshold_strategy.py" -v
 
   deployed-ledger-smoke:
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
