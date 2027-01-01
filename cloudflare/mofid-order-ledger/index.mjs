@@ -482,6 +482,7 @@ export class MofidOrderLedger extends DurableObject {
     const now = new Date().toISOString();
     const detailsHash = await sha256({ reason_code: "INTENT_EXPIRY_REACHED", broker_operation: "none" });
     const armExpiryHash = await sha256({ event_type: "EXECUTION_ARM_EXPIRED", broker_operation: "none" });
+    const oneShotHash = await sha256({ reason_code: "ONE_SHOT_AUTHORIZATION_EXPIRED", broker_operation: "none" });
     return this.ctx.storage.transactionSync(() => {
       const stale = this.sql().exec(
         "SELECT intent_id, status FROM order_intents WHERE status = 'PREPARED_NOT_SUBMITTED' AND expires_at <= ?",
@@ -502,7 +503,6 @@ export class MofidOrderLedger extends DurableObject {
         now
       ).toArray();
       for (const row of staleOneShot) {
-        const oneShotHash = await sha256({ reason_code: "ONE_SHOT_AUTHORIZATION_EXPIRED", broker_operation: "none" });
         this.sql().exec(
           "UPDATE one_shot_orders SET status = 'EXPIRED', updated_at = ?, reason_code = 'ONE_SHOT_AUTHORIZATION_EXPIRED' WHERE request_id = ? AND status = 'AUTHORIZED'",
           now, row.request_id
