@@ -65,6 +65,16 @@ export function canonicalJson(value) {
   return JSON.stringify(value);
 }
 
+function containsCredentialKey(value, depth = 0) {
+  if (depth > 8) return true;
+  if (Array.isArray(value)) return value.some((entry) => containsCredentialKey(entry, depth + 1));
+  if (!isPlainRecord(value)) return false;
+  return Object.entries(value).some(([key, child]) =>
+    /(password|passwd|secret|token|cookie|authorization|api[_-]?key|credential)/i.test(key) ||
+    containsCredentialKey(child, depth + 1)
+  );
+}
+
 export function validateProfileDraft(input) {
   if (!isPlainRecord(input)) return "PROFILE_BODY_INVALID";
   if (typeof input.profile_id !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(input.profile_id)) {
@@ -75,6 +85,7 @@ export function validateProfileDraft(input) {
   }
   if (!Number.isSafeInteger(input.version) || input.version < 1) return "PROFILE_VERSION_INVALID";
   if (!isPlainRecord(input.config)) return "PROFILE_CONFIG_MUST_BE_OBJECT";
+  if (containsCredentialKey(input.config)) return "PROFILE_MUST_NOT_CONTAIN_CREDENTIALS";
   const serialized = canonicalJson(input.config);
   if (serialized.length < 2 || serialized.length > 12000) return "PROFILE_CONFIG_SIZE_INVALID";
   return null;
