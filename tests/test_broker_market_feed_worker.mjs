@@ -30,9 +30,10 @@ function mockEnv(){const calls=[];return {calls,DB:{prepare(sql){return {bind(..
  const env=mockEnv();
  const r=await worker.default.fetch(new Request("https://worker.test/opportunity-history?hours=99&symbols=9999&samples=1"),env);
  const b=await r.json();
- assert.equal(b.hours,6);assert.equal(b.symbol_limit,300);assert.equal(b.samples_per_symbol,6);
+ assert.equal(b.hours,72);assert.equal(b.symbol_limit,300);assert.equal(b.samples_per_symbol,6);
  assert.equal(env.calls[0].args[2],300);assert.equal(env.calls[0].args[4],6);
  assert.ok(Number.isInteger(env.calls[0].args[1]));
+ assert.ok(Date.now()-env.calls[0].args[0]<=72*60*60*1000+1000);
  assert.equal(b.selection_policy,"CLASS_STRATIFIED_ROTATING_TURNOVER");
 }
 {
