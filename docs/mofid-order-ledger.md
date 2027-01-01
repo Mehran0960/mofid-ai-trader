@@ -18,9 +18,9 @@ The Worker is deployed as `mofid-order-ledger` and uses a SQLite-backed Durable 
 
 ## Authentication
 
-All routes except `GET /health` require a signed GitHub Actions OIDC JWT. The Worker verifies the RS256 signature against GitHub's published JWKS and enforces the expected issuer, audience, repository and immutable repository/owner IDs, `main` ref, workflow file and `workflow_dispatch` event. A token from a different repository, branch or workflow is rejected.
+All routes except `GET /health` require a signed GitHub Actions OIDC JWT. The Worker verifies the RS256 signature against GitHub's published JWKS and enforces the expected issuer, audience, repository and immutable repository/owner IDs, `main` ref, workflow file and `workflow_dispatch` event. A token from a different repository, branch or workflow is rejected. The allowed event types are `push` to `main` and `workflow_dispatch` from `main`; the only push-triggered job with OIDC permission performs a read-only status call.
 
-The manual smoke workflow is `.github/workflows/mofid-order-ledger-check.yml`. It receives only `id-token: write`; no Cloudflare API key, broker password or static shared secret is added to GitHub.
+The smoke workflow is `.github/workflows/mofid-order-ledger-check.yml`. Its status-check job receives only `id-token: write`; no Cloudflare API key, broker password or static shared secret is added to GitHub. On main pushes it calls only `GET /v1/status`; manual dispatch can also check status.
 
 ## API
 
@@ -45,7 +45,7 @@ Statuses are deliberately explicit: prepared, submitting, acknowledged, unknown,
 
 The Worker uses a new `MofidOrderLedger` Durable Object class with SQLite storage. It was uploaded to the dedicated script `mofid-order-ledger` and its workers.dev subdomain was enabled; no existing Worker, D1 database, Filo resource or Dayan resource was modified.
 
-The external health URL is `https://mofid-order-ledger.m-hoseyni-6966.workers.dev/health`. Local network DNS access from the deployment environment was unavailable during the first probe, so the public endpoint must be confirmed by running the manual `Mofid order-ledger verification` workflow on `main`. That workflow authenticates with a short-lived GitHub OIDC token and calls only `GET /v1/status`.
+The external health URL is `https://mofid-order-ledger.m-hoseyni-6966.workers.dev/health`. Local network DNS access from the deployment environment was unavailable during the first probe, the public health endpoint has now returned HTTP 200 with the expected `LEDGER_ONLY` response. The `Mofid order-ledger verification` workflow on `main` performs the authenticated `GET /v1/status` check with a short-lived GitHub OIDC token.
 
 ## What remains before automatic order entry
 
