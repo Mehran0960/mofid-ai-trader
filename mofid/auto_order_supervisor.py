@@ -203,9 +203,22 @@ def run_supervisor(
         ledger_status = selected_client.status()
         profiles_response = selected_client.profiles()
     except Exception as exc:
+        # OrderLedgerError messages contain only fixed, sanitized service codes
+        # and HTTP status; never emit URLs, headers, JWTs or response bodies.
+        diagnostic_text = str(exc)
+        match = __import__("re").search(
+            r"([A-Z][A-Z0-9_]{2,80}(?::[A-Z0-9_]{2,80})?)",
+            diagnostic_text,
+        )
+        diagnostic_code = match.group(1) if match else (
+            "OIDC_TOKEN_UNAVAILABLE"
+            if "OIDC" in diagnostic_text or "GitHub Actions OIDC" in diagnostic_text
+            else "LEDGER_REQUEST_FAILED"
+        )
         return _safe_result(
             "BLOCKED", reason="ORDER_LEDGER_UNAVAILABLE",
-            diagnostic=type(exc).__name__,
+            diagnostic=diagnostic_code,
+            exception_type=type(exc).__name__,
         )
 
     if not isinstance(ledger_status, Mapping) or ledger_status.get("global_kill_switch_active") is not False:
