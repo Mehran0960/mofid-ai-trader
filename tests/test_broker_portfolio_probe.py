@@ -14,7 +14,8 @@ class BrokerPortfolioProbeTests(unittest.TestCase):
             {
                 "IRO3AYAR0001": 12345,
                 "IRO3FUND0001": 20,
-                "IRO3STOCK0001": 30,
+                "IRO3SHAM0001": 30,
+                "IRO3BASE0001": 40,
             },
             [
                 {
@@ -28,17 +29,22 @@ class BrokerPortfolioProbeTests(unittest.TestCase):
                     "instrumentType":"ETF",
                 },
                 {
-                    "symbolIsin":"IRO3STOCK0001",
+                    "symbolIsin":"IRO3SHAM0001",
                     "symbolName":"سهام نمونه",
                     "marketName":"بورس",
+                },
+                {
+                    "symbolIsin":"IRO3BASE0001",
+                    "symbolName":"پایه نمونه",
+                    "marketName":"بازار پایه فرابورس",
                 },
             ],
         )
         self.assertEqual("PORTFOLIO_HOLDINGS_MAPPED", result["status"])
-        self.assertEqual(3, result["held_instruments"])
-        self.assertEqual(3, result["mapped_instruments"])
-        self.assertEqual(3, result["100k_minimum_eligible_instruments"])
-        self.assertEqual(3, result["minimum_order_counts_toman"]["100000"])
+        self.assertEqual(4, result["held_instruments"])
+        self.assertEqual(4, result["mapped_instruments"])
+        self.assertEqual(4, result["100k_minimum_eligible_instruments"])
+        self.assertEqual(4, result["minimum_order_counts_toman"]["100000"])
         self.assertFalse(result["sellable_quantity_verified"])
         self.assertFalse(result["automated_sell_authorized"])
         serialised = json.dumps(result, ensure_ascii=False)
