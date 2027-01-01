@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from mofid.auto_order_profile import parse_profile_config
 from mofid.auto_order_planner import plan_candidate_order
@@ -77,8 +77,8 @@ class AutoOrderPlannerTests(unittest.TestCase):
         self.assertGreater(result.quantity, 0)
         self.assertTrue(result.idempotency_key)
 
-    def test_bounded_stale_broker_snapshot_is_allowed_for_offline_ticket(self):
-        now = self.now.replace(minute=30)
+    def test_offline_broker_snapshot_has_no_wall_clock_expiry(self):
+        now = self.now + timedelta(days=5)
         candidate = dict(
             self.candidate,
             offline_reference_eligible=True,
@@ -86,10 +86,7 @@ class AutoOrderPlannerTests(unittest.TestCase):
             candidate_channel_hint="offline",
             market_trade_date=20270101,
         )
-        broker = dict(
-            self.broker,
-            observed_at=self.now.isoformat(),
-        )
+        broker = dict(self.broker, observed_at=self.now.isoformat())
         result = plan_candidate_order(
             self.profile, candidate, broker, side="BUY", now=now
         )
@@ -97,8 +94,8 @@ class AutoOrderPlannerTests(unittest.TestCase):
         self.assertEqual("offline", result.channel)
         self.assertEqual(100000, result.price_rial)
 
-    def test_broker_prefilled_offline_ticket_price_is_mandatory_for_stale_snapshot(self):
-        now = self.now.replace(minute=30)
+    def test_broker_prefilled_offline_ticket_price_is_mandatory_without_wall_clock_ttl(self):
+        now = self.now + timedelta(days=5)
         candidate = dict(
             self.candidate,
             offline_reference_eligible=True,
