@@ -467,22 +467,30 @@ class MofidBrokerSession:
         self._token: str | None = None
         self._catalogue_cache: list[Mapping[str, Any]] | None = None
         self._portfolio_holdings_cache: dict[str, int] | None = None
+        self._stage = "session_init"
 
     def __enter__(self) -> "MofidBrokerSession":
         try:
+            self._stage = "playwright_start"
             self._playwright = sync_playwright().start()
+            self._stage = "chrome_launch"
             self.browser = self._playwright.chromium.launch(
                 channel="chrome", headless=self._headless
             )
+            self._stage = "browser_context_create"
             self.context = self.browser.new_context(
                 locale="fa-IR",
                 timezone_id="Asia/Tehran",
                 viewport={"width": 1600, "height": 1000},
             )
+            self._stage = "page_create"
             self.page = self.context.new_page()
             self.page.set_default_timeout(15_000)
+            self._stage = "attach_request_listener"
             self.page.on("request", self._capture_authorization)
+            self._stage = "login_flow"
             self._login_once()
+            self._stage = "verify_auth_token"
             if not self._token:
                 raise BrokerSnapshotError("BROKER_AUTH_TOKEN_NOT_OBSERVED")
             return self
@@ -491,7 +499,11 @@ class MofidBrokerSession:
             raise
         except Exception as exc:
             self.close()
-            raise BrokerSnapshotError("BROKER_SESSION_START_FAILED_" + type(exc).__name__.upper()) from None
+            raise BrokerSnapshotError(
+                "BROKER_SESSION_START_FAILED_"
+                + str(self._stage).upper()[:40]
+                + "_" + type(exc).__name__.upper()
+            ) from None
 
     def __exit__(self, exc_type, exc, tb):
         self.close()
@@ -553,6 +565,7 @@ class MofidBrokerSession:
             self.page.wait_for_timeout(min(250, max(1, int(remaining * 1000))))
 
     def _login_once(self) -> None:
+        self._stage = "initial_app_navigation"
         try:
             self.page.goto(APP_URL, wait_until="domcontentloaded", timeout=35_000)
         except PlaywrightTimeoutError:
@@ -563,7 +576,9 @@ class MofidBrokerSession:
             "login.emofid.com", "easytrader.emofid.com",
         }:
             raise BrokerSnapshotError("BROKER_LOGIN_LEFT_ALLOWED_DOMAIN")
+        self._stage = "initial_auth_detection"
         if not self._confirmed_shell():
+            self._stage = "login_form_wait"
             if _page_requires_challenge(self.page):
                 raise BrokerSnapshotError("BROKER_SECOND_FACTOR_OR_CHALLENGE_REQUIRED")
             user = self.page.locator(USER_SELECTOR)
@@ -578,6 +593,7 @@ class MofidBrokerSession:
                 raise BrokerSnapshotError("BROKER_LOGIN_SUBMIT_CONTROL_NOT_UNIQUE")
             user.fill(self._username)
             password.fill(self._password)
+            self._stage = "login_submit"
             submit.first.click()
             self._username = ""
             self._password = ""
@@ -585,6 +601,7 @@ class MofidBrokerSession:
                 if _page_requires_challenge(self.page):
                     raise BrokerSnapshotError("BROKER_SECOND_FACTOR_OR_CHALLENGE_REQUIRED") from None
                 raise BrokerSnapshotError("BROKER_LOGIN_NOT_CONFIRMED") from None
+        self._stage = "authenticated_app_reload"
         try:
             self.page.goto(APP_URL, wait_until="domcontentloaded", timeout=30_000)
         except PlaywrightTimeoutError:
@@ -596,12 +613,14 @@ class MofidBrokerSession:
         # actual holdings grid to render, which triggers the lazy account API
         # request. Raw table values remain transient in this local variable:
         # they are never logged or persisted by this session.
+        self._stage = "portfolio_grid_activation"
         from .account_snapshot import collect_portfolio_structure
         portfolio_structure = collect_portfolio_structure(self.page)
         if portfolio_structure.get("available") is not True:
             reason = str(portfolio_structure.get("error_code") or "GRID_NOT_AVAILABLE")
             raise BrokerSnapshotError("BROKER_PORTFOLIO_GRID_" + reason[:60])
 
+        self._stage = "portfolio_api_token_wait"
         token_deadline = time.monotonic() + 15.0
         while not self._token and time.monotonic() < token_deadline:
             self.page.wait_for_timeout(250)
