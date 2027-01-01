@@ -165,7 +165,7 @@ def plan_candidate_order(
     if age < 0 or age > maximum_snapshot_age:
         return _fail("BROKER_SNAPSHOT_STALE_OR_FUTURE")
     if offline_snapshot and not _positive_int(broker.get("broker_prefilled_price_rial")):
-        return _fail("BROKER_OFFLINE_TICKET_PRICE_NOT_VERIFIED")
+        return _fail("ORDER_PRICE_UNAVAILABLE")
 
     isin = str(candidate.get("isin") or "").strip().upper()
     symbol = str(candidate.get("symbol") or "").strip()
