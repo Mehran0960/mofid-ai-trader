@@ -30,6 +30,7 @@ from .opportunity_scan import (
     build_opportunity_report,
     fetch_opportunity_history,
 )
+from .market_sessions import in_runner_window
 from .order_ledger_callbacks import build_execution_callbacks
 from .order_ledger_client import MofidOrderLedgerClient
 
@@ -194,6 +195,9 @@ def run_supervisor(
     current = now or datetime.now(TEHRAN)
     if current.tzinfo is None or current.utcoffset() is None:
         return _safe_result("BLOCKED", reason="CURRENT_TIME_MUST_BE_TIMEZONE_AWARE")
+
+    if not in_runner_window(current):
+        return _safe_result("OUTSIDE_MARKET_RUNNER_WINDOW", reason="NO_APPROVED_TRADING_SESSION")
 
     selected_client = client or MofidOrderLedgerClient(
         base_url=os.environ.get("ORDER_LEDGER_BASE_URL", DEFAULT_LEDGER_URL)
