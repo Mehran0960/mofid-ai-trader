@@ -69,8 +69,9 @@ class AlwaysOnHealthProbeTests(unittest.TestCase):
     def test_runner_url_is_repository_scoped_and_schedule_only(self):
         url = scheduled_runner_url("https://api.github.com/", "Mehran0960/mofid-ai-trader")
         self.assertIn("/actions/workflows/mofid-automatic-order-runner.yml/runs?", url)
-        self.assertIn("event=schedule", url)
         self.assertIn("branch=main", url)
+        self.assertIn("per_page=1", url)
+        self.assertNotIn("event=", url)
         with self.assertRaisesRegex(HealthProbeError, "GITHUB_REPOSITORY_INVALID"):
             scheduled_runner_url("https://api.github.com", "not-a-repository")
 
