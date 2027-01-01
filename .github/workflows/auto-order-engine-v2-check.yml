@@ -17,6 +17,8 @@ on:
       - "mofid/auto_order_online_executor.py"
       - "mofid/order_ledger_callbacks.py"
       - "mofid/auto_order_supervisor.py"
+      - "mofid/auto_order_control.py"
+      - ".github/workflows/mofid-automatic-order-runner.yml"
       - "mofid/opportunity_scan.py"
       - "tests/test_order_ledger_callbacks.py"
       - "tests/test_auto_order_supervisor.py"
@@ -85,6 +87,7 @@ jobs:
             mofid/one_shot_order_policy.py \
             mofid/auto_order_online_executor.py \
             mofid/auto_order_supervisor.py \
+            mofid/auto_order_control.py \
             mofid/opportunity_scan.py \
             mofid/order_ledger_callbacks.py
       - name: Test read-only broker snapshot parsers
@@ -97,6 +100,8 @@ jobs:
         run: python -m unittest discover -s tests -p "test_order_ledger_callbacks.py" -v
       - name: Test supervisor fail-closed and market-candidate mapping
         run: python -m unittest discover -s tests -p "test_auto_order_supervisor.py" -v
+      - name: Test owner-only continuous automation controls
+        run: python -m unittest discover -s tests -p "test_auto_order_control.py" -v
       - name: Test one-shot order and native smart-order policy
         run: python -m unittest discover -s tests -p "test_one_shot_order_policy.py" -v
       - name: Test UI order preparation preserves broker-prefilled price
