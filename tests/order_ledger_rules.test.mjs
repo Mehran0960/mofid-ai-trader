@@ -29,7 +29,7 @@ test("canonical JSON is deterministic regardless of object key order", () => {
 test("filter profile draft requires a safe, versioned object", () => {
   const valid = { profile_id: "main_filters", name: "Primary filters", version: 1, config: { min_turnover: 1000 } };
   assert.equal(validateProfileDraft(valid), null);
-  assert.equal(validateProfileDraft({ ...valid, config: { api_token: "do-not-store" } }), "PROFILE_CONFIG_MUST_BE_OBJECT");
+  assert.equal(validateProfileDraft({ ...valid, config: { api_token: "do-not-store" } }), "PROFILE_MUST_NOT_CONTAIN_CREDENTIALS");
   assert.notEqual(validateProfileDraft({ ...valid, version: 0 }), null);
   assert.notEqual(validateProfileDraft({ ...valid, config: [] }), null);
 });
