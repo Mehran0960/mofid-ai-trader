@@ -57,6 +57,7 @@ class OneShotOrderPolicyTests(unittest.TestCase):
             result = evaluate_smart_order_eligibility(
                 side="BUY", order_value_rial=value, market_state="OPEN",
                 market_class="equity", ipo_age_days=10, queue_state="NONE",
+                agreement_confirmed=True, same_side_order_exists=False,
             )
             self.assertFalse(result.allowed)
             self.assertEqual("SMART_ORDER_VALUE_OUTSIDE_MOFID_LIMITS", result.reason_code)
