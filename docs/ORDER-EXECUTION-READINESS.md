@@ -102,3 +102,32 @@ All three visible controls are subject to per-instrument/account route
 verification. A UI label alone does not prove that the selected asset or
 account is authorized for that channel. No global kill-switch change was
 made; no broker order was placed by this branch work.
+
+
+## Current automation-control design (1 January 2027)
+
+A default-OFF persistent scheduler flag has been added on the PR branch.
+Manual owner dispatch of the existing **Mofid automatic order runner**
+workflow can enable or disable it with an explicit confirmation. Enabling
+records the persistent state only; it does not submit an order or arm the
+broker. Each subsequent scheduled supervisor cycle must re-validate the
+active profile and renew a ten-minute execution lease. The global kill
+switch/disarm operation and profile activation clear the persistent flag.
+
+The quote collector is scheduled every five minutes during broad Tehran
+session windows and enforces the actual per-asset session calendar in code.
+The health monitor runs every fifteen minutes. This is best-effort scheduling
+with GitHub Actions and Cloudflare free-tier constraints, not a guaranteed
+always-on SLA.
+
+The market-feed Worker now has a D1-independent liveness endpoint and a
+bounded hot-cache read model with 48 recent five-minute observations per
+instrument; archive rows are written on fifteen-minute slots. This is intended
+to avoid repeated full-archive reads and reduce unnecessary archive writes.
+
+The feature remains **branch-only**. The production ledger still had no active
+filter profile at last verification, the global kill switch remained ON, and
+live submission remained OFF. Continuous automation is not enabled. Offline
+and online automatic BUY paths exist in the supervisor, but SELL remains
+blocked until free-to-sell quantity is independently verified. Existing
+broker orders are not canceled by a scheduler disable action.
