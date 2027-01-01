@@ -7,6 +7,8 @@ on:
     branches: [main]
     paths:
       - "cloudflare/mofid-order-ledger/**"
+      - "cloudflare/mofid-order-ledger/wrangler.toml"
+      - ".github/workflows/deploy-mofid-order-ledger.yml"
       - "mofid/order_ledger_rules.mjs"
       - "mofid/order_ledger_client.py"
       - "mofid/order_ledger_bridge.py"
@@ -27,6 +29,8 @@ on:
     branches: [main]
     paths:
       - "cloudflare/mofid-order-ledger/**"
+      - "cloudflare/mofid-order-ledger/wrangler.toml"
+      - ".github/workflows/deploy-mofid-order-ledger.yml"
       - "mofid/order_ledger_rules.mjs"
       - "mofid/order_ledger_client.py"
       - "mofid/order_ledger_bridge.py"
