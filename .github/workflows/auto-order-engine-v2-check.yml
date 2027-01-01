@@ -21,9 +21,13 @@ on:
       - "mofid/auto_order_profile.py"
       - "mofid/auto_order_planner.py"
       - "mofid/auto_order_ui_executor.py"
+      - "mofid/auto_order_online_executor.py"
+      - "mofid/order_ledger_callbacks.py"
+      - "tests/test_order_ledger_callbacks.py"
       - "tests/test_auto_order_profile.py"
       - "tests/test_auto_order_planner.py"
       - "tests/test_auto_order_ui_executor.py"
+      - "tests/test_auto_order_online_executor.py"
       - ".github/workflows/auto-order-engine-v2-check.yml"
   workflow_dispatch:
 
@@ -51,8 +55,12 @@ jobs:
           pip install -r requirements.txt
       - name: Compile the new automatic-order path
         run: |
-          python -m py_compile             mofid/auto_order_profile.py             mofid/auto_order_planner.py             mofid/auto_order_ui_executor.py \\
-            mofid/auto_order_online_executor.py
+          python -m py_compile \
+            mofid/auto_order_profile.py \
+            mofid/auto_order_planner.py \
+            mofid/auto_order_ui_executor.py \
+            mofid/auto_order_online_executor.py \
+            mofid/order_ledger_callbacks.py
       - name: Test declarative filter profiles
         run: python -m unittest discover -s tests -p "test_auto_order_profile.py" -v
       - name: Test deterministic order planning
