@@ -117,6 +117,70 @@ class AutoOrderUiExecutorTests(unittest.TestCase):
         self.assertEqual("draft-new-1", events[-1][2])
         self.assertFalse(result.retry_allowed)
 
+
+    def test_scoped_one_shot_authority_works_while_global_kill_switch_stays_active(self):
+        page = FakePage()
+        events = []
+        def read_orders(_ctx, _token):
+            return [{
+                "draft_id": "draft-scoped-1",
+                "symbol_isin": "IRO3AYAR0001",
+                "side": "0",
+                "price": 100000,
+                "volume": 2,
+                "draft_state": "ACTIVE",
+            }]
+        scoped = ExecutionAuthority(
+            live_submission_enabled=False,
+            global_kill_switch_active=True,
+            active_profile_matches=False,
+            broker_session_verified=True,
+            order_route_verified=True,
+            one_shot_order_authorized=True,
+        )
+        with (
+            patch("mofid.auto_order_ui_executor.open_offline_order_form_with_prefilled_price", return_value=(BUY_SUBMIT, 100000)),
+            patch("mofid.auto_order_ui_executor.fill_offline_quantity_without_price_change", return_value=BUY_SUBMIT),
+            patch("mofid.auto_order_ui_executor.read_active_offline_order_rows", side_effect=read_orders),
+        ):
+            result = execute_offline_buy_once(
+                page, object(), "token", plan(), limits(), [], scoped,
+                begin_submission=lambda *args: events.append(("begin", args)) or True,
+                pre_submit_revalidate=lambda _plan: True,
+                record_result=lambda *args: events.append(("result", args)),
+                sleeper=lambda _seconds: None,
+            )
+        self.assertEqual("ACKNOWLEDGED", result.status)
+        self.assertEqual(1, page.button.clicked)
+        self.assertFalse(result.retry_allowed)
+
+    def test_one_shot_flag_cannot_bypass_global_switch_or_broker_checks(self):
+        for changes in (
+            {"global_kill_switch_active": False},
+            {"live_submission_enabled": True},
+            {"broker_session_verified": False},
+            {"order_route_verified": False},
+        ):
+            page = FakePage()
+            base = {
+                "live_submission_enabled": False,
+                "global_kill_switch_active": True,
+                "active_profile_matches": False,
+                "broker_session_verified": True,
+                "order_route_verified": True,
+                "one_shot_order_authorized": True,
+            }
+            base.update(changes)
+            blocked = ExecutionAuthority(**base)
+            result = execute_offline_buy_once(
+                page, object(), "token", plan(), limits(), [], blocked,
+                begin_submission=lambda *_: True,
+                pre_submit_revalidate=lambda _plan: True,
+                record_result=lambda *_: None,
+            )
+            self.assertEqual("BLOCKED", result.status)
+            self.assertEqual(0, page.button.clicked)
+
     def test_authority_failure_never_clicks(self):
         page = FakePage()
         blocked = ExecutionAuthority(
