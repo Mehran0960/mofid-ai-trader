@@ -1,0 +1,61 @@
+name: Mofid read-only portfolio order readiness
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "mofid/broker_portfolio_probe.py"
+      - "mofid/auto_order_broker_snapshot.py"
+      - "tests/test_broker_portfolio_probe.py"
+      - ".github/workflows/mofid-portfolio-order-readiness.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofid-readonly-portfolio-readiness
+  cancel-in-progress: false
+
+jobs:
+  portfolio-readiness:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.actor == 'Mehran0960'))
+    environment: mofid-readonly
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout trusted main branch only
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install browser dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chrome
+
+      - name: Compile portfolio read-only probe
+        run: python -m py_compile mofid/broker_portfolio_probe.py mofid/auto_order_broker_snapshot.py
+
+      - name: Test private portfolio data never appears in readiness summaries
+        run: python -m unittest discover -s tests -p "test_broker_portfolio_probe.py" -v
+
+      - name: Read current portfolio and report aggregate readiness only
+        env:
+          MOFID_USERNAME: ${{ secrets.MOFID_USERNAME }}
+          MOFID_PASSWORD: ${{ secrets.MOFID_PASSWORD }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m mofid.broker_portfolio_probe
+
+      - name: Emit read-only safety boundary
+        if: always()
+        run: |
+          echo "BROKER_ORDER_WRITES=false"
+          echo "PORTFOLIO_HOLDINGS_VALUES_LOGGED=false"
+          echo "SELLABLE_QUANTITY_ASSUMED=false"
