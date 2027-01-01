@@ -9,10 +9,9 @@ NOW=datetime(2026,12,9,10,0,tzinfo=TEHRAN)
 
 
 def history_rows(*,symbols=20,samples=9,now=NOW,age_seconds=0,market_class="equity"):
-    rows=[]; base=now.timestamp()-4*3600
+    rows=[]; base=now.timestamp()-4*3600-age_seconds
     for i in range(samples):
         timestamp=base+i*(4*3600/max(1,samples-1))
-        if i==samples-1: timestamp-=age_seconds
         price=100.0+i*0.8; value=1_000_000_000+i*1_000_000_000
         for j in range(symbols):
             rows.append({"captured_at_ms":int(timestamp*1000),"trade_date":20261209,
@@ -48,18 +47,40 @@ class OpportunityScanTests(unittest.TestCase):
         report=build_opportunity_report(history_rows(age_seconds=30*60),now=NOW)
         self.assertEqual(report["status"],"NO_FRESH_QUOTES"); self.assertEqual(report["top_opportunities"],[])
 
-    def test_closed_market_uses_only_fresh_candidates_for_offline_route(self):
+    def test_closed_market_uses_last_session_reference_for_offline_route(self):
         closed=datetime(2026,12,9,20,0,tzinfo=TEHRAN)
-        report=build_opportunity_report(history_rows(now=closed),now=closed)
+        report=build_opportunity_report(history_rows(now=closed,age_seconds=2*3600),now=closed)
         self.assertEqual(report["status"],"OFFLINE_WATCHLIST_READY")
         self.assertEqual(len(report["top_opportunities"]),3)
         self.assertTrue(all(
             item["candidate_market_state"]=="CLOSED"
             and item["candidate_channel_hint"]=="offline"
-            and item["quote_age_seconds"]<=240
+            and item["offline_reference_eligible"] is True
+            and item["market_trade_date"]==20261209
+            and item["quote_age_seconds"]==2*3600
             and item["execution_authorized"] is False
             for item in report["top_opportunities"]
         ))
+
+    def test_non_trading_weekday_can_use_previous_sessions_offline_reference(self):
+        thursday=datetime(2026,12,10,20,0,tzinfo=TEHRAN)
+        report=build_opportunity_report(
+            history_rows(now=thursday,age_seconds=26*3600),now=thursday
+        )
+        self.assertEqual(report["status"],"OFFLINE_WATCHLIST_READY")
+        self.assertEqual(len(report["top_opportunities"]),3)
+        self.assertTrue(all(
+            item["market_trade_date"]==20261209
+            and item["offline_reference_eligible"] is True
+            and item["quote_age_seconds"]==26*3600
+            for item in report["top_opportunities"]
+        ))
+
+    def test_closed_market_rejects_a_reference_older_than_72_hours(self):
+        closed=datetime(2026,12,9,20,0,tzinfo=TEHRAN)
+        report=build_opportunity_report(history_rows(now=closed,age_seconds=73*3600),now=closed)
+        self.assertEqual(report["top_opportunities"],[])
+        self.assertFalse(report["live_orders_enabled"])
 
     def test_extended_hour_funds_are_included_in_market_state_and_scan(self):
         report=build_opportunity_report(

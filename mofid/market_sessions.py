@@ -76,6 +76,9 @@ RUNNER_WINDOWS = (
     (SAT_TO_WED, time(13, 15), time(18, 5), "EXTENDED_HOURS"),
     (frozenset({THURSDAY}), time(11, 40), time(15, 5), "THURSDAY_COMMODITY"),
 )
+OFFLINE_ORDER_START = time(18, 10)
+THURSDAY_OFFLINE_ORDER_START = time(15, 10)
+OFFLINE_ORDER_END = time(23, 55)
 
 
 def _now_tehran(now: datetime | None = None) -> datetime:
@@ -98,6 +101,23 @@ def runner_window(now: datetime | None = None) -> tuple[time, time, str] | None:
 
 def in_runner_window(now: datetime | None = None) -> bool:
     return runner_window(now) is not None
+
+
+def in_offline_order_window(now: datetime | None = None) -> bool:
+    """Allow offline tickets after the relevant same-day market sessions close.
+
+    The supervisor still checks the candidate's trade date and re-reads
+    Mofid's current offline ticket, legal price band, cash and open orders.
+    """
+    current = _now_tehran(now)
+    clock = current.timetz().replace(tzinfo=None)
+    if current.weekday() in SAT_TO_WED:
+        start = OFFLINE_ORDER_START
+    elif current.weekday() == THURSDAY:
+        start = THURSDAY_OFFLINE_ORDER_START
+    else:
+        return False
+    return start <= clock <= OFFLINE_ORDER_END
 
 
 def classify_instrument(name: str = "", metadata: str = "") -> str:

@@ -12,7 +12,7 @@ import time
 from datetime import datetime
 from typing import Mapping, Sequence
 
-from .market_sessions import TEHRAN
+from .market_sessions import TEHRAN, market_state
 
 
 @dataclass(frozen=True)
@@ -24,6 +24,7 @@ class QuoteSample:
     traded_shares: float
     best_bid: float
     best_ask: float
+    trade_date: int | None
 
 
 def _number(value: object, default: float = 0.0) -> float:
@@ -73,6 +74,15 @@ class LiveOpportunityEngine:
             close = _number(row.get("close_price"))
             if price <= 0 or close <= 0:
                 continue
+            raw_trade_date = row.get("trade_date")
+            if raw_trade_date is None:
+                trade_date = int(datetime.fromtimestamp(timestamp, TEHRAN).strftime("%Y%m%d"))
+            else:
+                try:
+                    parsed_trade_date = int(str(raw_trade_date).strip())
+                    trade_date = parsed_trade_date if 20100101 <= parsed_trade_date <= 29991231 else None
+                except (TypeError, ValueError, OverflowError):
+                    trade_date = None
             sample = QuoteSample(
                 timestamp=timestamp,
                 price=price,
@@ -81,6 +91,7 @@ class LiveOpportunityEngine:
                 traded_shares=max(0.0, _number(row.get("traded_shares"))),
                 best_bid=max(0.0, _number(row.get("best_buy_price"))),
                 best_ask=max(0.0, _number(row.get("best_sell_price"))),
+                trade_date=trade_date,
             )
             history = self._history[isin]
             if history and timestamp <= history[-1][2].timestamp:
@@ -122,33 +133,52 @@ class LiveOpportunityEngine:
             return None
         return min(candidates, key=lambda sample: abs((now - sample.timestamp) - target_seconds))
 
-    def rank(self, *, now: float | None = None, limit: int = 10) -> list[dict]:
+    def rank(
+        self,
+        *,
+        now: float | None = None,
+        limit: int = 10,
+        allow_closed_market_reference: bool = False,
+        max_offline_reference_age_seconds: int = 72 * 60 * 60,
+    ) -> list[dict]:
         current = time.time() if now is None else float(now)
+        current_tehran = datetime.fromtimestamp(current, TEHRAN)
+        current_trade_date = int(current_tehran.strftime("%Y%m%d"))
         ranked: list[dict] = []
         for isin, history in self._history.items():
             if not history:
                 continue
             symbol, market_class, latest = history[-1]
             quote_age = current - latest.timestamp
-            if quote_age < 0 or quote_age > self.max_quote_age_seconds:
+            if quote_age < 0:
                 continue
-
-            # Keep all intraday horizons inside the same Tehran trading date.
-            # Equities have a 3.5-hour regular session, so a four-hour intraday
-            # comparison is impossible and is deliberately omitted.
-            latest_session_day = datetime.fromtimestamp(
-                latest.timestamp, TEHRAN
-            ).date()
-            session_history = [
-                item for item in history
-                if datetime.fromtimestamp(item[2].timestamp, TEHRAN).date()
-                == latest_session_day
-            ]
-            one_hour = self._reference_sample(session_history, current, 60 * 60)
-            two_hour = self._reference_sample(session_history, current, 2 * 60 * 60)
+            current_state = market_state(market_class, current_tehran)
+            offline_reference_eligible = (
+                allow_closed_market_reference
+                and current_state == "CLOSED"
+                and latest.trade_date is not None
+                and latest.trade_date <= current_trade_date
+                and quote_age <= max_offline_reference_age_seconds
+            )
+            if not offline_reference_eligible and quote_age > self.max_quote_age_seconds:
+                continue
+            # After-hours movement is measured from the last market observation,
+            # not from wall-clock time. Only the latest persisted trade date is
+            # used, and broker ticket price/band/cash/order checks stay live.
+            reference_now = latest.timestamp if offline_reference_eligible else current
+            latest_session_day = datetime.fromtimestamp(latest.timestamp, TEHRAN).date()
+            if offline_reference_eligible:
+                session_history = [item for item in history if item[2].trade_date == latest.trade_date]
+            else:
+                session_history = [
+                    item for item in history
+                    if datetime.fromtimestamp(item[2].timestamp, TEHRAN).date() == latest_session_day
+                ]
+            one_hour = self._reference_sample(session_history, reference_now, 60 * 60)
+            two_hour = self._reference_sample(session_history, reference_now, 2 * 60 * 60)
             four_hour = (
                 None if market_class == "equity"
-                else self._reference_sample(session_history, current, 4 * 60 * 60)
+                else self._reference_sample(session_history, reference_now, 4 * 60 * 60)
             )
             day_change = (latest.price / latest.previous_close - 1.0) * 100.0
             one_hour_change = (
@@ -232,7 +262,10 @@ class LiveOpportunityEngine:
                 "turnover_1h_change_rial": round(turnover_change, 0) if turnover_change is not None else None,
                 "spread_pct": round(spread_pct, 3) if spread_pct is not None else None,
                 "quote_age_seconds": round(quote_age),
-                "sample_count": len(history),
+                "sample_count": len(session_history),
+                "market_trade_date": latest.trade_date,
+                "market_state": current_state,
+                "offline_reference_eligible": offline_reference_eligible,
                 "evidence": "BROKER_MARKET_FEED_QUOTES_NOT_BACKTEST_VALIDATED",
             })
 

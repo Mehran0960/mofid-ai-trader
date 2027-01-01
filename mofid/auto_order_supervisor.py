@@ -30,7 +30,7 @@ from .opportunity_scan import (
     build_opportunity_report,
     fetch_opportunity_history,
 )
-from .market_sessions import in_runner_window
+from .market_sessions import in_runner_window, in_offline_order_window
 from .order_ledger_callbacks import build_execution_callbacks
 from .order_ledger_client import MofidOrderLedgerClient
 
@@ -118,6 +118,10 @@ def candidate_for_profile(
         "market_class": str(raw.get("market_class") or "").strip().lower(),
         "observed_at": observed,
         "metrics": metrics,
+        "candidate_market_state": raw.get("candidate_market_state"),
+        "candidate_channel_hint": raw.get("candidate_channel_hint"),
+        "offline_reference_eligible": raw.get("offline_reference_eligible") is True,
+        "market_trade_date": raw.get("market_trade_date"),
     }
 
 
@@ -129,6 +133,10 @@ def _intent_payload(plan: Any, candidate: Mapping[str, Any], broker: Mapping[str
             "market_class": candidate.get("market_class"),
             "observed_at": candidate.get("observed_at"),
             "metrics": candidate.get("metrics"),
+            "candidate_market_state": candidate.get("candidate_market_state"),
+            "candidate_channel_hint": candidate.get("candidate_channel_hint"),
+            "offline_reference_eligible": candidate.get("offline_reference_eligible"),
+            "market_trade_date": candidate.get("market_trade_date"),
         },
         "broker": {
             "observed_at": broker.get("observed_at"),
@@ -235,7 +243,7 @@ def run_supervisor(
     if profile.enabled is not True:
         return _safe_result("NO_ACTIVE_PROFILE", reason="ACTIVE_PROFILE_DISABLED")
 
-    if not in_runner_window(current):
+    if not in_runner_window(current) and not in_offline_order_window(current):
         return _safe_result("OUTSIDE_MARKET_RUNNER_WINDOW", reason="NO_APPROVED_TRADING_SESSION")
 
     selected_username = username if username is not None else os.environ.get("MOFID_USERNAME", "")

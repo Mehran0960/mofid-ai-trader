@@ -100,6 +100,24 @@ class AutoOrderSupervisorSafetyTests(unittest.TestCase):
         parsed = datetime.fromisoformat(candidate["observed_at"])
         self.assertEqual(datetime(2027, 1, 1, 6, 29, 30, tzinfo=timezone.utc), parsed)
 
+    def test_candidate_preserves_offline_reference_provenance(self):
+        candidate = candidate_for_profile(
+            {
+                "symbol": "عیار",
+                "isin": "IRO3AYAR0001",
+                "market_class": "gold_silver",
+                "quote_age_seconds": 7200,
+                "candidate_market_state": "CLOSED",
+                "candidate_channel_hint": "offline",
+                "offline_reference_eligible": True,
+                "market_trade_date": 20270101,
+            },
+            report_observed_at="2027-01-01T20:00:00+03:30",
+        )
+        self.assertTrue(candidate["offline_reference_eligible"])
+        self.assertEqual(candidate["candidate_channel_hint"], "offline")
+        self.assertEqual(candidate["market_trade_date"], 20270101)
+
     def test_invalid_candidate_timestamp_fails_closed(self):
         candidate = candidate_for_profile(
             {"symbol": "عیار", "isin": "IRO3AYAR0001", "quote_age_seconds": "bad"},

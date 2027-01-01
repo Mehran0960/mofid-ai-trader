@@ -16,7 +16,7 @@ from .native_quote_signals import DEFAULT_NATIVE_POLICIES, qualify_native_quote_
 TEHRAN=ZoneInfo("Asia/Tehran")
 DEFAULT_FEED_URL="https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev"
 DEFAULT_CENTRAL_INTELLIGENCE_URL="https://mofid-cross-asset-watch.m-hoseyni-6966.workers.dev"
-LOOKBACK_HOURS=6
+LOOKBACK_HOURS=72
 SYMBOL_LIMIT=300
 DISCOVERY_CANDIDATE_LIMIT=100
 SAMPLES_PER_SYMBOL=40
@@ -129,12 +129,18 @@ def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: dateti
     accepted=0
     for timestamp in sorted(grouped):
         accepted+=engine.observe(grouped[timestamp],observed_at=timestamp)
-    ranked=engine.rank(now=now_epoch,limit=SYMBOL_LIMIT)
+    ranked=engine.rank(
+        now=now_epoch,
+        limit=SYMBOL_LIMIT,
+        allow_closed_market_reference=True,
+        max_offline_reference_age_seconds=LOOKBACK_HOURS*3600,
+    )
     classes=("equity","fixed_income","extended_fund","gold_silver","agriculture")
     states={name:market_state(name,current) for name in classes}
     open_classes=[name for name,state in states.items() if state=="OPEN"]
-    # Fresh after-hours quotes may seed offline candidates too. The native
-    # qualifier independently enforces the strict 240-second quote-age limit.
+    # Closed-market candidates may use the last persisted market session,
+    # including non-trading weekdays, for up to 72 hours. Mofid's current
+    # offline ticket and allowed price band are re-read before submission.
     candidate_classes=[
         name for name,state in states.items() if state in {"OPEN","CLOSED"}
     ]
@@ -192,6 +198,7 @@ def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: dateti
         "private_account_data_used":False,
         "status":status,
         "lookback_hours":LOOKBACK_HOURS,"symbol_limit":SYMBOL_LIMIT,
+        "offline_reference_max_age_seconds":LOOKBACK_HOURS*3600,
         "samples_per_symbol_limit":SAMPLES_PER_SYMBOL,"rows_received":len(rows),
         "rows_accepted":sum(len(v) for v in grouped.values()),"rows_rejected":rejected,
         "instruments_restored":len(isins),"samples_replayed":accepted,

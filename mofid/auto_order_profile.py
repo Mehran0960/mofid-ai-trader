@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from math import isfinite
 import re
 from typing import Any, Mapping, Sequence
+from zoneinfo import ZoneInfo
 
 
 PROFILE_SCHEMA_VERSION = 1
@@ -39,6 +40,8 @@ ALLOWED_CHANNELS = frozenset({"online", "offline", "auto"})
 ALLOWED_PRICE_POLICIES = frozenset({"broker_prefilled", "explicit_limit", "route_aware"})
 ALLOWED_SIZING_MODES = frozenset({"fixed_quantity", "cash_budget_toman"})
 PROFILE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+TEHRAN = ZoneInfo("Asia/Tehran")
+OFFLINE_REFERENCE_MAX_AGE_SECONDS = 72 * 60 * 60
 
 
 class ProfileValidationError(ValueError):
@@ -363,6 +366,11 @@ def evaluate_candidate(
 
     observed_at = _timestamp(candidate.get("observed_at"))
     current = now or datetime.now(timezone.utc)
+    offline_reference = (
+        candidate.get("offline_reference_eligible") is True
+        and candidate.get("candidate_market_state") == "CLOSED"
+        and candidate.get("candidate_channel_hint") == "offline"
+    )
     if current.tzinfo is None or current.utcoffset() is None:
         reasons.append("CURRENT_TIME_MUST_BE_TIMEZONE_AWARE")
     elif observed_at is None:
@@ -371,6 +379,22 @@ def evaluate_candidate(
         age = (current.astimezone(timezone.utc) - observed_at).total_seconds()
         if age < 0:
             reasons.append("CANDIDATE_TIMESTAMP_IN_FUTURE")
+        elif offline_reference:
+            raw_trade_date = candidate.get("market_trade_date")
+            try:
+                market_trade_date = int(str(raw_trade_date).strip())
+            except (TypeError, ValueError, OverflowError):
+                market_trade_date = None
+            current_trade_date = int(current.astimezone(TEHRAN).strftime("%Y%m%d"))
+            observed_trade_date = int(observed_at.astimezone(TEHRAN).strftime("%Y%m%d"))
+            if (
+                market_trade_date is None
+                or market_trade_date != observed_trade_date
+                or market_trade_date > current_trade_date
+            ):
+                reasons.append("OFFLINE_REFERENCE_TRADE_DATE_MISMATCH")
+            if age > OFFLINE_REFERENCE_MAX_AGE_SECONDS:
+                reasons.append("OFFLINE_REFERENCE_DATA_TOO_OLD")
         elif age > profile.risk.quote_max_age_seconds:
             reasons.append("CANDIDATE_DATA_STALE")
 

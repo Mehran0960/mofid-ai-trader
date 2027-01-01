@@ -1,4 +1,6 @@
 import unittest
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from mofid.live_opportunities import LiveOpportunityEngine
 from mofid.native_quote_signals import NativeSignalPolicy, qualify_native_quote_candidates
@@ -147,6 +149,51 @@ class LiveOpportunityTests(unittest.TestCase):
         accepted = engine.observe([quote(100)], observed_at=10_000)
         self.assertEqual(accepted, 0)
         self.assertEqual(engine.rank(now=10_320)[0]["change_day_pct"], 2.0)
+
+    def test_same_day_closed_market_can_use_last_session_quote_for_offline_watch(self):
+        tehran = ZoneInfo("Asia/Tehran")
+        close_samples = [
+            (datetime(2026, 12, 30, 9, 0, tzinfo=tehran), 100.0, 1_000_000_000),
+            (datetime(2026, 12, 30, 9, 45, tzinfo=tehran), 100.4, 1_500_000_000),
+            (datetime(2026, 12, 30, 10, 30, tzinfo=tehran), 100.8, 2_000_000_000),
+            (datetime(2026, 12, 30, 11, 15, tzinfo=tehran), 101.2, 2_500_000_000),
+            (datetime(2026, 12, 30, 12, 0, tzinfo=tehran), 101.6, 3_000_000_000),
+            (datetime(2026, 12, 30, 13, 0, tzinfo=tehran), 102.0, 4_000_000_000),
+        ]
+        engine = LiveOpportunityEngine(max_history_seconds=12 * 60 * 60)
+        for observed, price, turnover in close_samples:
+            row = quote(price, value=turnover)
+            row["trade_date"] = 20261230
+            engine.observe([row], observed_at=observed.timestamp())
+
+        after_close = datetime(2026, 12, 30, 20, 0, tzinfo=tehran).timestamp()
+        result = engine.rank(
+            now=after_close,
+            allow_closed_market_reference=True,
+            max_offline_reference_age_seconds=72 * 60 * 60,
+        )
+        self.assertEqual(len(result), 1)
+        self.assertTrue(result[0]["offline_reference_eligible"])
+        self.assertEqual(result[0]["market_trade_date"], 20261230)
+        self.assertEqual(result[0]["quote_age_seconds"], 7 * 60 * 60)
+        self.assertIsNotNone(result[0]["change_1h_pct"])
+
+    def test_closed_market_reference_rejects_data_older_than_72_hours(self):
+        tehran = ZoneInfo("Asia/Tehran")
+        engine = LiveOpportunityEngine(max_history_seconds=8 * 24 * 60 * 60)
+        old = datetime(2026, 12, 25, 13, 0, tzinfo=tehran)
+        row = quote(102.0)
+        row["trade_date"] = 20261225
+        engine.observe([row], observed_at=old.timestamp())
+        now = datetime(2026, 12, 31, 20, 0, tzinfo=tehran).timestamp()
+        self.assertEqual(
+            engine.rank(
+                now=now,
+                allow_closed_market_reference=True,
+                max_offline_reference_age_seconds=72 * 60 * 60,
+            ),
+            [],
+        )
 
 
 if __name__ == "__main__":

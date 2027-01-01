@@ -565,7 +565,7 @@ export default {
       });
     }
     if (url.pathname === "/opportunity-history") {
-      const hours=Math.max(1,Math.min(6,Number(url.searchParams.get("hours"))||6));
+      const hours=Math.max(1,Math.min(72,Number(url.searchParams.get("hours"))||72));
       const symbolLimit=Math.max(20,Math.min(300,Number(url.searchParams.get("symbols"))||300));
       const samples=Math.max(6,Math.min(40,Number(url.searchParams.get("samples"))||40));
       const cutoff=Date.now()-hours*60*60*1000;

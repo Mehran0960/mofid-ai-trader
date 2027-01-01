@@ -4,6 +4,7 @@ from datetime import datetime, timezone, timedelta
 from mofid.market_sessions import (
     classify_instrument,
     in_runner_window,
+    in_offline_order_window,
     market_state,
     runner_window,
 )
@@ -190,6 +191,16 @@ class MarketSessionTests(unittest.TestCase):
         self.assertEqual(market_state("gold_silver_certificates", thursday), "OPEN")
         self.assertEqual(market_state("agriculture", thursday), "OPEN")
         self.assertEqual(market_state("equity", thursday), "CLOSED")
+
+    def test_same_day_offline_order_windows_sat_wed_and_thursday(self):
+        self.assertTrue(in_offline_order_window(self.tehran(2026, 12, 27, 18, 10)))
+        self.assertTrue(in_offline_order_window(self.tehran(2026, 12, 30, 23, 55)))
+        self.assertTrue(in_offline_order_window(self.tehran(2026, 12, 31, 15, 10)))
+        self.assertTrue(in_offline_order_window(self.tehran(2026, 12, 31, 23, 55)))
+        self.assertFalse(in_offline_order_window(self.tehran(2026, 12, 27, 18, 9)))
+        self.assertFalse(in_offline_order_window(self.tehran(2026, 12, 27, 23, 56)))
+        self.assertFalse(in_offline_order_window(self.tehran(2026, 12, 31, 15, 9)))
+        self.assertFalse(in_offline_order_window(self.tehran(2026, 12, 25, 20, 0)))
 
     def test_runner_windows_cover_sessions_without_overlap(self):
         self.assertTrue(in_runner_window(self.tehran(2026, 12, 27, 12, 0)))

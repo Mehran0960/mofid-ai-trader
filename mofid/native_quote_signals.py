@@ -134,7 +134,7 @@ def qualify_native_quote_candidates(
             "change_2h_pct": round(change_2h, 3),
             "change_day_pct": round(change_day, 3),
             "turnover_1h_change_rial": round(turnover_change),
-            "spread_pct": round(spread, 3),
+            "spread_pct": round(spread, 3) if spread is not None else None,
             "sample_count": int(row.get("sample_count") or 0),
             "quote_age_seconds": int(row.get("quote_age_seconds") or 0),
             "source": "MOFID_NATIVE_QUOTES_NO_TSETMC",

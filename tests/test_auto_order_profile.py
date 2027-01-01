@@ -70,6 +70,42 @@ class AutoOrderProfileTests(unittest.TestCase):
         result = evaluate_candidate(self.profile, candidate, now=self.now)
         self.assertIn("CANDIDATE_DATA_STALE", result.reason_codes)
 
+    def test_tagged_previous_session_offline_reference_can_be_older_than_online_ttl(self):
+        candidate = dict(self.candidate)
+        candidate.update({
+            "observed_at": "2026-12-31T14:00:00+00:00",
+            "candidate_market_state": "CLOSED",
+            "candidate_channel_hint": "offline",
+            "offline_reference_eligible": True,
+            "market_trade_date": 20261231,
+        })
+        result = evaluate_candidate(self.profile, candidate, now=self.now)
+        self.assertTrue(result.eligible, result.reason_codes)
+
+    def test_offline_reference_trade_date_must_match_observation_date(self):
+        candidate = dict(self.candidate)
+        candidate.update({
+            "observed_at": (self.now - timedelta(hours=2)).isoformat(),
+            "candidate_market_state": "CLOSED",
+            "candidate_channel_hint": "offline",
+            "offline_reference_eligible": True,
+            "market_trade_date": 20261231,
+        })
+        result = evaluate_candidate(self.profile, candidate, now=self.now)
+        self.assertIn("OFFLINE_REFERENCE_TRADE_DATE_MISMATCH", result.reason_codes)
+
+    def test_offline_reference_over_72_hours_is_rejected(self):
+        candidate = dict(self.candidate)
+        candidate.update({
+            "observed_at": (self.now - timedelta(hours=73)).isoformat(),
+            "candidate_market_state": "CLOSED",
+            "candidate_channel_hint": "offline",
+            "offline_reference_eligible": True,
+            "market_trade_date": 20270101,
+        })
+        result = evaluate_candidate(self.profile, candidate, now=self.now)
+        self.assertIn("OFFLINE_REFERENCE_DATA_TOO_OLD", result.reason_codes)
+
     def test_blocklisted_isin_fails(self):
         cfg = profile_config(exclude_isins=["IRO3AYAR0001"])
         profile = parse_profile_config("gold-rules-01", 1, "Gold fund filter", cfg)
