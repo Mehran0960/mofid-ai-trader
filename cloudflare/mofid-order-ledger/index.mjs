@@ -1,0 +1,599 @@
+import { DurableObject } from "cloudflare:workers";
+
+const EXPECTED = Object.freeze({
+  issuer: "https://token.actions.githubusercontent.com",
+  audience: "mofid-order-ledger",
+  repository: "Mehran0960/mofid-ai-trader",
+  repositoryId: "1485086477",
+  ownerId: "208072431",
+  ref: "refs/heads/main",
+  subject: "repo:Mehran0960/mofid-ai-trader:ref:refs/heads/main",
+  workflowRef: "Mehran0960/mofid-ai-trader/.github/workflows/mofid-order-ledger-check.yml@refs/heads/main",
+  eventName: "workflow_dispatch",
+});
+
+const ACTIVE_ORDER_STATUSES = [
+  "PREPARED_NOT_SUBMITTED", "SUBMITTING", "ACKNOWLEDGED", "UNKNOWN",
+  "OPEN", "PARTIALLY_FILLED", "CANCEL_PENDING",
+];
+
+const TRANSITIONS = Object.freeze({
+  PREPARED_NOT_SUBMITTED: new Set(["SUBMITTING", "BLOCKED", "EXPIRED"]),
+  SUBMITTING: new Set(["ACKNOWLEDGED", "UNKNOWN", "REJECTED", "FAILED_SAFE"]),
+  ACKNOWLEDGED: new Set(["OPEN", "PARTIALLY_FILLED", "FILLED", "REJECTED", "CANCEL_PENDING", "EXPIRED"]),
+  UNKNOWN: new Set(["ACKNOWLEDGED", "OPEN", "PARTIALLY_FILLED", "FILLED", "REJECTED", "CANCELLED", "EXPIRED"]),
+  OPEN: new Set(["PARTIALLY_FILLED", "FILLED", "CANCEL_PENDING", "EXPIRED"]),
+  PARTIALLY_FILLED: new Set(["FILLED", "CANCEL_PENDING", "EXPIRED"]),
+  CANCEL_PENDING: new Set(["CANCELLED", "PARTIALLY_FILLED", "FILLED", "OPEN", "UNKNOWN"]),
+  FILLED: new Set(),
+  REJECTED: new Set(),
+  CANCELLED: new Set(),
+  EXPIRED: new Set(),
+  BLOCKED: new Set(),
+  FAILED_SAFE: new Set(),
+});
+
+let jwksCache = null;
+let jwksCacheUntil = 0;
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store, max-age=0",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  if (isRecord(value)) {
+    return "{" + Object.keys(value).sort().map(
+      (key) => JSON.stringify(key) + ":" + canonicalJson(value[key])
+    ).join(",") + "}";
+  }
+  return JSON.stringify(value);
+}
+
+async function sha256(value) {
+  const bytes = new TextEncoder().encode(typeof value === "string" ? value : canonicalJson(value));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function decodeBase64Url(value) {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/")
+    .padEnd(Math.ceil(value.length / 4) * 4, "=");
+  const binary = atob(base64);
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+function decodeJsonPart(value) {
+  return JSON.parse(new TextDecoder().decode(decodeBase64Url(value)));
+}
+
+async function getGithubKeys() {
+  const now = Date.now();
+  if (jwksCache && jwksCacheUntil > now) return jwksCache;
+  const response = await fetch("https://token.actions.githubusercontent.com/.well-known/jwks", {
+    headers: { accept: "application/json" },
+    cf: { cacheTtl: 300, cacheEverything: true },
+  });
+  if (!response.ok) throw new Error("GITHUB_JWKS_UNAVAILABLE");
+  const document = await response.json();
+  if (!Array.isArray(document.keys) || document.keys.length === 0) {
+    throw new Error("GITHUB_JWKS_INVALID");
+  }
+  jwksCache = document.keys;
+  jwksCacheUntil = now + 5 * 60 * 1000;
+  return jwksCache;
+}
+
+async function verifyGithubActionsToken(request) {
+  const authorization = request.headers.get("authorization") || "";
+  const match = /^Bearer ([A-Za-z0-9._~-]+)$/.exec(authorization);
+  if (!match) return false;
+
+  const parts = match[1].split(".");
+  if (parts.length !== 3) return false;
+
+  let header;
+  let claims;
+  try {
+    header = decodeJsonPart(parts[0]);
+    claims = decodeJsonPart(parts[1]);
+  } catch {
+    return false;
+  }
+  if (header.alg !== "RS256" || typeof header.kid !== "string") return false;
+
+  const now = Math.floor(Date.now() / 1000);
+  if (claims.iss !== EXPECTED.issuer) return false;
+  const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if (!audiences.includes(EXPECTED.audience)) return false;
+  if (!Number.isFinite(claims.exp) || claims.exp <= now) return false;
+  if (Number.isFinite(claims.nbf) && claims.nbf > now + 30) return false;
+  if (Number.isFinite(claims.iat) && claims.iat > now + 60) return false;
+
+  if (
+    claims.repository !== EXPECTED.repository ||
+    String(claims.repository_id) !== EXPECTED.repositoryId ||
+    String(claims.repository_owner_id) !== EXPECTED.ownerId ||
+    claims.ref !== EXPECTED.ref ||
+    claims.sub !== EXPECTED.subject ||
+    claims.workflow_ref !== EXPECTED.workflowRef ||
+    claims.event_name !== EXPECTED.eventName
+  ) return false;
+
+  let jwk;
+  try {
+    const keys = await getGithubKeys();
+    jwk = keys.find((key) => key.kid === header.kid && key.kty === "RSA" && key.use !== "enc");
+  } catch {
+    return false;
+  }
+  if (!jwk) return false;
+
+  try {
+    const publicKey = await crypto.subtle.importKey(
+      "jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]
+    );
+    return await crypto.subtle.verify(
+      "RSASSA-PKCS1-v1_5",
+      publicKey,
+      decodeBase64Url(parts[2]),
+      new TextEncoder().encode(parts[0] + "." + parts[1])
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function readJsonBody(request, maximum = 24000) {
+  const declared = Number(request.headers.get("content-length") || 0);
+  if (declared > maximum) return { error: "REQUEST_TOO_LARGE" };
+  const raw = await request.text();
+  if (raw.length > maximum) return { error: "REQUEST_TOO_LARGE" };
+  try {
+    return { value: JSON.parse(raw) };
+  } catch {
+    return { error: "JSON_INVALID" };
+  }
+}
+
+function containsSecretKey(value, depth = 0) {
+  if (depth > 8) return true;
+  if (Array.isArray(value)) return value.some((entry) => containsSecretKey(entry, depth + 1));
+  if (!isRecord(value)) return false;
+  return Object.entries(value).some(([key, child]) =>
+    /(password|passwd|secret|token|cookie|authorization|api[_-]?key|credential)/i.test(key) ||
+    containsSecretKey(child, depth + 1)
+  );
+}
+
+function validateProfile(input) {
+  if (!isRecord(input)) return "PROFILE_BODY_INVALID";
+  if (typeof input.profile_id !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(input.profile_id)) {
+    return "PROFILE_ID_INVALID";
+  }
+  if (typeof input.name !== "string" || input.name.trim().length < 2 || input.name.length > 80) {
+    return "PROFILE_NAME_INVALID";
+  }
+  if (!Number.isSafeInteger(input.version) || input.version < 1) return "PROFILE_VERSION_INVALID";
+  if (!isRecord(input.config)) return "PROFILE_CONFIG_MUST_BE_OBJECT";
+  if (containsSecretKey(input.config)) return "PROFILE_MUST_NOT_CONTAIN_CREDENTIALS";
+  const size = canonicalJson(input.config).length;
+  if (size < 2 || size > 12000) return "PROFILE_CONFIG_SIZE_INVALID";
+  return null;
+}
+
+function normalizeIntent(input, now = Date.now()) {
+  if (!isRecord(input)) return { error: "INTENT_BODY_INVALID" };
+  if (typeof input.intent_id !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(input.intent_id)) {
+    return { error: "INTENT_ID_INVALID" };
+  }
+  if (typeof input.idempotency_key !== "string" || !/^[A-Za-z0-9:_-]{16,128}$/.test(input.idempotency_key)) {
+    return { error: "IDEMPOTENCY_KEY_INVALID" };
+  }
+  if (typeof input.profile_id !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(input.profile_id)) {
+    return { error: "ACTIVE_FILTER_PROFILE_REQUIRED" };
+  }
+  if (!Number.isSafeInteger(input.profile_version) || input.profile_version < 1) {
+    return { error: "PROFILE_VERSION_INVALID" };
+  }
+  if (typeof input.symbol !== "string" || !input.symbol.trim() || input.symbol.length > 64) {
+    return { error: "SYMBOL_INVALID" };
+  }
+  if (typeof input.isin !== "string" || !/^[A-Z]{2}[A-Z0-9]{10}$/.test(input.isin)) {
+    return { error: "ISIN_INVALID" };
+  }
+  if (!["BUY", "SELL"].includes(input.side)) return { error: "SIDE_INVALID" };
+  if (!["online", "offline"].includes(input.channel)) return { error: "CHANNEL_INVALID" };
+  if (!Number.isSafeInteger(input.limit_price) || input.limit_price <= 0) return { error: "LIMIT_PRICE_INVALID" };
+  if (!Number.isSafeInteger(input.quantity) || input.quantity <= 0) return { error: "QUANTITY_INVALID" };
+  if (input.pretrade_status !== "PREPARED_NOT_SUBMITTED") return { error: "PRETRADE_GATE_NOT_PASSED" };
+  if (typeof input.evidence_sha256 !== "string" || !/^[a-f0-9]{64}$/i.test(input.evidence_sha256)) {
+    return { error: "EVIDENCE_HASH_REQUIRED" };
+  }
+  if (typeof input.strategy !== "string" || !input.strategy.trim() || input.strategy.length > 80) {
+    return { error: "STRATEGY_INVALID" };
+  }
+  const created = Date.parse(input.created_at);
+  const expires = Date.parse(input.expires_at);
+  if (!Number.isFinite(created) || !Number.isFinite(expires)) return { error: "INTENT_TIMESTAMPS_INVALID" };
+  if (created > now + 30000) return { error: "INTENT_CREATED_IN_FUTURE" };
+  if (expires <= now || expires <= created) return { error: "INTENT_EXPIRED_OR_INVALID" };
+
+  return {
+    value: {
+      intent_id: input.intent_id,
+      idempotency_key: input.idempotency_key,
+      profile_id: input.profile_id,
+      profile_version: input.profile_version,
+      symbol: input.symbol.trim(),
+      isin: input.isin,
+      side: input.side,
+      channel: input.channel,
+      limit_price: input.limit_price,
+      quantity: input.quantity,
+      strategy: input.strategy.trim(),
+      evidence_sha256: input.evidence_sha256.toLowerCase(),
+      pretrade_status: input.pretrade_status,
+      created_at: new Date(created).toISOString(),
+      expires_at: new Date(expires).toISOString(),
+    },
+  };
+}
+
+export class MofidOrderLedger extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.ctx.blockConcurrencyWhile(async () => {
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS system_control (
+          singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+          live_submission_enabled INTEGER NOT NULL CHECK (live_submission_enabled IN (0,1)),
+          global_kill_switch_active INTEGER NOT NULL CHECK (global_kill_switch_active IN (0,1)),
+          active_profile_id TEXT,
+          active_profile_version INTEGER,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        INSERT OR IGNORE INTO system_control
+          (singleton, live_submission_enabled, global_kill_switch_active, created_at, updated_at)
+        VALUES (1, 0, 1, datetime('now'), datetime('now'));
+
+        CREATE TABLE IF NOT EXISTS filter_profiles (
+          profile_id TEXT NOT NULL,
+          version INTEGER NOT NULL,
+          name TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('DRAFT','ACTIVE')),
+          config_json TEXT NOT NULL,
+          config_sha256 TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          activated_at TEXT,
+          PRIMARY KEY (profile_id, version)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS one_active_filter_profile
+          ON filter_profiles(status) WHERE status = 'ACTIVE';
+
+        CREATE TABLE IF NOT EXISTS order_intents (
+          intent_id TEXT PRIMARY KEY,
+          idempotency_key TEXT NOT NULL UNIQUE,
+          profile_id TEXT NOT NULL,
+          profile_version INTEGER NOT NULL,
+          symbol TEXT NOT NULL,
+          isin TEXT NOT NULL,
+          side TEXT NOT NULL CHECK (side IN ('BUY','SELL')),
+          channel TEXT NOT NULL CHECK (channel IN ('online','offline')),
+          limit_price INTEGER NOT NULL CHECK (limit_price > 0),
+          quantity INTEGER NOT NULL CHECK (quantity > 0),
+          strategy TEXT NOT NULL,
+          evidence_sha256 TEXT NOT NULL,
+          intent_fingerprint TEXT NOT NULL,
+          status TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS order_intents_created_at
+          ON order_intents(created_at DESC);
+        CREATE UNIQUE INDEX IF NOT EXISTS one_active_order_per_isin
+          ON order_intents(isin)
+          WHERE status IN (
+            'PREPARED_NOT_SUBMITTED','SUBMITTING','ACKNOWLEDGED','UNKNOWN',
+            'OPEN','PARTIALLY_FILLED','CANCEL_PENDING'
+          );
+
+        CREATE TABLE IF NOT EXISTS order_events (
+          event_id TEXT PRIMARY KEY,
+          intent_id TEXT NOT NULL,
+          from_status TEXT,
+          to_status TEXT NOT NULL,
+          reason_code TEXT NOT NULL,
+          occurred_at TEXT NOT NULL,
+          details_sha256 TEXT NOT NULL,
+          FOREIGN KEY(intent_id) REFERENCES order_intents(intent_id)
+        );
+        CREATE INDEX IF NOT EXISTS order_events_intent
+          ON order_events(intent_id, occurred_at);
+
+        CREATE TRIGGER IF NOT EXISTS order_events_no_update
+          BEFORE UPDATE ON order_events
+          BEGIN SELECT RAISE(ABORT, 'ORDER_EVENT_LOG_IS_APPEND_ONLY'); END;
+        CREATE TRIGGER IF NOT EXISTS order_events_no_delete
+          BEFORE DELETE ON order_events
+          BEGIN SELECT RAISE(ABORT, 'ORDER_EVENT_LOG_IS_APPEND_ONLY'); END;
+
+        CREATE TABLE IF NOT EXISTS system_events (
+          event_id TEXT PRIMARY KEY,
+          event_type TEXT NOT NULL,
+          profile_id TEXT,
+          profile_version INTEGER,
+          occurred_at TEXT NOT NULL,
+          details_sha256 TEXT NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS system_events_no_update
+          BEFORE UPDATE ON system_events
+          BEGIN SELECT RAISE(ABORT, 'SYSTEM_EVENT_LOG_IS_APPEND_ONLY'); END;
+        CREATE TRIGGER IF NOT EXISTS system_events_no_delete
+          BEFORE DELETE ON system_events
+          BEGIN SELECT RAISE(ABORT, 'SYSTEM_EVENT_LOG_IS_APPEND_ONLY'); END;
+      `);
+    });
+  }
+
+  sql() {
+    return this.ctx.storage.sql;
+  }
+
+  async getStatus() {
+    const control = this.sql().exec(
+      "SELECT live_submission_enabled, global_kill_switch_active, active_profile_id, active_profile_version FROM system_control WHERE singleton = 1"
+    ).one();
+    const counts = this.sql().exec(
+      "SELECT status, COUNT(*) AS count FROM order_intents GROUP BY status ORDER BY status"
+    ).toArray();
+    const recent = this.sql().exec(
+      "SELECT intent_id, symbol, side, channel, status, created_at FROM order_intents ORDER BY created_at DESC LIMIT 10"
+    ).toArray();
+    return {
+      live_submission_enabled: control.live_submission_enabled === 1,
+      global_kill_switch_active: control.global_kill_switch_active === 1,
+      active_filter_profile: control.active_profile_id ? {
+        profile_id: control.active_profile_id,
+        version: control.active_profile_version,
+      } : null,
+      order_counts: counts,
+      recent_intents: recent,
+      execution_capability: "LEDGER_ONLY_NO_BROKER_SUBMISSION",
+    };
+  }
+
+  async listProfiles() {
+    return this.sql().exec(
+      "SELECT profile_id, version, name, status, config_json, config_sha256, created_at, activated_at FROM filter_profiles ORDER BY created_at DESC LIMIT 50"
+    ).toArray().map((row) => ({
+      profile_id: row.profile_id,
+      version: row.version,
+      name: row.name,
+      status: row.status,
+      config: JSON.parse(row.config_json),
+      config_sha256: row.config_sha256,
+      created_at: row.created_at,
+      activated_at: row.activated_at,
+    }));
+  }
+
+  async saveProfileDraft(input) {
+    const error = validateProfile(input);
+    if (error) return { ok: false, error };
+    const configJson = canonicalJson(input.config);
+    const configHash = await sha256(configJson);
+    const createdAt = new Date().toISOString();
+    return this.ctx.storage.transactionSync(() => {
+      const current = this.sql().exec(
+        "SELECT config_sha256, name FROM filter_profiles WHERE profile_id = ? AND version = ?",
+        input.profile_id, input.version
+      ).toArray()[0];
+      if (current) {
+        if (current.config_sha256 === configHash && current.name === input.name.trim()) {
+          return { ok: true, duplicate: true, status: "DRAFT", profile_id: input.profile_id, version: input.version };
+        }
+        return { ok: false, error: "PROFILE_VERSION_CONFLICT" };
+      }
+      this.sql().exec(
+        "INSERT INTO filter_profiles (profile_id, version, name, status, config_json, config_sha256, created_at) VALUES (?, ?, ?, 'DRAFT', ?, ?, ?)",
+        input.profile_id, input.version, input.name.trim(), configJson, configHash, createdAt
+      );
+      return { ok: true, duplicate: false, status: "DRAFT", profile_id: input.profile_id, version: input.version, config_sha256: configHash };
+    });
+  }
+
+  async activateProfile(input) {
+    if (!isRecord(input) || input.confirm !== true) return { ok: false, error: "EXPLICIT_FILTER_ACTIVATION_CONFIRMATION_REQUIRED" };
+    if (typeof input.profile_id !== "string" || !Number.isSafeInteger(input.version)) {
+      return { ok: false, error: "PROFILE_REFERENCE_INVALID" };
+    }
+    const now = new Date().toISOString();
+    return this.ctx.storage.transactionSync(() => {
+      const profile = this.sql().exec(
+        "SELECT profile_id, version, status FROM filter_profiles WHERE profile_id = ? AND version = ?",
+        input.profile_id, input.version
+      ).toArray()[0];
+      if (!profile) return { ok: false, error: "FILTER_PROFILE_NOT_FOUND" };
+      this.sql().exec("UPDATE filter_profiles SET status = 'DRAFT', activated_at = NULL WHERE status = 'ACTIVE'");
+      this.sql().exec(
+        "UPDATE filter_profiles SET status = 'ACTIVE', activated_at = ? WHERE profile_id = ? AND version = ?",
+        now, input.profile_id, input.version
+      );
+      this.sql().exec(
+        "UPDATE system_control SET active_profile_id = ?, active_profile_version = ?, updated_at = ? WHERE singleton = 1",
+        input.profile_id, input.version, now
+      );
+      this.sql().exec(
+        "INSERT INTO system_events (event_id, event_type, profile_id, profile_version, occurred_at, details_sha256) VALUES (?, 'FILTER_PROFILE_ACTIVATED', ?, ?, ?, ?)",
+        crypto.randomUUID(), input.profile_id, input.version, now, "USER_CONFIRMED_FILTER_ACTIVATION"
+      );
+      return { ok: true, status: "ACTIVE", profile_id: input.profile_id, version: input.version, live_submission_enabled: false };
+    });
+  }
+
+  async reserveIntent(input) {
+    const parsed = normalizeIntent(input);
+    if (parsed.error) return { ok: false, error: parsed.error };
+    const intent = parsed.value;
+    const fingerprint = await sha256(intent);
+    const now = new Date().toISOString();
+
+    return this.ctx.storage.transactionSync(() => {
+      const existingKey = this.sql().exec(
+        "SELECT intent_id, intent_fingerprint, status FROM order_intents WHERE idempotency_key = ?",
+        intent.idempotency_key
+      ).toArray()[0];
+      if (existingKey) {
+        if (existingKey.intent_fingerprint !== fingerprint) {
+          return { ok: false, error: "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_INTENT", conflict: true };
+        }
+        return { ok: true, duplicate: true, intent_id: existingKey.intent_id, status: existingKey.status };
+      }
+
+      const control = this.sql().exec(
+        "SELECT active_profile_id, active_profile_version, live_submission_enabled FROM system_control WHERE singleton = 1"
+      ).one();
+      if (
+        control.active_profile_id !== intent.profile_id ||
+        control.active_profile_version !== intent.profile_version
+      ) return { ok: false, error: "FILTER_PROFILE_NOT_ACTIVE" };
+
+      const sameSymbol = this.sql().exec(
+        "SELECT intent_id, status FROM order_intents WHERE isin = ? AND status IN ('PREPARED_NOT_SUBMITTED','SUBMITTING','ACKNOWLEDGED','UNKNOWN','OPEN','PARTIALLY_FILLED','CANCEL_PENDING') LIMIT 1",
+        intent.isin
+      ).toArray()[0];
+      if (sameSymbol) return { ok: false, error: "ACTIVE_ORDER_FOR_ISIN_EXISTS", existing_intent_id: sameSymbol.intent_id };
+
+      if (control.live_submission_enabled !== 0) {
+        return { ok: false, error: "LIVE_SUBMISSION_STATE_UNEXPECTED_FAIL_CLOSED" };
+      }
+
+      this.sql().exec(
+        "INSERT INTO order_intents (intent_id, idempotency_key, profile_id, profile_version, symbol, isin, side, channel, limit_price, quantity, strategy, evidence_sha256, intent_fingerprint, status, created_at, expires_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PREPARED_NOT_SUBMITTED', ?, ?, ?)",
+        intent.intent_id, intent.idempotency_key, intent.profile_id, intent.profile_version,
+        intent.symbol, intent.isin, intent.side, intent.channel, intent.limit_price, intent.quantity,
+        intent.strategy, intent.evidence_sha256, fingerprint, intent.created_at, intent.expires_at, now
+      );
+      this.sql().exec(
+        "INSERT INTO order_events (event_id, intent_id, from_status, to_status, reason_code, occurred_at, details_sha256) VALUES (?, ?, NULL, 'PREPARED_NOT_SUBMITTED', 'PRETRADE_GATE_PASSED_LEDGER_ONLY', ?, ?)",
+        crypto.randomUUID(), intent.intent_id, now, fingerprint
+      );
+      return {
+        ok: true,
+        duplicate: false,
+        intent_id: intent.intent_id,
+        status: "PREPARED_NOT_SUBMITTED",
+        live_submission_enabled: false,
+      };
+    });
+  }
+
+  async getIntent(intentId) {
+    if (typeof intentId !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(intentId)) {
+      return { ok: false, error: "INTENT_ID_INVALID" };
+    }
+    const row = this.sql().exec(
+      "SELECT intent_id, idempotency_key, profile_id, profile_version, symbol, isin, side, channel, limit_price, quantity, strategy, evidence_sha256, status, created_at, expires_at, updated_at FROM order_intents WHERE intent_id = ?",
+      intentId
+    ).toArray()[0];
+    if (!row) return { ok: false, error: "INTENT_NOT_FOUND" };
+    const events = this.sql().exec(
+      "SELECT event_id, from_status, to_status, reason_code, occurred_at, details_sha256 FROM order_events WHERE intent_id = ? ORDER BY occurred_at",
+      intentId
+    ).toArray();
+    return { ok: true, intent: row, events };
+  }
+
+  async transitionIntent(input) {
+    if (!isRecord(input) || typeof input.intent_id !== "string" || typeof input.to_status !== "string") {
+      return { ok: false, error: "TRANSITION_BODY_INVALID" };
+    }
+    const to = input.to_status;
+    if (!["BLOCKED", "EXPIRED"].includes(to)) {
+      return { ok: false, error: "LIVE_SUBMISSION_LOCKED_NO_BROKER_STATE_CHANGES" };
+    }
+    const reason = typeof input.reason_code === "string" && /^[A-Z0-9_]{3,80}$/.test(input.reason_code)
+      ? input.reason_code : "SAFE_LOCAL_TERMINATION";
+    const now = new Date().toISOString();
+    return this.ctx.storage.transactionSync(() => {
+      const row = this.sql().exec(
+        "SELECT status FROM order_intents WHERE intent_id = ?",
+        input.intent_id
+      ).toArray()[0];
+      if (!row) return { ok: false, error: "INTENT_NOT_FOUND" };
+      if (row.status === to) return { ok: true, duplicate: true, status: to };
+      if (!TRANSITIONS[row.status]?.has(to)) return { ok: false, error: "INVALID_STATUS_TRANSITION", current_status: row.status };
+      this.sql().exec(
+        "UPDATE order_intents SET status = ?, updated_at = ? WHERE intent_id = ?",
+        to, now, input.intent_id
+      );
+      this.sql().exec(
+        "INSERT INTO order_events (event_id, intent_id, from_status, to_status, reason_code, occurred_at, details_sha256) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        crypto.randomUUID(), input.intent_id, row.status, to, reason, now, "NO_BROKER_OPERATION"
+      );
+      return { ok: true, status: to, live_submission_enabled: false };
+    });
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/health") {
+      return json({ ok: true, service: "mofid-order-ledger", mode: "LEDGER_ONLY" });
+    }
+    if (request.method !== "GET" && request.method !== "POST") {
+      return json({ ok: false, error: "METHOD_NOT_ALLOWED" }, 405);
+    }
+    if (!(await verifyGithubActionsToken(request))) {
+      return json({ ok: false, error: "UNAUTHORIZED_WORKFLOW_IDENTITY" }, 401);
+    }
+
+    try {
+      const id = env.ORDER_LEDGER.idFromName("mofid-primary-account");
+      const ledger = env.ORDER_LEDGER.get(id);
+
+      if (request.method === "GET" && url.pathname === "/v1/status") {
+        return json(await ledger.getStatus());
+      }
+      if (request.method === "GET" && url.pathname === "/v1/profiles") {
+        return json({ profiles: await ledger.listProfiles() });
+      }
+      if (request.method === "GET" && url.pathname.startsWith("/v1/intents/")) {
+        const intentId = decodeURIComponent(url.pathname.slice("/v1/intents/".length));
+        const result = await ledger.getIntent(intentId);
+        return json(result, result.ok ? 200 : 404);
+      }
+
+      if (request.method === "POST") {
+        const body = await readJsonBody(request);
+        if (body.error) return json({ ok: false, error: body.error }, 400);
+        let result;
+        if (url.pathname === "/v1/profiles/draft") result = await ledger.saveProfileDraft(body.value);
+        else if (url.pathname === "/v1/profiles/activate") result = await ledger.activateProfile(body.value);
+        else if (url.pathname === "/v1/intents/reserve") result = await ledger.reserveIntent(body.value);
+        else if (url.pathname === "/v1/intents/transition") result = await ledger.transitionIntent(body.value);
+        else return json({ ok: false, error: "NOT_FOUND" }, 404);
+
+        return json(result, result.ok ? 200 : 409);
+      }
+      return json({ ok: false, error: "NOT_FOUND" }, 404);
+    } catch {
+      return json({ ok: false, error: "INTERNAL_ERROR" }, 500);
+    }
+  },
+};
