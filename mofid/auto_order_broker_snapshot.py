@@ -403,6 +403,18 @@ class MofidBrokerSession:
         self.close()
         return False
 
+    @property
+    def bearer_token(self) -> str:
+        if not self._token:
+            raise BrokerSnapshotError("BROKER_AUTH_TOKEN_UNAVAILABLE")
+        return self._token
+
+    @property
+    def broker_request_context(self):
+        if self.context is None:
+            raise BrokerSnapshotError("BROKER_REQUEST_CONTEXT_UNAVAILABLE")
+        return self.context.request
+
     def close(self) -> None:
         self._token = None
         for item in (self.browser, self._playwright):
