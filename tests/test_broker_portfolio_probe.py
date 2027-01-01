@@ -101,13 +101,14 @@ class BrokerPortfolioProbeTests(unittest.TestCase):
             self.assertEqual(result["item_count"], 0)
 
     def test_first_held_portfolio_symbol_requires_unambiguous_positive_holding(self):
+        headers = ["نماد", "تعداد", "ارزش"]
         structure = {
             "tables": [{
-                "headers": ["نماد", "تعداد", "ارزش", "نماد"],
+                "headers": headers + headers,
                 "rows": [
-                    ["", "", "", ""],
-                    ["سهام-الف", "0", "0", "سهام-الف"],
-                    ["صندوق-ب", "25", "100", "صندوق-ب"],
+                    ["", "", ""] + ["", "", ""],
+                    ["سهام-الف", "0", "0"] + ["سهام-الف", "0", "0"],
+                    ["صندوق-ب", "25", "100"] + ["صندوق-ب", "25", "100"],
                 ],
             }]
         }
