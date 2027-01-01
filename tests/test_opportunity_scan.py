@@ -48,10 +48,18 @@ class OpportunityScanTests(unittest.TestCase):
         report=build_opportunity_report(history_rows(age_seconds=30*60),now=NOW)
         self.assertEqual(report["status"],"NO_FRESH_QUOTES"); self.assertEqual(report["top_opportunities"],[])
 
-    def test_closed_market_has_no_current_shortlist(self):
+    def test_closed_market_uses_only_fresh_candidates_for_offline_route(self):
         closed=datetime(2026,12,9,20,0,tzinfo=TEHRAN)
         report=build_opportunity_report(history_rows(now=closed),now=closed)
-        self.assertEqual(report["status"],"LOCAL_MARKETS_CLOSED"); self.assertEqual(report["top_opportunities"],[])
+        self.assertEqual(report["status"],"OFFLINE_WATCHLIST_READY")
+        self.assertEqual(len(report["top_opportunities"]),3)
+        self.assertTrue(all(
+            item["candidate_market_state"]=="CLOSED"
+            and item["candidate_channel_hint"]=="offline"
+            and item["quote_age_seconds"]<=240
+            and item["execution_authorized"] is False
+            for item in report["top_opportunities"]
+        ))
 
     def test_extended_hour_funds_are_included_in_market_state_and_scan(self):
         report=build_opportunity_report(

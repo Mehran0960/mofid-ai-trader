@@ -1,0 +1,67 @@
+name: Mofid automatic order runner
+
+on:
+  # Iran market sessions: Sat-Wed 08:20-18:05 and Thu 11:40-15:05 (Asia/Tehran).
+  # GitHub cron is UTC; the Python runner performs an exact local-session guard.
+  schedule:
+    - cron: "*/5 4-14 * * 0-3,6"
+    - cron: "*/5 8-11 * * 4"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: mofid-automatic-order-runner
+  cancel-in-progress: false
+
+jobs:
+  automatic-order-supervisor:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.actor == 'Mehran0960'))
+    environment: mofid-live
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout trusted main branch only
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install browser dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chrome
+
+      - name: Compile the automatic order pipeline
+        run: |
+          python -m py_compile \
+            mofid/auto_order_profile.py \
+            mofid/auto_order_planner.py \
+            mofid/auto_order_broker_snapshot.py \
+            mofid/auto_order_ui_executor.py \
+            mofid/auto_order_online_executor.py \
+            mofid/auto_order_supervisor.py \
+            mofid/order_ledger_client.py
+
+      - name: Run one guarded automatic-order cycle
+        env:
+          MOFID_USERNAME: ${{ secrets.MOFID_USERNAME }}
+          MOFID_PASSWORD: ${{ secrets.MOFID_PASSWORD }}
+          ORDER_LEDGER_BASE_URL: https://mofid-order-ledger.m-hoseyni-6966.workers.dev
+          MOFID_MARKET_FEED_URL: https://mofid-broker-market-feed.m-hoseyni-6966.workers.dev
+          PYTHONUNBUFFERED: "1"
+        run: python -m mofid.auto_order_supervisor
+
+      - name: Emit non-sensitive execution boundary
+        if: always()
+        run: |
+          echo "BROKER_CREDENTIALS_LOGGED=false"
+          echo "BROKER_AUTH_TOKENS_PERSISTED=false"
+          echo "AUTOMATIC_ORDER_RESULT_CONTAINS_PRIVATE_ACCOUNT_DATA=false"
