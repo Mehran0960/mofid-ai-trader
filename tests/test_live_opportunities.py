@@ -178,7 +178,7 @@ class LiveOpportunityTests(unittest.TestCase):
         self.assertEqual(result[0]["quote_age_seconds"], 7 * 60 * 60)
         self.assertIsNotNone(result[0]["change_1h_pct"])
 
-    def test_closed_market_reference_rejects_data_older_than_72_hours(self):
+    def test_closed_market_reference_does_not_expire_after_72_hours(self):
         tehran = ZoneInfo("Asia/Tehran")
         engine = LiveOpportunityEngine(max_history_seconds=8 * 24 * 60 * 60)
         old = datetime(2026, 12, 25, 13, 0, tzinfo=tehran)
@@ -186,14 +186,10 @@ class LiveOpportunityTests(unittest.TestCase):
         row["trade_date"] = 20261225
         engine.observe([row], observed_at=old.timestamp())
         now = datetime(2026, 12, 31, 20, 0, tzinfo=tehran).timestamp()
-        self.assertEqual(
-            engine.rank(
-                now=now,
-                allow_closed_market_reference=True,
-                max_offline_reference_age_seconds=72 * 60 * 60,
-            ),
-            [],
-        )
+        result = engine.rank(now=now, allow_closed_market_reference=True)
+        self.assertEqual(len(result), 1)
+        self.assertTrue(result[0]["offline_reference_eligible"])
+        self.assertGreater(result[0]["quote_age_seconds"], 72 * 60 * 60)
 
 
 if __name__ == "__main__":
