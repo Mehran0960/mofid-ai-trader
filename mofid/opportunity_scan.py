@@ -133,17 +133,27 @@ def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: dateti
     classes=("equity","fixed_income","extended_fund","gold_silver","agriculture")
     states={name:market_state(name,current) for name in classes}
     open_classes=[name for name,state in states.items() if state=="OPEN"]
+    # Fresh after-hours quotes may seed offline candidates too. The native
+    # qualifier independently enforces the strict 240-second quote-age limit.
+    candidate_classes=[
+        name for name,state in states.items() if state in {"OPEN","CLOSED"}
+    ]
     diagnostics={}
     candidates=[]
-    for asset_class in open_classes:
+    for asset_class in candidate_classes:
         result=qualify_native_quote_candidates(ranked,market_class=asset_class,
             policy=DEFAULT_NATIVE_POLICIES[asset_class])
         diagnostics[asset_class]={k:result[k] for k in ("status","universe_count","positive_count","positive_breadth")}
         diagnostics[asset_class]["candidate_count"]=len(result["candidates"])
         for raw in result["candidates"]:
             item=dict(raw)
-            item.update(source="BROKER_MARKET_FEED_PUBLIC_QUOTES",evidence_status="NOT_BACKTEST_VALIDATED",
-                execution_authorized=False,order_authorized=False,live_execution_allowed=False)
+            item.update(
+                candidate_market_state=states[asset_class],
+                candidate_channel_hint="online" if states[asset_class]=="OPEN" else "offline",
+                source="BROKER_MARKET_FEED_PUBLIC_QUOTES",
+                evidence_status="NOT_BACKTEST_VALIDATED",
+                execution_authorized=False,order_authorized=False,live_execution_allowed=False,
+            )
             candidates.append(item)
     candidates.sort(key=lambda x:(-float(x.get("priority_score") or 0),
         -float(x.get("change_1h_pct") or 0),str(x.get("symbol") or "")))
@@ -163,8 +173,9 @@ def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: dateti
         )][:DISCOVERY_CANDIDATE_LIMIT]
     if not rows: status="NO_HISTORY"
     elif not grouped or accepted==0: status="NO_VALID_HISTORY_ROWS"
-    elif not open_classes: status="LOCAL_MARKETS_CLOSED"
+    elif candidates and not open_classes: status="OFFLINE_WATCHLIST_READY"
     elif candidates: status="QUALIFIED_WATCHLIST_READY"
+    elif not open_classes: status="LOCAL_MARKETS_CLOSED"
     elif not ranked: status="NO_FRESH_QUOTES"
     elif any(x["status"] in {"BLOCKED_INSUFFICIENT_NATIVE_UNIVERSE","BLOCKED_WEAK_NATIVE_MARKET_BREADTH"} for x in diagnostics.values()):
         status="INSUFFICIENT_HISTORY_OR_MARKET_BREADTH"
@@ -193,6 +204,8 @@ def build_opportunity_report(rows: Sequence[Mapping[str,object]], *, now: dateti
         "candidate_summary":{
             "discovery_candidates":len(discovery_candidates),
             "qualified_watch_candidates":len(candidates),
+            "online_watch_candidates":sum(1 for item in candidates if item.get("candidate_channel_hint")=="online"),
+            "offline_watch_candidates":sum(1 for item in candidates if item.get("candidate_channel_hint")=="offline"),
             "paper_eligible":0,
             "execution_eligible":0,
             "candidate_rank_is_not_success_probability":True
