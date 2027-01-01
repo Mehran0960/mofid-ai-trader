@@ -66,13 +66,15 @@ def qualify_native_quote_candidates(
             sample_count = int(row.get("sample_count") or 0)
         except (TypeError, ValueError, OverflowError):
             continue
+        offline_reference = row.get("offline_reference_eligible") is True
+        max_age = 72 * 60 * 60 if offline_reference else rules.max_quote_age_seconds
         if (
             not isin
             or str(row.get("market_class") or "") != market_class
             or sample_count < rules.min_samples
             or quote_age is None
             or quote_age < 0
-            or quote_age > rules.max_quote_age_seconds
+            or quote_age > max_age
             or _finite(row, "change_1h_pct") is None
         ):
             continue
@@ -110,6 +112,11 @@ def qualify_native_quote_candidates(
         change_day = _finite(row, "change_day_pct")
         turnover_change = _finite(row, "turnover_1h_change_rial")
         spread = _finite(row, "spread_pct")
+        offline_reference = row.get("offline_reference_eligible") is True
+        spread_invalid = (
+            (spread is None and not offline_reference)
+            or (spread is not None and (spread < 0 or spread > rules.max_spread_pct))
+        )
         if (
             row.get("watch_state") != "SHORT_TERM_WATCH"
             or score is None or score < rules.min_score
@@ -118,7 +125,7 @@ def qualify_native_quote_candidates(
             or change_day is None or change_day < rules.min_change_day_pct
             or turnover_change is None
             or turnover_change < rules.min_turnover_1h_change_rial
-            or spread is None or spread < 0 or spread > rules.max_spread_pct
+            or spread_invalid
         ):
             continue
         isin = str(row.get("isin") or "").strip()
@@ -137,6 +144,8 @@ def qualify_native_quote_candidates(
             "spread_pct": round(spread, 3) if spread is not None else None,
             "sample_count": int(row.get("sample_count") or 0),
             "quote_age_seconds": int(row.get("quote_age_seconds") or 0),
+            "market_trade_date": row.get("market_trade_date"),
+            "offline_reference_eligible": offline_reference,
             "source": "MOFID_NATIVE_QUOTES_NO_TSETMC",
             "execution_authorized": False,
         })
