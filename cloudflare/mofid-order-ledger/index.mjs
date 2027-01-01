@@ -561,6 +561,48 @@ export class MofidOrderLedger extends DurableObject {
     });
   }
 
+  async expireLiveExecutionLease() {
+    const initial = this.sql().exec(
+      "SELECT live_until FROM system_control WHERE singleton = 1"
+    ).one();
+    const initialExpiry = initial?.live_until;
+    if (typeof initialExpiry !== "string" || !Number.isFinite(Date.parse(initialExpiry))) {
+      return false;
+    }
+    const nowMs = Date.now();
+    if (Date.parse(initialExpiry) > nowMs) return false;
+
+    const now = new Date(nowMs).toISOString();
+    const eventHash = await sha256({
+      event_type: "EXECUTION_LEASE_EXPIRED",
+      expired_live_until: initialExpiry,
+      continuous_automation_remains_enabled: true,
+    });
+    return this.ctx.storage.transactionSync(() => {
+      const current = this.sql().exec(
+        "SELECT live_until FROM system_control WHERE singleton = 1"
+      ).one();
+      if (
+        current.live_until !== initialExpiry ||
+        typeof current.live_until !== "string" ||
+        Date.parse(current.live_until) > nowMs
+      ) return false;
+
+      // Expiration restores the global kill switch but deliberately preserves
+      // continuous_automation_enabled; only a trusted scheduled cycle can
+      // request a fresh lease, and only while that separate flag remains on.
+      this.sql().exec(
+        "UPDATE system_control SET live_submission_enabled = 0, global_kill_switch_active = 1, live_until = NULL, updated_at = ? WHERE singleton = 1",
+        now
+      );
+      this.sql().exec(
+        "INSERT INTO system_events (event_id, event_type, occurred_at, details_sha256) VALUES (?, 'EXECUTION_LEASE_EXPIRED', ?, ?)",
+        crypto.randomUUID(), now, eventHash
+      );
+      return true;
+    });
+  }
+
   async scheduleNextExpiry() {
     const row = this.sql().exec(
       "SELECT MIN(expires_at) AS next_expiry FROM order_intents WHERE status = 'PREPARED_NOT_SUBMITTED'"
@@ -583,15 +625,17 @@ export class MofidOrderLedger extends DurableObject {
   }
 
   async alarm() {
+    await this.expireLiveExecutionLease();
     await this.expireStalePreparedIntents();
     await this.scheduleNextExpiry();
   }
 
   async getStatus() {
+    await this.expireLiveExecutionLease();
     await this.expireStalePreparedIntents();
     await this.scheduleNextExpiry();
     const control = this.sql().exec(
-      "SELECT live_submission_enabled, global_kill_switch_active, active_profile_id, active_profile_version, live_until FROM system_control WHERE singleton = 1"
+      "SELECT live_submission_enabled, global_kill_switch_active, continuous_automation_enabled, active_profile_id, active_profile_version, live_until FROM system_control WHERE singleton = 1"
     ).one();
     const counts = this.sql().exec(
       "SELECT status, COUNT(*) AS count FROM order_intents GROUP BY status ORDER BY status"
