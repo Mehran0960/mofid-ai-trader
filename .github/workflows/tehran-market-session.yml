@@ -7,14 +7,17 @@ on:
       - main
     paths:
       - ".github/workflows/tehran-market-session.yml"
+      - "cloudflare/mofid-broker-market-feed/index.js"
       - "mofid/live_market_ingest.py"
       - "mofid/market_data.py"
       - "mofid/market_sessions.py"
       - "tests/test_live_market_ingest.py"
   schedule:
-    - cron: "15 9 * * 0,1,2,3,6" # 12:45 Tehran: capture all active classes near cash close
-    - cron: "15 14 * * 0,1,2,3,6" # 17:45 Tehran: refresh extended-hours funds and commodities
-    - cron: "15 11 * * 4" # 14:45 Tehran Thursday: commodity session
+    # Feed the persistent price history at five-minute cadence only while a
+    # configured Tehran session is open; live_market_ingest enforces the exact
+    # per-instrument window before touching public sources.
+    - cron: "*/5 4-14 * * 0,1,2,3,6" # Sat-Wed: 07:30-17:30 UTC, locally gated to 08:20-18:05 Tehran
+    - cron: "*/5 8-11 * * 4" # Thursday: 08:00-11:59 UTC, locally gated to 11:40-15:05 Tehran
   workflow_dispatch:
 permissions:
   contents: read
