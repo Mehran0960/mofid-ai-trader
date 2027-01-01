@@ -741,6 +741,14 @@ export class MofidOrderLedger extends DurableObject {
       ).toArray()[0];
       if (byId) return { ok: false, error: "ONE_SHOT_REQUEST_ID_ALREADY_USED" };
 
+      const control = this.sql().exec(
+        "SELECT live_submission_enabled, global_kill_switch_active FROM system_control WHERE singleton = 1"
+      ).one();
+      if (
+        control.live_submission_enabled !== 0 ||
+        control.global_kill_switch_active !== 1
+      ) return { ok: false, error: "GLOBAL_KILL_SWITCH_MUST_REMAIN_ACTIVE_FOR_ONE_SHOT" };
+
       const pending = this.sql().exec(
         "SELECT request_id FROM one_shot_orders WHERE status IN ('AUTHORIZED','SUBMITTING','ACKNOWLEDGED','OPEN','PARTIALLY_FILLED','UNKNOWN') LIMIT 1"
       ).toArray()[0];
@@ -801,6 +809,13 @@ export class MofidOrderLedger extends DurableObject {
       if (row.idempotency_key !== input.idempotency_key || row.fingerprint !== input.fingerprint) {
         return { ok: false, error: "ONE_SHOT_REQUEST_FINGERPRINT_MISMATCH" };
       }
+      const control = this.sql().exec(
+        "SELECT live_submission_enabled, global_kill_switch_active FROM system_control WHERE singleton = 1"
+      ).one();
+      if (
+        control.live_submission_enabled !== 0 ||
+        control.global_kill_switch_active !== 1
+      ) return { ok: false, error: "GLOBAL_KILL_SWITCH_MUST_REMAIN_ACTIVE_FOR_ONE_SHOT" };
       if (row.status !== "AUTHORIZED") return { ok: false, error: "ONE_SHOT_REQUEST_NOT_AUTHORIZED" };
       if (Date.parse(row.expires_at) <= Date.parse(now)) {
         this.sql().exec(
