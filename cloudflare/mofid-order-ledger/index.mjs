@@ -12,10 +12,7 @@ const EXPECTED = Object.freeze({
   eventNames: new Set(["workflow_dispatch", "push"]),
 });
 
-const ACTIVE_ORDER_STATUSES = [
-  "PREPARED_NOT_SUBMITTED", "SUBMITTING", "ACKNOWLEDGED", "UNKNOWN",
-  "OPEN", "PARTIALLY_FILLED", "CANCEL_PENDING",
-];
+
 
 const TRANSITIONS = Object.freeze({
   PREPARED_NOT_SUBMITTED: new Set(["SUBMITTING", "BLOCKED", "EXPIRED"]),
@@ -601,7 +598,22 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
-      return json({ ok: true, service: "mofid-order-ledger", mode: "LEDGER_ONLY" });
+      try {
+        const id = env.ORDER_LEDGER.idFromName("mofid-primary-account");
+        const ledger = env.ORDER_LEDGER.get(id);
+        const state = await ledger.getStatus();
+        if (state.execution_capability !== "LEDGER_ONLY_NO_BROKER_SUBMISSION") {
+          return json({ ok: false, error: "LEDGER_HEALTH_CHECK_FAILED" }, 503);
+        }
+        return json({
+          ok: true,
+          service: "mofid-order-ledger",
+          mode: "LEDGER_ONLY",
+          storage_ready: true,
+        });
+      } catch {
+        return json({ ok: false, error: "LEDGER_UNAVAILABLE" }, 503);
+      }
     }
     if (request.method !== "GET" && request.method !== "POST") {
       return json({ ok: false, error: "METHOD_NOT_ALLOWED" }, 405);
