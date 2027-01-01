@@ -12,6 +12,7 @@ from email.utils import parsedate_to_datetime
 import json
 import math
 import re
+import time
 import unicodedata
 from typing import Any, Mapping
 from urllib.parse import urlparse
@@ -20,6 +21,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 from .market_sessions import TEHRAN, classify_instrument, market_state
+from .broker_auth import is_authenticated_easytrader_shell
 from .offline_order_probe import read_active_offline_order_rows
 from .ui_offline_order_submission import open_offline_order_form_with_prefilled_price
 from .order_execution import _OPEN_ORDER_STATES, _TERMINAL_ORDER_STATES, MIN_NOTIONAL_RIAL
@@ -534,11 +536,23 @@ class MofidBrokerSession:
             return
 
     def _confirmed_shell(self) -> bool:
-        return (
-            (urlparse(self.page.url).hostname or "").lower() == "d.easytrader.ir"
-            and _visible(self.page, SUCCESS_SELECTOR)
-            and _visible(self.page, CLOCK_SELECTOR)
-        )
+        try:
+            if _visible(self.page, SUCCESS_SELECTOR):
+                return True
+            password_count = self.page.locator('input[type="password"]').count()
+            return is_authenticated_easytrader_shell(self.page.url, password_count)
+        except Exception:
+            return False
+
+    def _wait_for_confirmed_shell(self, timeout_ms: int) -> bool:
+        deadline = time.monotonic() + max(0, timeout_ms) / 1000.0
+        while True:
+            if self._confirmed_shell():
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            self.page.wait_for_timeout(min(250, max(1, int(remaining * 1000))))
 
     def _login_once(self) -> None:
         try:
@@ -546,7 +560,10 @@ class MofidBrokerSession:
         except PlaywrightTimeoutError:
             raise BrokerSnapshotError("BROKER_APP_LOAD_TIMEOUT") from None
         host = (urlparse(self.page.url).hostname or "").lower()
-        if host not in {"d.easytrader.ir", "login.emofid.com", "easytrader.emofid.com"}:
+        if host not in {
+            "d.easytrader.ir", "easytrader.ir",
+            "login.emofid.com", "easytrader.emofid.com",
+        }:
             raise BrokerSnapshotError("BROKER_LOGIN_LEFT_ALLOWED_DOMAIN")
         if self._confirmed_shell():
             return
@@ -567,25 +584,18 @@ class MofidBrokerSession:
         submit.first.click()
         self._username = ""
         self._password = ""
-        try:
-            self.page.locator(SUCCESS_SELECTOR).first.wait_for(
-                state="visible", timeout=30_000
-            )
-            self.page.locator(CLOCK_SELECTOR).first.wait_for(
-                state="visible", timeout=10_000
-            )
-        except PlaywrightTimeoutError:
+        if not self._wait_for_confirmed_shell(30_000):
             if _page_requires_challenge(self.page):
                 raise BrokerSnapshotError("BROKER_SECOND_FACTOR_OR_CHALLENGE_REQUIRED") from None
             raise BrokerSnapshotError("BROKER_LOGIN_NOT_CONFIRMED") from None
         try:
             self.page.goto(APP_URL, wait_until="domcontentloaded", timeout=30_000)
-            self.page.locator(SUCCESS_SELECTOR).first.wait_for(state="visible", timeout=20_000)
-            self.page.locator(CLOCK_SELECTOR).first.wait_for(state="visible", timeout=10_000)
         except PlaywrightTimeoutError:
             raise BrokerSnapshotError("BROKER_SESSION_RELOAD_NOT_CONFIRMED") from None
-        if not self._confirmed_shell():
-            raise BrokerSnapshotError("BROKER_AUTHENTICATED_SHELL_NOT_CONFIRMED")
+        if not self._wait_for_confirmed_shell(20_000):
+            raise BrokerSnapshotError("BROKER_SESSION_NOT_CONFIRMED_AFTER_RELOAD")
+        if not self._token:
+            raise BrokerSnapshotError("BROKER_AUTH_TOKEN_NOT_OBSERVED")
 
     def _request_headers(self) -> dict[str, str]:
         if not self._token:
