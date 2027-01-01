@@ -61,5 +61,10 @@ assert.match(activation, /global_kill_switch_active = 1/);
 assert.match(worker, /url\.pathname === "\/v1\/automation\/enable"/);
 assert.match(worker, /url\.pathname === "\/v1\/automation\/disable"/);
 assert.match(worker, /url\.pathname === "\/v1\/automation\/renew"/);
+assert.match(
+  worker,
+  /deploy-mofid-order-ledger\.yml@refs\/heads\/main/,
+  "the post-deploy read-only verifier must use an allowed OIDC workflow identity"
+);
 
 console.log("continuous automation ledger safety contract: OK");
