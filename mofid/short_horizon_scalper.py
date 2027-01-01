@@ -42,6 +42,7 @@ class ScalperConfig:
     min_completed_session_trend_pct: float = 0.10
     max_spread_pct: float = 0.50
     slippage_buffer_pct: float = 0.20  # round-trip allowance, both legs
+    max_round_trip_cost_pct: float = 1.00  # no new scalp entries above 1% total friction
     min_net_profit_pct: float = 0.50
     stop_loss_pct: float = 1.50
     max_daily_entries: int = 2
@@ -246,6 +247,16 @@ def evaluate_scalper(
     )
     if one_hour_change > -config.pullback_1h_pct or not recovery:
         return ScalperIntent("WAIT", "NO_CONFIRMED_PULLBACK_RECOVERY")
+
+    # New entries are allowed only when fees + observed spread + slippage
+    # consume at most 1% of notional. Existing-position risk exits above this
+    # gate still run, so high friction cannot trap an open position.
+    if (
+        not isfinite(config.max_round_trip_cost_pct)
+        or config.max_round_trip_cost_pct <= 0
+        or round_trip_cost_pct > config.max_round_trip_cost_pct
+    ):
+        return ScalperIntent("WAIT", "ROUND_TRIP_FRICTION_TOO_HIGH")
 
     value = min(config.order_value_rial, max(0, int(cash_rial)))
     value = (value // 10_000) * 10_000

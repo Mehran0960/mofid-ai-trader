@@ -54,10 +54,23 @@ class ShortHorizonScalperTests(unittest.TestCase):
     def test_buy_requires_one_hour_pullback_and_recovery(self):
         prices = [100, 101, 103, 104, 104, 103.0, 103.0, 103.1, 103.2]
         q = self.series(prices)
-        result = self.evaluate(q)
+        result = self.evaluate(q, market_class="equity_fund")
         self.assertEqual(result.action, "BUY")
         self.assertEqual(result.reason, "CURRENT_SESSION_PULLBACK_WITH_COMPLETED_SESSION_TREND")
         self.assertLessEqual(result.value_rial, 2_000_000)
+
+    def test_skips_new_ordinary_share_entries_when_round_trip_friction_exceeds_one_percent(self):
+        prices = [100, 101, 103, 104, 104, 103.0, 103.0, 103.1, 103.2]
+        q = self.series(prices)
+        result = self.evaluate(q, market_class="equity")
+        self.assertEqual("WAIT", result.action)
+        self.assertEqual("ROUND_TRIP_FRICTION_TOO_HIGH", result.reason)
+
+    def test_cost_gate_does_not_block_existing_position_risk_exits(self):
+        q = self.series([97.0])
+        result = self.evaluate(q, market_class="equity", quantity=90, average_cost=100)
+        self.assertEqual("SELL", result.action)
+        self.assertEqual("PAPER_STOP_LOSS", result.reason)
 
     def test_refuses_buy_when_completed_session_trend_is_negative(self):
         prices = [100, 101, 103, 104, 104, 103.0, 103.0, 103.1, 103.2]
