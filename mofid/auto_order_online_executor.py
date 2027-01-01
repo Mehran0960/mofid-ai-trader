@@ -221,12 +221,18 @@ def execute_online_order_once(
     if side == "SELL":
         sellable = broker_limits.get("sellable_quantity")
         open_sells = broker_limits.get("open_sell_quantity", 0)
+        minimum_partial = broker_limits.get("minimum_partial_sell_order_value_rial", 5_000_000)
         if (
             not isinstance(sellable, int) or isinstance(sellable, bool) or sellable < 0
             or not isinstance(open_sells, int) or isinstance(open_sells, bool) or open_sells < 0
-            or quantity > sellable - open_sells
+            or not isinstance(minimum_partial, int) or isinstance(minimum_partial, bool) or minimum_partial <= 0
         ):
+            return OnlineExecutionResult("BLOCKED", "SELLABLE_HOLDING_OR_PARTIAL_MINIMUM_UNVERIFIED", intent_id)
+        available_to_sell = max(0, sellable - open_sells)
+        if quantity > available_to_sell:
             return OnlineExecutionResult("BLOCKED", "SELLABLE_HOLDING_AFTER_OPEN_SELLS_INSUFFICIENT", intent_id)
+        if price * quantity < minimum_partial and quantity != available_to_sell:
+            return OnlineExecutionResult("BLOCKED", "PARTIAL_SELL_BELOW_MINIMUM_FULL_EXIT_REQUIRED", intent_id)
 
     asset_class = str(broker_limits.get("asset_class") or "").strip()
     if not asset_class:
