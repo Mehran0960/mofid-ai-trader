@@ -78,6 +78,11 @@ assert.match(worker, /url\.pathname === "\/v1\/automation\/disable"/);
 assert.match(worker, /url\.pathname === "\/v1\/automation\/renew"/);
 assert.match(
   worker,
+  /!\["schedule", "workflow_dispatch"\]\.includes\(claims\.event_name\)/,
+  "push events must not be allowed to renew a broker execution lease"
+);
+assert.match(
+  worker,
   /deploy-mofid-order-ledger\.yml@refs\/heads\/main/,
   "the post-deploy read-only verifier must use an allowed OIDC workflow identity"
 );
