@@ -63,9 +63,12 @@ last price, reference quote or locally calculated price.
 Mofid's native Smart Order is not a standard limit-order tab with a different
 label. It delegates execution to Mofid's algorithm and has separate
 value/session/market eligibility and a distinct lifecycle. The published guide
-states a 50-million-to-20-billion-toman order value range, no submission in
-pre-open or price queues, one simultaneous order per symbol and side, and
-exclusions for options and IPOs during the first ten days after reopening:
+states that the Smart Order agreement must be accepted, the order value must
+be 50 million to 20 billion toman, no submission is allowed in pre-open or
+price queues, only one order per symbol and side may be active at a time, and
+options and IPOs during the first ten days after reopening are excluded. Its
+FAQ confirms support for TSE/IFB shares and listed investment funds, including
+gold funds and base-market symbols:
 https://learning.emofid.com/how-to-place-a-smart-order-in-easytrader/
 
 The policy module applies these documented eligibility checks. A live smart
