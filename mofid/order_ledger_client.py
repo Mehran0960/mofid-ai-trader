@@ -253,6 +253,10 @@ class MofidOrderLedgerClient:
             body["broker_order_id"] = broker_order_id
         return self._request("POST", "/v1/one-shot/result", body)
 
+    def get_one_shot_order(self, request_id: str) -> dict[str, Any]:
+        """Read the exact one-shot order and append-only event history."""
+        return self._request("GET", "/v1/one-shot/" + request_id)
+
     def begin_submission(self, intent_id: str, idempotency_key: str) -> dict[str, Any]:
         return self._request(
             "POST",
