@@ -12,7 +12,8 @@ import os
 import re
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, Mapping
 from urllib.parse import urlparse, urlsplit
 from zoneinfo import ZoneInfo
@@ -305,26 +306,60 @@ def _integer_field(source: Mapping[str, Any], *keys: str) -> int | None:
     return None
 
 
-def _quote_age_seconds(value: object, now: datetime) -> float | None:
-    text = _safe_text(value, 80)
-    if not text:
+def _response_age_seconds(response, now: datetime) -> float | None:
+    """Age of the HTTP quote response, never the age of the last trade."""
+    try:
+        date_value = response.header_value("date")
+    except Exception:
+        headers = getattr(response, "headers", {})
+        if callable(headers):
+            try:
+                headers = headers()
+            except Exception:
+                headers = {}
+        date_value = headers.get("date") if isinstance(headers, Mapping) else None
+
+    if not isinstance(date_value, str) or not date_value.strip():
         return None
     try:
-        timestamp = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
+        response_time = parsedate_to_datetime(date_value)
+    except (TypeError, ValueError, OverflowError):
         return None
-    if timestamp.tzinfo is None or timestamp.utcoffset() is None:
-        timestamp = timestamp.replace(tzinfo=TEHRAN)
-    return (now.astimezone(TEHRAN) - timestamp.astimezone(TEHRAN)).total_seconds()
+    if response_time.tzinfo is None or response_time.utcoffset() is None:
+        response_time = response_time.replace(tzinfo=timezone.utc)
+
+    age_header = None
+    try:
+        age_value = response.header_value("age")
+        if age_value is not None:
+            age_header = float(age_value)
+    except Exception:
+        pass
+    if age_header is not None and (
+        not math.isfinite(age_header) or age_header < 0
+    ):
+        return None
+
+    age = (now.astimezone(timezone.utc) - response_time.astimezone(timezone.utc)).total_seconds()
+    if not math.isfinite(age) or age < -5:
+        return None
+    # HTTP Age accounts for any cache residence not reflected in Date.
+    return max(0.0, age, age_header or 0.0)
 
 
 def _evaluate_dca_policy(
     quote: Mapping[str, Any] | None,
     money: Mapping[str, Any] | None,
     *,
+    quote_response_age_seconds: float | None,
     now: datetime | None = None,
 ) -> dict[str, str]:
-    """Evaluate the weekly DCA guardrails in memory; return reason codes only."""
+    """Evaluate DCA guards using fresh HTTP response time, not last trade time."""
+    current = now or datetime.now(TEHRAN)
+    from .weekly_ayar_dca_policy import is_dca_evaluation_window
+    if not is_dca_evaluation_window(current):
+        return {"status": "BLOCKED", "reason": "OUTSIDE_REGULAR_TEHRAN_MARKET_WINDOW"}
+
     if not isinstance(quote, Mapping) or not isinstance(money, Mapping):
         return {"status": "BLOCKED", "reason": "BROKER_QUOTE_OR_MONEY_UNAVAILABLE"}
 
@@ -338,10 +373,8 @@ def _evaluate_dca_policy(
     if any(value != "A" for value in state_values):
         return {"status": "BLOCKED", "reason": "BROKER_SYMBOL_NOT_ACTIVE"}
 
-    current = now or datetime.now(TEHRAN)
-    age = _quote_age_seconds(quote.get("lastTradedDateTime"), current)
-    if age is None:
-        return {"status": "BLOCKED", "reason": "BROKER_QUOTE_TIMESTAMP_UNKNOWN"}
+    if quote_response_age_seconds is None:
+        return {"status": "BLOCKED", "reason": "BROKER_QUOTE_RESPONSE_TIMESTAMP_UNKNOWN"}
 
     available_cash = _integer_field(money, "buyPowerT0")
     if available_cash is None:
@@ -361,11 +394,16 @@ def _evaluate_dca_policy(
     if any(value is None for value in fields.values()):
         return {"status": "BLOCKED", "reason": "BROKER_QUOTE_FIELDS_INCOMPLETE"}
 
+    buy_depth = _integer_field(quote, "bestBuyQuantity", "topBuyVolume")
+    sell_depth = _integer_field(quote, "bestSellQuantity", "topSellVolume")
+    if buy_depth is None or sell_depth is None or buy_depth <= 0 or sell_depth <= 0:
+        return {"status": "BLOCKED", "reason": "LIVE_ORDERBOOK_DEPTH_UNAVAILABLE"}
+
     try:
         calculate_weekly_order(
             now=current,
             symbol=EXPECTED_SYMBOL,
-            quote_age_seconds=age,
+            quote_response_age_seconds=quote_response_age_seconds,
             available_cash_rial=available_cash,
             **fields,
         )
@@ -383,6 +421,7 @@ def _probe_broker_schema(context, token: str, isin: str) -> dict[str, Any]:
     result: dict[str, Any] = {}
     headers = _headers(token)
     quote_row: Mapping[str, Any] | None = None
+    quote_response_age: float | None = None
     money_payload: Mapping[str, Any] | None = None
     try:
         quote_response = _request_with_retries(
@@ -390,7 +429,15 @@ def _probe_broker_schema(context, token: str, isin: str) -> dict[str, Any]:
             "post",
             API_BASE + "/symbols/api/marketdata/v2",
             data=json.dumps([isin]),
-            headers={**headers, "Content-Type": "application/json"},
+            headers={
+                **headers,
+                "Content-Type": "application/json",
+                "Cache-Control": "no-cache, no-store",
+                "Pragma": "no-cache",
+            },
+        )
+        quote_response_age = _response_age_seconds(
+            quote_response, datetime.now(TEHRAN)
         )
         payload = quote_response.json()
     except RuntimeError as exc:
@@ -431,11 +478,17 @@ def _probe_broker_schema(context, token: str, isin: str) -> dict[str, Any]:
                     key: type(matches[0][key]).__name__
                     for key in selected_fields if key in matches[0]
                 }
+                # Last traded time is historical context, not a quote-freshness clock.
                 result["quote_state_metadata"] = {
                     key: _safe_text(matches[0].get(key), 40)
-                    for key in ("stateCode", "symbolState", "lastTradedDateTime")
+                    for key in ("stateCode", "symbolState")
                     if matches[0].get(key) is not None
                 }
+        result["quote_response_freshness"] = (
+            "TIME_UNKNOWN" if quote_response_age is None
+            else "FRESH" if quote_response_age <= 10
+            else "STALE"
+        )
         else:
             result["quote_match_count"] = 0
             result["quote_field_names"] = []
@@ -463,7 +516,11 @@ def _probe_broker_schema(context, token: str, isin: str) -> dict[str, Any]:
     except Exception:
         result["money_error"] = "BROKER_MONEY_JSON_INVALID"
 
-    policy = _evaluate_dca_policy(quote_row, money_payload)
+    policy = _evaluate_dca_policy(
+        quote_row,
+        money_payload,
+        quote_response_age_seconds=quote_response_age,
+    )
     result["dca_policy_status"] = policy["status"]
     result["dca_policy_reason"] = policy["reason"]
     return result
