@@ -621,16 +621,31 @@ class MofidBrokerSession:
         self._stage = "portfolio_grid_activation"
         from .account_snapshot import collect_portfolio_structure
         portfolio_structure = collect_portfolio_structure(self.page)
-        if portfolio_structure.get("available") is not True:
-            reason = str(portfolio_structure.get("error_code") or "GRID_NOT_AVAILABLE")
-            raise BrokerSnapshotError("BROKER_PORTFOLIO_GRID_" + reason[:60])
+
+        # The holdings grid is a useful trigger for the lazy private API call,
+        # but it is not itself a prerequisite when an authenticated Mofid token
+        # has already been observed on this session. A transient DOM timeout
+        # must not discard a valid read-only API session.
+        if not self._token and portfolio_structure.get("available") is not True:
+            self._stage = "portfolio_grid_activation_retry"
+            try:
+                tab = self.page.locator('li[data-cy="portfolio-menu-icon"]')
+                if tab.count() == 1 and tab.first.is_visible():
+                    # Navigation-only click. It cannot submit, edit or cancel an order.
+                    tab.first.evaluate("(element) => element.click()")
+                    self.page.wait_for_timeout(1_500)
+            except Exception:
+                pass
 
         self._stage = "portfolio_api_token_wait"
-        token_deadline = time.monotonic() + 15.0
+        token_deadline = time.monotonic() + (15.0 if not self._token else 0.0)
         while not self._token and time.monotonic() < token_deadline:
             self.page.wait_for_timeout(250)
         if not self._token:
-            raise BrokerSnapshotError("BROKER_AUTH_TOKEN_NOT_OBSERVED_AFTER_PORTFOLIO_TAB")
+            reason = str(portfolio_structure.get("error_code") or "GRID_NOT_AVAILABLE")
+            raise BrokerSnapshotError(
+                "BROKER_AUTH_TOKEN_NOT_OBSERVED_AFTER_PORTFOLIO_TAB_" + reason[:40]
+            )
 
     def _request_headers(self) -> dict[str, str]:
         if not self._token:
